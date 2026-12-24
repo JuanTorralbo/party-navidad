@@ -1,4 +1,4 @@
-# 🎄 Party Navidad (v0.10.0)
+# 🎄 Party Navidad (v0.10.1)
 
 Juegos de fiesta estilo **AirConsole**: un ordenador/tele hace de pantalla y los **móviles de los jugadores son los mandos** (sin instalar nada, solo escanear un QR).
 
@@ -30,6 +30,9 @@ Un ordenador de GitHub ejecuta el servidor; la tele y los móviles entran por in
 5. Al terminar, **para el codespace** (`gh codespace stop` o en github.com/codespaces): mientras está encendido gasta horas del cupo gratuito.
 
 Cualquiera que tenga la dirección puede entrar, así que no la publiques. Con la gente en la misma casa, el servidor en el ordenador de casa siempre responde antes. En otros servicios basta con `npm start` y `PUBLIC_URL=https://…` (en Render se detecta sola).
+
+## Vídeo de cómo se juega
+`public/tutorial.mp4` (casi 2 minutos). Se abre con «Cómo se juega» en la sala de la tele y con «Vídeo: cómo se juega» en la entrada del móvil. Música: «Jingle Bells», Kevin MacLeod (incompetech.com), CC BY 4.0.
 
 ## Ver el juego en el móvil (sin mirar a la tele)
 - **Con tele**: en la sala, cada persona puede activar «📺 Ver el juego en este móvil». La imagen sale arriba y el mando, debajo. Durante la partida, la tira «📺 Ver el juego aquí» hace lo mismo. Al tocar la imagen salen las opciones: grande, sonido y quitar.

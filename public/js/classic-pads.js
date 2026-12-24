@@ -59,7 +59,7 @@ PADS.serpientes = {
   mount(box) {
     this.box = box; box.className = 'p-snake'; box.style.setProperty('--c', runnerColor(me.color)); if (this.d.teams) box.classList.add('t' + me.team);
     const arrow = d => `<svg viewBox="0 0 100 100" class="a${d}" data-d="${d}"><path d="M50 16 84 60H62v22H38V60H16Z"/></svg>`;
-    box.innerHTML = `<div class="s-top">${avatarImg(me)}<b id="sPts">${this.points}</b><small>puntos</small></div><div class="s-pad" id="sPad">${[0, 1, 2, 3].map(arrow).join('')}<i>${avatarImg(me)}</i></div><p id="sTxt">Mira la tele y busca tu color</p>`;
+    box.innerHTML = `<div class="s-top">${avatarImg(me)}<b id="sPts">${this.points}</b><small>puntos</small></div><div class="s-pad" id="sPad">${[0, 1, 2, 3].map(arrow).join('')}<i>${avatarImg(me)}</i></div><p id="sTxt">${Mini.on ? 'Busca tu color' : 'Mira la tele y busca tu color'}</p>`;
     this.last = null; let id = null;
     const go = (e, down) => {
       const r = $('sPad').getBoundingClientRect(), dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2, len = Math.hypot(dx, dy); if (len < r.width * 0.09) return;

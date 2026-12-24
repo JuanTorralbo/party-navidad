@@ -232,10 +232,17 @@ $('tune').onclick = () => { $('lagNote').textContent = displayLag ? `Ajuste actu
 $('tuneGo').onclick = () => { closeHelp(); socket.emit('host:start', 'calibrar'); };
 $('tuneOff').onclick = () => { setDisplayLag(0); closeHelp(); };
 $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+// Vídeo que explica cómo se juega. Se carga solo al abrirlo, y calla la música mientras tanto.
+$('filmOpen').onclick = () => {
+  $('filmBox').innerHTML = '<video src="/tutorial.mp4" controls autoplay playsinline></video><button class="btn big" type="button">Cerrar</button>'; $('filmBox').style.display = 'flex'; Sound.music(false);
+  const v = $('filmBox').firstChild; v.onended = closeFilm; $('filmBox').lastChild.onclick = closeFilm; v.play().catch(() => {});
+};
+function closeFilm() { if (!$('filmBox').firstChild) return; $('filmBox').firstChild.pause(); $('filmBox').innerHTML = ''; $('filmBox').style.display = 'none'; if (!Stage.view) Sound.music('lobby'); }
 addEventListener('pointerdown', () => Sound.unlock());
 addEventListener('keydown', e => {
   Sound.unlock();
   if (e.key !== 'Escape') return;
+  if ($('filmBox').firstChild) return closeFilm();
   if ([$('help'), $('tuneBox'), $('rankBox')].some(d => d.style.display === 'flex')) closeHelp(); else if ($('quitBox').style.display === 'flex') $('quitBox').style.display = 'none'; else if (Stage.view) askQuit(); else if (party) $('pPause').click(); else if ($('partyBox').style.display === 'flex') $('partyBox').style.display = 'none';
 });
 
@@ -389,7 +396,7 @@ socket.on('game:start', s => {
   cancelCountdown(); clearTimeout(overTimer); closeHelp(); overlay(''); $('partyBox').style.display = 'none';
   $('lobby').style.display = 'none'; $('game').style.display = 'block';
   const view = new View();
-  Stage.open(view); view.start(s);
+  Stage.open(view); closeFilm(); view.start(s);
   if (Sound.currentTheme !== MUSIC[s.id]) Sound.music(MUSIC[s.id]);
   if (s.phase !== 'countdown') return;
   cancelCountdown = countdown(s.startAt,
