@@ -112,14 +112,25 @@ function lobbyState(room) {
     playing: !!room.game,
     score: room.score,
     secure: !!secureUrl,
-    boss: bossOf(room),
+    boss: bossOf(room), noTv: !!room.noTv,
   };
 }
 // Los móviles no necesitan la lista de juegos (es casi todo el peso): con doce personas entrando a la vez se nota.
 function pushLobby(room) {
   const full = lobbyState(room), { games: _, ...light } = full;
   io.to(room.hostId).emit('lobby', full);
-  io.to(room.code).except(room.hostId).emit('lobby', light);
+  io.to([room.code, minis(room)]).except(room.hostId).emit('lobby', light);
+}
+// Los móviles que enseñan la imagen de la tele escuchan en este canal lo mismo que ella.
+const minis = room => `${room.code}|mini`;
+// Sala sin tele: uno de esos móviles hace de tele (lleva el modo fiesta y arranca los juegos). Si se va, otro.
+function miniHost(room, not = '') {
+  if (!room.noTv || room.hostOn) return;
+  const next = [...(io.sockets.adapter.rooms.get(minis(room)) || [])].find(id => id !== not);
+  if (!next) return;
+  clearTimeout(room.timer); room.hostId = next; room.hostOn = true;
+  io.to(next).emit('mini:host', { lobby: lobbyState(room), party: room.party || null });
+  io.to(room.code).emit('tv', true);
 }
 const teamSizes = room => [0, 1].map(t => [...room.players.values()].filter(p => p.team === t).length);
 // Manda en la tele desde su móvil quien lleve más tiempo en la sala.
@@ -229,6 +240,34 @@ io.on('connection', socket => {
     if (room.game) socket.emit('game:start', room.game.hostState()); // la tele se recargó a media partida
   });
 
+  // ---------- JUGAR SOLO CON LOS MÓVILES ----------
+  // Una sala sin tele, creada desde un móvil. Quien la crea entra después como cualquiera, con su código.
+  socket.on('phone:create', cb => {
+    if (typeof cb !== 'function' || myRoom()) return;
+    const room = { code: newCode(), token: randomUUID(), noTv: true, hostId: '', hostOn: false, players: new Map(), game: null, score: [0, 0], tonight: new Map() };
+    rooms.set(room.code, room); hostGone(room); cb({ code: room.code });
+  });
+  // El código QR y la dirección, para invitar desde el móvil.
+  socket.on('invite', async cb => {
+    const room = myRoom(); if (!room || !me() || typeof cb !== 'function') return;
+    const url = `${BASE_URL}/play?room=${room.code}`; cb({ code: room.code, url, qr: await QRCode.toDataURL(url, { margin: 1, width: 720 }) });
+  });
+  // La imagen de la tele dentro del móvil: solo mira, salvo que la sala no tenga tele y le toque hacer de ella.
+  socket.on('mini:watch', (code, cb) => {
+    const room = typeof code === 'string' ? rooms.get(code) : null;
+    if (typeof cb !== 'function' || myRoom()) return;
+    if (!room) return cb({ error: true });
+    socket.data = { role: 'mini', code: room.code }; socket.join(minis(room));
+    cb({ lobby: lobbyState(room) }); miniHost(room);
+    if (room.game) socket.emit('game:start', room.game.hostState());
+  });
+  // Ha bloqueado el móvil: que haga de tele otro que esté despierto.
+  socket.on('mini:away', () => {
+    const room = hostRoom(); if (!room?.noTv) return;
+    room.hostOn = false; miniHost(room, socket.id); if (room.hostOn) socket.emit('mini:off'); else room.hostOn = true;
+  });
+  socket.on('host:party', text => { const room = hostRoom(); if (room?.noTv && (text === null || (typeof text === 'string' && text.length < 20000))) room.party = text; });
+
   socket.on('host:start', (gameId, opts) => {
     const room = hostRoom();
     const Game = games.get(gameId);
@@ -237,7 +276,7 @@ io.on('connection', socket => {
     const { minPlayers, maxPlayers = Infinity, solo, free } = Game.meta;
     if (room.players.size < minPlayers || room.players.size > maxPlayers || (!solo && !free && teamSizes(room).includes(0))) return refuse();
     const game = Game.create(room, {
-      toHost: (ev, d) => io.to(room.hostId).emit(ev, d),
+      toHost: (ev, d) => io.to([room.hostId, minis(room)]).emit(ev, d),
       toPlayers: (ev, d) => io.to(room.code).except(room.hostId).emit(ev, d),
       toPlayer: (id, ev, d) => { const s = room.players.get(id)?.socketId; if (s) io.to(s).emit(ev, d); },
       award: (results, teams) => award(room, results, teams),
@@ -266,6 +305,8 @@ io.on('connection', socket => {
     if (!room || !panel || typeof panel !== 'object') return;
     room.panel = panel;
     const s = room.players.get(bossOf(room))?.socketId; if (s) io.to(s).emit('panel', panel);
+    // A los demás, solo por dónde va la fiesta.
+    const { view, name, n, total, end } = panel; room.news = { view, name, n, total, end }; io.to(room.code).except(room.hostId).emit('news', room.news);
   });
   socket.on('boss:panel', cb => { const room = myRoom(), p = me(); if (typeof cb === 'function') cb(p && bossOf(room) === p.id ? room.panel || null : null); });
   socket.on('boss:do', d => { const room = myRoom(), p = me(); if (p && d && typeof d === 'object' && bossOf(room) === p.id) io.to(room.hostId).emit('remote', d); });
@@ -376,7 +417,7 @@ io.on('connection', socket => {
     player.connected = true; player.moving = false;
     socket.join(room.code);
     socket.data = { role: 'player', code: room.code, playerId: player.id };
-    cb({ ok: true, player: { id: player.id, name: player.name, team: player.team, look: player.look, color: player.color }, token: player.token, playing: !!room.game, tv: !!room.hostOn });
+    cb({ ok: true, player: { id: player.id, name: player.name, team: player.team, look: player.look, color: player.color }, token: player.token, playing: !!room.game, tv: !!room.hostOn, noTv: !!room.noTv, news: room.news });
     const resume = room.game?.playerState(player.id);
     if (resume) socket.emit('game:start', resume);
     pushLobby(room);
@@ -418,10 +459,11 @@ io.on('connection', socket => {
     const room = myRoom();
     if (!room) return;
     if (room.hostId === socket.id) {
-      room.hostOn = false; hostGone(room);
-      io.to(room.code).emit('tv', false);
+      room.hostOn = false; hostGone(room); miniHost(room);
+      if (!room.hostOn && !room.noTv) io.to(room.code).emit('tv', false);
       return;
     }
+    if (socket.data.role !== 'player') return;
     const p = me();
     if (!p || p.socketId !== socket.id) return; // ya ha vuelto con otra conexión
     p.connected = false;
@@ -439,7 +481,7 @@ const MEMORY = ['usedQuestions', 'usedSecrets', 'usedWords', 'usedHang', 'usedSt
 let roomsText = '[]';
 function snapshot() {
   return JSON.stringify([...rooms.values()].filter(r => [...r.players.values()].some(p => !p.bot)).map(r => ({
-    code: r.code, token: r.token, score: r.score, tonight: [...r.tonight], memory: MEMORY.filter(k => r[k]).map(k => [k, [...r[k]]]),
+    code: r.code, token: r.token, noTv: r.noTv, party: r.party, score: r.score, tonight: [...r.tonight], memory: MEMORY.filter(k => r[k]).map(k => [k, [...r[k]]]),
     players: [...r.players.values()].map(({ id, token, name, team, look, color, bot }) => ({ id, token, name, team, look, color, bot: !!bot })),
   })));
 }
@@ -454,7 +496,7 @@ function restoreRooms() {
     const saved = JSON.parse(fs.readFileSync(ROOMS_FILE, 'utf8'));
     if (Date.now() - saved.at > ROOMS_MAX_AGE) return;
     for (const r of saved.rooms) {
-      const room = { code: r.code, token: r.token, hostId: '', hostOn: false, players: new Map(), game: null, score: r.score, tonight: new Map(r.tonight) };
+      const room = { code: r.code, token: r.token, noTv: !!r.noTv, party: r.party, hostId: '', hostOn: false, players: new Map(), game: null, score: r.score, tonight: new Map(r.tonight) };
       for (const [k, list] of r.memory) if (MEMORY.includes(k)) room[k] = new Set(list);
       for (const p of r.players) { room.players.set(p.id, { ...p, connected: p.bot }); }
       rooms.set(room.code, room); hostGone(room);

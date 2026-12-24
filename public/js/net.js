@@ -1,6 +1,7 @@
 // Conexión compartida por la tele y los mandos: WebSocket directo + reloj sincronizado.
 // Se conecta al final de host.js / controller.js, cuando ya hay quien escuche: si no, en una carga
 // lenta el aviso de conexión podía llegar antes y perderse.
+const MINI = new URLSearchParams(location.search).get('mini') || '', MINI_ME = new URLSearchParams(location.search).get('me'); // la pantalla grande, metida en un móvil
 const socket = io({
   autoConnect: false,
   transports: ['websocket', 'polling'], tryAllTransports: true, // sin pasar antes por polling

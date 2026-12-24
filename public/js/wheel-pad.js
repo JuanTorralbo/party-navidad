@@ -78,10 +78,10 @@ PADS.karts = {
   // ---------- Colocación: la pantalla se queda siempre derecha para quien conduce ----------
   layout() {
     if (!this.ui) return;
-    const W = innerWidth, H = innerHeight, screenA = screen.orientation?.angle ?? window.orientation ?? 0;
-    const turn = this.mode === 'giro' ? Math.round(turn180(-Wheel.neutral - screenA) / 90) * 90 : 0, side = Math.abs(turn) % 180 === 90, w = side ? H : W, h = side ? W : H;
+    const W = innerWidth, full = innerHeight, screenA = screen.orientation?.angle ?? window.orientation ?? 0;
+    const turn = this.mode === 'giro' ? Math.round(turn180(-Wheel.neutral - screenA) / 90) * 90 : 0, side = Math.abs(turn) % 180 === 90; this.turned = turn; Mini.layout(); const H = full - Mini.top, w = side ? H : W, h = side ? W : H;
     this.ui.style.cssText = `width:${w}px;height:${h}px;transform:translate(-50%,-50%) rotate(${turn}deg);--h:${h}px;--m:${Math.min(w, h)}px;--c:${runnerColor(me.color)}`;
-    this.ui.classList.toggle('land', w > h * 1.05); this.turned = turn;
+    this.ui.classList.toggle('land', w > h * 1.05);
   },
   show(stage, problem = '') {
     this.stage = stage; const { ui } = this, card = html => { ui.innerHTML = `<div class="k-card">${html}</div>`; }; this.dial = null;

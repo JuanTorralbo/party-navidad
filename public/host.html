@@ -2,6 +2,11 @@
 <html lang="es"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Party Navidad 🎄</title>
+<script>
+  // ?mini: la pantalla va dentro de un móvil. Y un móvil que abre esta dirección quiere el mando, no hacer de tele.
+  if (/[?&]mini=/.test(location.search)) document.documentElement.classList.add('mini');
+  else if (!/[?&]tele/.test(location.search) && Math.min(screen.width, screen.height) < 500 && matchMedia('(pointer:coarse)').matches) location.replace('/play');
+</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🎄%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/css/common.css">
 <style>
@@ -16,6 +21,8 @@
   .garland i:nth-child(3n){animation-delay:1.5s}
   @keyframes twinkle{from{opacity:.38}to{opacity:1}}
   @media (prefers-reduced-motion:reduce){.garland i{animation:none;opacity:.85}}
+  .mini .kv-item{display:none}.mini .kv-pos{right:auto;left:39%;transform:translateX(-50%);top:1%;bottom:auto}.mini .kv-lap{top:calc(var(--u)*92);bottom:auto}.mini .kart-map.m1{left:auto;right:27%;top:3%;bottom:auto;transform:none}
+  .mini #scene,.mini #sceneBg,.mini .snow,.mini .garland,.mini #lobby,.mini #exit,.mini .modal,.mini #lost{display:none!important}
   #lobby{display:grid;grid-template-columns:minmax(300px,25vw) 1fr;gap:2vw;padding:2vw;height:100vh}
   .card{background:var(--panel);border:1.5px solid var(--line);border-radius:28px;padding:24px;box-shadow:0 18px 46px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,232,175,.16)}
   .join{display:flex;flex-direction:column;justify-content:center;gap:1.4vh;text-align:center}
@@ -212,7 +219,7 @@
 </style></head>
 <body>
 <canvas id="scene"></canvas>
-<img id="sceneBg" src="/img/host-bg.jpg" alt="" onload="this.classList.add('on');this.previousElementSibling.style.display='none'" onerror="this.remove()">
+<img id="sceneBg" loading="lazy" src="/img/host-bg.jpg" alt="" onload="this.classList.add('on');this.previousElementSibling.style.display='none'" onerror="this.remove()">
 <div class="snow"></div>
 <div class="garland" aria-hidden="true"><i style="--b:#ff5a5a"></i><i style="--b:#ffd166"></i><i style="--b:#5fd0ff"></i><i style="--b:#86f59a"></i><i style="--b:#ff9df0"></i><i style="--b:#ffd166"></i><i style="--b:#ff5a5a"></i><i style="--b:#86f59a"></i><i style="--b:#5fd0ff"></i><i style="--b:#ffd166"></i><i style="--b:#ff5a5a"></i><i style="--b:#ff9df0"></i><i style="--b:#86f59a"></i><i style="--b:#ffd166"></i><i style="--b:#5fd0ff"></i><i style="--b:#ff5a5a"></i></div>
 

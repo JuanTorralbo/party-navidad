@@ -49,7 +49,7 @@ class KartView {
     const s = this.s, box = $('panel'); box.className = 'kart'; this.cells = [];
     if (s.phase === 'setup') return this.setup();
     if (s.phase === 'finished') { box.innerHTML = ''; return; }
-    const humans = s.people.filter(p => !p.bot && !p.gone), show = humans.length ? humans : [null], [cols, rows] = kartGrid(show.length); this.grid = [cols, rows]; this.solo = !humans.length;
+    const all = s.people.filter(p => !p.bot && !p.gone), own = all.filter(p => p.id === MINI_ME), humans = own.length ? own : all, show = humans.length ? humans : [null], [cols, rows] = kartGrid(show.length); this.grid = [cols, rows]; this.solo = !humans.length;
     this.cells = show.map((p, i) => ({ n: p ? p.n : -1, col: i % cols, row: Math.floor(i / cols) }));
     if (!this.E) { // desde arriba no hay ventanas: solo la clasificación
       this.cells = []; box.innerHTML = '<div class="kv-map flat"><ol></ol></div><div class="kart-clock" hidden></div>'; this.map = null; this.board = box.querySelector('ol'); this.clock = box.querySelector('.kart-clock'); return this.hud();

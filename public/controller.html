@@ -56,6 +56,28 @@
   .bg.fiesta{background:linear-gradient(180deg,var(--gold-h),var(--gold));color:#2a1700}.bg.fiesta span::first-line{font-size:21px}.bg.fiesta small{color:#5b3a00}.bg.fiesta i{width:84px;font-style:normal;font-size:38px;text-align:center;flex:none}
   .bo{display:grid;gap:10px}.bo button{border:3px solid transparent;border-radius:16px;background:#24385f;padding:15px 16px;font-weight:800;font-size:18px;text-align:left}.bo button[aria-pressed=true]{border-color:var(--gold);background:#3a4f86}
   #bossBody h3{margin:8px 2px 0;font-size:17px;color:var(--soft)}#bossBody .cover{width:100%;max-height:30vh;object-fit:cover;border-radius:20px;flex:none}#bossGo{flex:none;margin-top:8px}
+  /* La tele dentro del móvil */
+  #soloBox{display:flex;flex-direction:column;align-items:center;gap:10px;width:100%;max-width:340px;margin-top:6px}#soloBox .btn{width:100%}#beTv{color:var(--soft);font-weight:700;font-size:15px;padding:8px}
+  #miniBtn{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;max-width:360px;border:1px solid var(--line);border-radius:18px;background:rgba(10,18,40,.8);padding:12px 12px 12px 16px;font-weight:800;font-size:16px;text-align:left}#miniBtn b{border-radius:99px;padding:6px 14px;background:rgba(255,255,255,.14)}#miniBtn[aria-pressed=true] b{background:var(--green)}
+  #inviteBtn{width:100%;max-width:360px;font-size:17px}
+  #mini{position:fixed;left:0;top:0;width:100%;height:calc(var(--mini) + env(safe-area-inset-top));z-index:3;overflow:hidden;background:#05070f;visibility:hidden;pointer-events:none;touch-action:none}#mini.on{visibility:visible;pointer-events:auto}
+  #miniBox{position:absolute;inset:env(safe-area-inset-top) 0 0}#miniBox iframe{position:absolute;left:50%;top:50%;border:0;pointer-events:none}
+  .mini-under #mini,.mini-full #mini{height:100%}.mini-under #miniBox,.mini-full #miniBox{inset:0}.mini-full #mini{z-index:12}.mini-under #mini{pointer-events:none}
+  #miniMenu{position:fixed;z-index:13;left:0;right:0;top:calc(var(--mini) + env(safe-area-inset-top) + 4px);display:none;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;padding:0 8px;pointer-events:none}.mini-under #miniMenu,.mini-full #miniMenu{top:56px}.mini-menu #miniMenu{display:flex}#miniMenu>*{pointer-events:auto}#miniTip{width:100%;text-align:center;font-weight:800;font-size:15px;text-shadow:0 2px 6px #000,0 0 3px #000}
+  #miniDots{display:none;position:fixed;z-index:13;left:50%;transform:translateX(-50%);top:6px;width:52px;height:36px;padding:0;border:0;border-radius:99px;background:rgba(6,10,28,.5);font-size:24px;line-height:1;font-weight:900}.mini-under #miniDots{display:block}
+  #miniMenu button,#miniTab{border:1px solid rgba(255,255,255,.35);border-radius:99px;background:rgba(6,10,28,.88);padding:10px 14px;font-weight:800;font-size:15px;box-shadow:0 4px 14px rgba(0,0,0,.45)}
+  .mini-full #miniBig,.mini-full #miniHide,.mini-under #miniBig,.mini-under #miniTip,.mini-full #miniTip{display:none}#miniPad{display:none;position:absolute;z-index:1;right:max(10px,env(safe-area-inset-right));bottom:10px;border:0;border-radius:99px;background:var(--gold);color:#2a1700;padding:10px 16px;font-weight:900;font-size:16px;box-shadow:0 4px 14px rgba(0,0,0,.5)}@media (orientation:landscape){.mini-full #miniPad{display:block}}
+  #miniTab{display:none;position:fixed;z-index:4;left:50%;transform:translateX(-50%);top:env(safe-area-inset-top);padding:0 18px;height:32px;white-space:nowrap;border-radius:0 0 16px 16px;border-top:0}.mini-bar #miniTab,.mini-pill #miniTab{display:block}
+  .mini-top #play,.mini-top #over,.mini-bar #play,.mini-bar #over{margin-top:calc(var(--mini) + env(safe-area-inset-top));height:calc(100vh - var(--mini) - env(safe-area-inset-top));height:calc(100dvh - var(--mini) - env(safe-area-inset-top));padding-top:8px}
+  .mini-top #custom.p-kart,.mini-bar #custom.p-kart{top:calc(var(--mini) + env(safe-area-inset-top))}
+  .mini-top #mSlap,.mini-bar #mSlap{top:calc(var(--mini) + env(safe-area-inset-top) + 8px)}
+  .mini-under #play{position:relative;z-index:4}.mini-under #tap,.mini-under #custom.p-kart,.mini-under #custom.p-snake,.mini-under #custom.p-sling{background:none!important}
+  .mini-under #tap:has(#howto li){background:rgba(6,10,30,.8)!important}.mini-under #tap{justify-content:flex-end;padding-bottom:10px;text-shadow:0 2px 8px #000,0 0 3px #000}.mini-under #tap #icon{display:none!important}.mini-under #tapTxt{font-size:34px}.mini-under #info{font-size:17px}
+  .mini-under .p-snake .s-pad{position:absolute;right:14px;bottom:14px;width:46vh;opacity:.62}.mini-under .p-snake .s-top{display:none}.mini-under #sTxt{position:absolute;left:0;right:0;bottom:0;min-height:0;padding:0 30vw 10px;text-shadow:0 2px 6px #000}
+  .mini-under .k-try{background:rgba(6,10,30,.72);border-radius:26px;padding:12px}.mini-under .k-btn{opacity:.6;min-height:0}.mini-under .land .k-race{grid-template-columns:22% 1fr 22%}.mini-under .land .k-race.dedo{grid-template-columns:1fr 24%}.mini-under .land .dedo .k-btn{height:auto;align-self:stretch}.mini-under .land .dedo .k-mid{display:block}.mini-under .land .dedo .k-grab{position:absolute;left:6px;bottom:6px;width:calc(var(--h)*.56);opacity:.7}.mini-under .land .dedo .k-bar{display:none}.mini-under .land .k-race .k-btn{align-self:end;height:52%}.mini-under .k-info{display:none}.mini-under .k-mid{justify-content:flex-end}.mini-under .k-small{opacity:.75;padding:7px 14px;font-size:14px}
+  .mini-under .k-msg{background:none;text-shadow:0 3px 12px #000,0 0 4px #000;top:30%}
+  .qrbox{align-self:center;width:min(74vw,46vh);border-radius:20px;background:#fff}.bigcode{text-align:center;font-size:52px;font-weight:900;letter-spacing:.16em;color:var(--gold);margin:0}
+  .botrow{display:flex;gap:10px;flex:none}.botrow .btn{flex:1;font-size:16px;padding:13px 8px}.champ{color:var(--gold-h);font-size:21px}
   /* Paneles propios de cada juego */
   #custom:empty{display:none}
   #custom{width:100%;height:100%;border-radius:28px;overflow:hidden;font-weight:800;touch-action:none}
@@ -212,6 +234,7 @@
   <input id="name" placeholder="Tu nombre" aria-label="Tu nombre" maxlength="14" autocomplete="off" enterkeyhint="go">
   <button class="btn big" id="joinBtn" onclick="window.early=1;this.textContent='Entrando…'">Entrar</button>
   <p id="err" role="alert"></p>
+  <div id="soloBox"><p class="soft">¿No tenéis tele a mano?</p><button class="btn ghost" id="soloBtn">📱 Jugar solo con los móviles</button><a href="/?tele" id="beTv">Usar este aparato como tele</a></div>
 </section>
 
 <section id="wait">
@@ -221,9 +244,17 @@
   <div class="teambtns"><button id="tm0">Rojo</button><button id="tm1">Verde</button></div>
   <button class="btn big" id="bossBtn" hidden>🎮 Elegir juego</button>
   <div id="bossNext" hidden></div>
+  <button id="inviteBtn" class="btn ghost" hidden></button>
+  <button id="miniBtn"></button>
   <p class="soft" id="waitTxt">Mira la pantalla grande.<br>El juego empezará pronto.</p>
   <p class="soft" id="ping"></p>
 </section>
+
+<div id="mini"><div id="miniBox"></div><button id="miniPad">🎮 Mando</button></div>
+<button id="miniDots" aria-label="Opciones de la imagen">⋯</button>
+<div id="miniMenu"><span id="miniTip">Tumba el móvil para verlo en grande</span><button id="miniBig">🔍 Grande</button><button id="miniSound"></button><button id="miniHide">✕ Quitar</button><button id="miniQuit">⏹ Terminar juego</button></div>
+<button id="miniTab">📺 Ver el juego aquí</button>
+<style id="miniCss"></style>
 
 <section id="play">
   <button id="tap"><canvas id="icon"></canvas><span id="tapTxt"></span><span id="info"></span><ul id="howto"></ul></button>
@@ -246,5 +277,6 @@
 <script src="/js/classic-pads.js"></script>
 <script src="/js/ar-pad.js?v=60"></script>
 <script src="/js/wheel-pad.js"></script>
+<script src="/js/mini.js"></script>
 <script src="/js/controller.js"></script>
 </body></html>

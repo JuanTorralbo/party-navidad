@@ -21,11 +21,14 @@ const Stage = {
     const W = innerWidth, H = innerHeight;
     // Como mucho unos 3,7 megapíxeles (1440p): en una tele 4K no se nota y cuesta la mitad.
     this.k = Math.min(devicePixelRatio || 1, Math.sqrt(3.7e6 / (W * H))) * this.quality;
+    // Dentro de un móvil la página va encogida: basta con los puntos que se ven de verdad.
+    if (MINI) this.k = Math.min(Math.min(3, devicePixelRatio || 1) * (window.miniScale || 0.3), Math.sqrt(1.7e6 / (W * H))) * this.quality;
     this.canvas.width = Math.round(W * this.k); this.canvas.height = Math.round(H * this.k);
     this.view.resize(W, H, this.k);
   },
   tick(t) {
     const raw = t - this.last, dt = clamp(raw, 0, 100); this.last = t;
+    if (window.miniOff) { this.raf = requestAnimationFrame(n => this.tick(n)); return; } // en el móvil, sin nadie mirando
     this.ctx.setTransform(this.k, 0, 0, this.k, 0, 0);
     this.view.frame(this.ctx, dt);
     // Si el equipo no llega a ~45 fps de forma sostenida, baja la resolución en vez de ir a tirones.

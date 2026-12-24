@@ -9,6 +9,7 @@ let roomUrl = '', knownHumans = null;
 const store = { get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } }, set(k, v) { sessionStorage.setItem(k, JSON.stringify(v)); } };
 socket.on('connect', () => {
   $('lost').style.display = 'none';
+  if (MINI) return watch();
   socket.emit('host:create', { token: sessionStorage.getItem('hostToken'), last: localStorage.getItem('hostToken') }, res => {
     sessionStorage.setItem('hostToken', res.token); localStorage.setItem('hostToken', res.token); panelSent = '';
     if (!party) restoreParty(res.token);
@@ -17,7 +18,25 @@ socket.on('connect', () => {
     showRanking(res.ranking); renderLobby(res.lobby);
   });
 });
-socket.on('disconnect', () => { $('lost').style.display = 'block'; });
+socket.on('disconnect', () => { if (!MINI) $('lost').style.display = 'block'; });
+
+// ---------- Dentro de un móvil (?mini=CÓDIGO) ----------
+// Se ve lo mismo que en la tele, sin sonido ni botones. En una sala sin tele, uno de los móviles hace de tele.
+if (MINI) {
+  document.documentElement.classList.add('mini'); HTMLElement.prototype.focus = () => {}; // que no le quite el teclado al mando
+  Sound.muted = true; $('scene').style.display = 'none';
+  window.miniSound = () => { Sound.unlock(); return !Sound.toggle(); };
+  addEventListener('visibilitychange', () => { if (document.hidden) socket.emit('mini:away'); });
+  socket.on('mini:off', () => { party = null; clearInterval(partyTimer); });
+}
+function watch() {
+  party = null; clearInterval(partyTimer);
+  socket.emit('mini:watch', MINI, res => { if (res.lobby) renderLobby(res.lobby); });
+}
+socket.on('mini:host', d => { // le toca hacer de tele: sigue la fiesta por donde iba
+  panelSent = ''; try { const s = JSON.parse(d.party); if (s) { partyMode = s.mode || 'solo'; party = { queue: s.queue, total: s.total, points: new Map(s.points), flip: s.flip, now: '' }; } } catch {}
+  renderLobby(d.lobby);
+});
 socket.on('lobby', renderLobby);
 socket.on('ranking', showRanking);
 
@@ -27,7 +46,8 @@ function renderLobby(l) {
   const humans = new Set(l.players.filter(p => !p.bot).map(p => p.id));
   if (knownHumans && !l.playing && [...humans].some(id => !knownHumans.has(id))) Sound.join();
   knownHumans = humans;
-  lobby = l; games = l.games;
+  lobby = l; games = l.games || games;
+  if (MINI) { if (!l.playing) { leaveGame(); if (party) partyLobby(); } return sendPanel(); }
   $('count').textContent = l.players.length;
   $('score').textContent = `${l.score[0]} – ${l.score[1]}`;
   const cam = $('camBadge');
@@ -251,7 +271,10 @@ const partyStage = points => {
 };
 // La fiesta se guarda en la pestaña: si la tele se recarga, sigue por donde iba.
 let partyRoom = '';
-function saveParty() { store.set('party', party && { ...party, points: [...party.points], room: partyRoom, mode: partyMode }); }
+function saveParty() {
+  if (MINI) return void socket.emit('host:party', party && JSON.stringify({ ...party, points: [...party.points], mode: partyMode }));
+  store.set('party', party && { ...party, points: [...party.points], room: partyRoom, mode: partyMode });
+}
 function restoreParty(room) {
   partyRoom = room; const s = store.get('party');
   if (!s || s.room !== room || !Array.isArray(s.queue)) return;
@@ -301,7 +324,8 @@ function nextInParty() {
   if (!g) {
     const all = [...party.points.values()], top = Math.max(0, ...all.map(e => e.points)), best = all.filter(e => e.points === top);
     $('partyCard').innerHTML = `<h1>${best.length === 1 ? `¡${esc(best[0].name)} gana la fiesta!` : best.length ? '¡Empate en la fiesta!' : 'Fin de la fiesta'}</h1>${partyStage(party.points)}${table}<div class="actions"><button class="btn big" id="pEnd">Volver a la sala</button></div>`;
-    Sound.partyWin(); party = null; saveParty(); $('pEnd').onclick = () => { $('partyBox').style.display = 'none'; sendPanel(); }; $('pEnd').focus(); sendPanel(); return;
+    partyEnd = { best: best.map(e => e.name), list: all.sort((a, b) => b.points - a.points).slice(0, 12).map(e => [e.name, e.points]) };
+    Sound.partyWin(); party = null; saveParty(); if (MINI) $('partyBox').style.display = 'none'; $('pEnd').onclick = () => { $('partyBox').style.display = 'none'; sendPanel(); }; $('pEnd').focus(); sendPanel(); return;
   }
   const choice = !g.modes ? undefined : partyMode === 'mix' ? (party.flip ? 'solo' : 'equipos') : partyMode;
   let left = PARTY_WAIT, paused = false; party.now = g.id; saveParty();
@@ -317,25 +341,28 @@ function nextInParty() {
 function stopParty() { clearInterval(partyTimer); party = null; saveParty(); $('partyBox').style.display = 'none'; if (Stage.view) socket.emit('host:stop'); sendPanel(); }
 
 // ---------- Mando a distancia: quien manda en la sala elige desde su móvil ----------
-let panelSent = '';
+let panelSent = '', partyEnd = null; // cómo acabó la última fiesta, para verlo también en los móviles
 function sendPanel() {
   if (!lobby) return;
   const g = party && games.find(q => q.id === party.now);
   const panel = lobby.playing || Stage.view ? { view: 'game', party: !!party }
     : g ? { view: 'next', name: g.name, n: party.total - party.queue.length + 1, total: party.total, paused: !!party.paused }
-    : { view: 'lobby', party: lobby.players.length > 1, games: games.map(q => ({ id: q.id, name: q.name, why: missing(q), label: q.choiceLabel, choices: q.choices, last: lastChoice[q.id] })) };
+    : { view: 'lobby', end: partyEnd, bots: lobby.players.filter(p => p.bot).length, noTv: !!lobby.noTv, party: lobby.players.length > 1, games: games.map(q => ({ id: q.id, name: q.name, why: missing(q), label: q.choiceLabel, choices: q.choices, last: lastChoice[q.id] })) };
   const text = JSON.stringify(panel); if (text === panelSent) return;
   panelSent = text; socket.emit('host:panel', panel);
 }
 socket.on('host:refused', () => { if (party) { party.startedAt = 0; partyLobby(); } });
 socket.on('remote', d => {
+  if (d.do === 'quit' && lobby?.noTv) return void socket.emit('host:stop');
   if (!lobby || lobby.playing) return;
   if (party) { const b = { go: 'pGo', pause: 'pPause', skip: 'pSkip', stop: 'pStop' }[d.do]; if (b && party.now) $(b).click(); return; }
   if (d.do === 'play') {
     const g = games.find(q => q.id === d.game); if (!g || missing(g)) return;
     const choice = g.choices && (g.choices.find(c => c.id === d.choice) || g.choices[0]).id;
     lastChoice[g.id] = choice; closeHelp(); $('partyBox').style.display = 'none'; socket.emit('host:start', g.id, { choice });
-  } else if (d.do === 'party' && Object.hasOwn(PRESETS, d.size)) {
+  } else if (d.do === 'bots') socket.emit('host:bots');
+  else if (d.do === 'nobots') socket.emit('host:clearbots');
+  else if (d.do === 'party' && Object.hasOwn(PRESETS, d.size)) {
     const list = PRESETS[d.size](games.filter(q => !missing(q))); if (!list.length) return;
     closeHelp(); startParty(list.map(q => q.id), ['solo', 'equipos', 'mix'].includes(d.mode) ? d.mode : 'solo');
   }
@@ -343,7 +370,7 @@ socket.on('remote', d => {
 
 // Que la pantalla no se apague a media fiesta (en la nube o en otro ordenador no hay quien la mantenga despierta).
 let wake = null;
-async function stayAwake() { if (wake || document.hidden || !navigator.wakeLock) return; try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } catch {} }
+async function stayAwake() { if (MINI || wake || document.hidden || !navigator.wakeLock) return; try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } catch {} }
 addEventListener('visibilitychange', stayAwake); stayAwake();
 
 // ---------- Partida ----------
@@ -358,7 +385,7 @@ function overlay(html) { $('overlay').innerHTML = html; $('overlay').style.displ
 socket.on('game:start', s => {
   const View = VIEWS[s.id];
   if (!View) return;
-  clearInterval(partyTimer); if (party) party.startedAt = 0;
+  clearInterval(partyTimer); if (party) party.startedAt = 0; partyEnd = null;
   cancelCountdown(); clearTimeout(overTimer); closeHelp(); overlay(''); $('partyBox').style.display = 'none';
   $('lobby').style.display = 'none'; $('game').style.display = 'block';
   const view = new View();

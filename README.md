@@ -1,4 +1,4 @@
-# 🎄 Party Navidad (v0.9.0)
+# 🎄 Party Navidad (v0.10.0)
 
 Juegos de fiesta estilo **AirConsole**: un ordenador/tele hace de pantalla y los **móviles de los jugadores son los mandos** (sin instalar nada, solo escanear un QR).
 
@@ -30,6 +30,12 @@ Un ordenador de GitHub ejecuta el servidor; la tele y los móviles entran por in
 5. Al terminar, **para el codespace** (`gh codespace stop` o en github.com/codespaces): mientras está encendido gasta horas del cupo gratuito.
 
 Cualquiera que tenga la dirección puede entrar, así que no la publiques. Con la gente en la misma casa, el servidor en el ordenador de casa siempre responde antes. En otros servicios basta con `npm start` y `PUBLIC_URL=https://…` (en Render se detecta sola).
+
+## Ver el juego en el móvil (sin mirar a la tele)
+- **Con tele**: en la sala, cada persona puede activar «📺 Ver el juego en este móvil». La imagen sale arriba y el mando, debajo. Durante la partida, la tira «📺 Ver el juego aquí» hace lo mismo. Al tocar la imagen salen las opciones: grande, sonido y quitar.
+- **Tumbando el móvil** la imagen ocupa toda la pantalla; en los juegos de acción el mando queda encima.
+- **Sin ninguna tele**: al abrir la dirección en un móvil, escribe tu nombre y pulsa «📱 Jugar solo con los móviles». «Invitar» enseña el QR, el código y un enlace para mandar. Elige los juegos el primero que entró. Para usar una tableta como pantalla: `/?tele`.
+- *Duendes* no enseña la tele: usa la cámara. En los juegos de hablar hay que estar juntos (o en una llamada).
 
 ## Ranking general
 Cada partida reparte puntos según el puesto (10, 8, 6, 5, 4, 3, 2 y 1) y 3 más si gana tu equipo. Se guarda en `data/ranking.json`, así que sigue ahí al reiniciar. Cada persona se reconoce por su **nombre** (sin distinguir tildes ni mayúsculas), de modo que conviene entrar siempre con el mismo. Solo puntúan las partidas con dos o más personas: contra bots no suma. Desde **Ranking** se ve el general y el de esta noche, se puede quitar a alguien o borrarlo entero.
@@ -127,6 +133,9 @@ Cada jugador es un reno del trineo de su equipo y toca para saltar obstáculos. 
 
 **Añadir un juego:** `games/<id>.js` + registro en `games/index.js`, una vista en `VIEWS` (y su miniatura en `drawThumb`) y una entrada en `PADS`.
 
+### La tele dentro del móvil
+`public/js/mini.js` mete la página de la tele (`/?mini=CÓDIGO&me=ID`) en un marco, la dibuja como si midiera al menos 1280×720 y la encoge. `net.js` pone `MINI`; `host.js` no crea sala, solo mira. Si la sala es sin tele (`room.noTv`), el servidor elige una de esas páginas como anfitriona (`miniHost`) y la cambia si se va. En los karts, cada móvil enseña solo la cámara de su kart.
+
 ### Reglas para que no vuelva la latencia
 - El toque se envía al contacto, con su hora (`t: Clock.now()`). Juzga con `stampOf(player, t)`, no con la hora de llegada.
 - Antes de un veredicto negativo espera `graceOf(player)`: 100 ms, que cubren los picos de una WiFi normal, y hasta 250 ms para quien la tenga mal. Un acierto no espera nunca.
@@ -153,6 +162,12 @@ El servidor simula a 60 pasos por segundo y manda a la tele 30 fotos por segundo
 | `player:moving` | móvil→srv | va a pasar a la página segura: se le guarda el sitio 2 min |
 | `player:handoff` | móvil→srv (ack) | — → `{ok,ticket,code,name,look}` (pase único para saltar a HTTPS) |
 | `player:join` | móvil→srv (ack) | `{code,name,token,recovery?,handoff?,look?}` → `{ok,player,token,playing}` o `{error}` |
+| `phone:create` | móvil→srv (ack) | sala sin tele → `{code}` |
+| `invite` | móvil→srv (ack) | → `{code,url,qr}` |
+| `mini:watch` (ack) / `mini:away` | tele del móvil→srv | recibe lo mismo que la tele / el móvil se ha bloqueado: que mande otra |
+| `mini:host` / `mini:off` | srv→tele del móvil | en una sala sin tele, a esta le toca hacer de anfitriona (con la fiesta por donde iba) / deja de serlo |
+| `host:party` | host→srv | por dónde va la fiesta, para el relevo y los reinicios |
+| `news` | srv→móviles | progreso de la fiesta y quién ha ganado |
 | `player:kicked` | srv→móvil | expulsado de la sala por el anfitrión |
 | `player:team` / `player:look` | móvil→srv | equipo `0`/`1` / personaje `0`-`5` |
 | `input` | móvil→srv | `{type,t,…}` según juego (`tap`, `hold`, `answer`, `aim`, `throw`, `draw`, `guess`, `play`, `cheat`, `accuse`, `slap`, `give`, `seen`, `clue`, `vote`, `final`, `ready`, `grab`, `look`, `w` = volante `{a:-1…1, b:freno}`, `item`) |
