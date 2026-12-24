@@ -96,7 +96,34 @@ function drawClock(x, u, endAt, phase) {
   x.fillStyle = 'rgba(8,14,36,.84)'; x.beginPath(); x.roundRect(22 * u, 22 * u, 142 * u, 60 * u, 18 * u); x.fill();
   x.fillStyle = hot ? '#ff9a8f' : '#fff'; x.font = `900 ${34 * u}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(`${left / 60 | 0}:${String(left % 60).padStart(2, '0')}`, 93 * u, 54 * u);
 }
-const shortName = (p, n) => (p.away ? '💤 ' : '') + p.name.slice(0, p.away ? n - 2 : n);
+// Texto que cabe seguro: primero se encoge un poco y, si aun así no entra, acaba en puntos suspensivos.
+const nameCache = new Map();
+function fitName(text, max, size) {
+  const key = `${text}|${max | 0}|${size.toFixed(1)}`, old = nameCache.get(key); if (old) return old;
+  const wide = (t, f) => { probe.font = `900 ${f}px ${FONT}`; return probe.measureText(t).width; };
+  let f = size, t = text; while (f > size * 0.76 && wide(t, f) > max) f -= size * 0.04;
+  if (wide(t, f) > max) { const ch = [...text]; do { ch.pop(); t = ch.join('').trimEnd() + '…'; } while (ch.length > 1 && wide(t, f) > max); }
+  if (nameCache.size > 400) nameCache.clear();
+  const r = { t, f, w: wide(t, f) }; nameCache.set(key, r); return r;
+}
+// Tarjeta de jugador para leer desde el sofá: cara, nombre y su dato. En las altas, el dato va debajo.
+function playerCard(x, px, py, w, h, p, u, { active, value, tile = false }) {
+  x.fillStyle = active ? 'rgba(62,84,150,.95)' : 'rgba(8,14,36,.84)'; x.strokeStyle = active ? '#ffd166' : 'rgba(255,255,255,.18)'; x.lineWidth = (active ? 5 : 1.8) * u;
+  x.beginPath(); x.roundRect(px, py, w, h, Math.min(18 * u, h * 0.3)); x.fill(); x.stroke();
+  const two = h >= 90 * u, r = Math.min(h * 0.27, 25 * u), cx = px + r * 1.35 + 10 * u, fs = two ? 29 * u : Math.min(29 * u, h * 0.46);
+  x.save(); x.translate(cx, py + h / 2); x.scale(r, r); dot(x, 0, 0, 1.35, runnerColor(p.color)); drawHead(x, p.look); x.restore();
+  const tx = cx + r * 1.35 + 10 * u, right = px + w - 14 * u, v = fitName(value, w * 0.5, fs), tw = tile ? fs * 0.78 : 0, vw = v.w + tw;
+  const name = fitName((p.away ? '💤 ' : '') + p.name, two ? right - tx : right - tx - vw - 12 * u, fs);
+  x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillStyle = '#fff'; x.font = `900 ${name.f}px ${FONT}`; x.fillText(name.t, tx, py + h * (two ? 0.32 : 0.52));
+  const vx = two ? tx : right - vw, vy = py + h * (two ? 0.71 : 0.52);
+  if (tile) { const a = fs * 0.46, b = fs * 0.9, ty = vy - b / 2; x.fillStyle = '#fdf9ef'; x.beginPath(); x.roundRect(vx, ty, a, b, a * 0.2); x.fill(); x.fillStyle = '#2a1d10'; x.fillRect(vx + a * 0.14, vy - 0.8 * u, a * 0.72, 1.6 * u); dot(x, vx + a / 2, vy - b * 0.25, a * 0.14, '#2a1d10'); dot(x, vx + a / 2, vy + b * 0.25, a * 0.14, '#2a1d10'); }
+  x.fillStyle = '#ffd166'; x.font = `900 ${v.f}px ${FONT}`; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(v.t, vx + tw, vy);
+}
+// Fila (o dos, a partir de 9) de tarjetas al pie de la pantalla.
+function cardRow(x, W, H, u, people, one) {
+  const n = people.length, rows = n > 8 ? 2 : 1, cols = Math.ceil(n / rows), gap = 12 * u, w = Math.min(340 * u, (W * 0.96 - (cols - 1) * gap) / cols), h = (rows === 1 ? 104 : 75) * u, y0 = H - rows * h - (rows - 1) * 9 * u - 13 * u;
+  people.forEach((p, i) => { const r = i / cols | 0, inRow = Math.min(cols, n - r * cols), x0 = (W - inRow * w - (inRow - 1) * gap) / 2; playerCard(x, x0 + (i % cols) * (w + gap), y0 + r * (h + 9 * u), w, h, p, u, one(p)); });
+}
 
 function drawDominoTile(x, a, b, cx, cy, w, h, vertical = false, glow = false) {
   x.save();
@@ -159,7 +186,7 @@ class DominoView {
     Object.assign(this, { W, H, k, u: Math.min(W / 1920, H / 1080) });
     this.back = layer(W, H, k, x => {
       drawTable(x, W, H, this.u, 'rgba(255,200,120,.12)', '#4a2c18', 11);
-      const u = this.u, m = 74 * u, by = 100 * u, bh = H * 0.745 - 20 * u; drawFrame(x, m, by, W - m * 2, bh, u);
+      const u = this.u, m = 74 * u, by = 100 * u, bh = H * 0.745 - 34 * u; drawFrame(x, m, by, W - m * 2, bh, u);
       const g = x.createRadialGradient(W / 2, H * 0.45, H * 0.05, W / 2, H * 0.45, W * 0.55); g.addColorStop(0, '#2a8a5c'); g.addColorStop(1, '#0c3d27'); x.fillStyle = g; x.fillRect(m, by, W - m * 2, bh);
       const r = seeded(4); x.fillStyle = 'rgba(255,255,255,.035)'; for (let i = 0; i < 1400; i++) x.fillRect(m + r() * (W - m * 2), by + r() * bh, 2 * u, 2 * u);
     });
@@ -210,29 +237,7 @@ class DominoView {
     x.fillStyle = '#cfe0ff'; x.font = `800 ${24 * u}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
     x.fillText(`Pozo: ${s.boneyard}`, W - 198 * u, H * 0.125 + 30 * u);
 
-    // Jugadores abajo (1 fila hasta 8, 2 filas compactas de 9 a 16)
-    const n = s.people.length, rowsP = n > 8 ? 2 : 1, colsP = Math.ceil(n / rowsP);
-    const gapP = 12 * u, pw = Math.min(340 * u, (W * 0.92 - (colsP - 1) * gapP) / Math.max(1, colsP));
-    const ph = rowsP === 1 ? 104 * u : 62 * u;
-    const baseY = H - rowsP * ph - (rowsP - 1) * 10 * u - 20 * u;
-    s.people.forEach((p, i) => {
-      const r = Math.floor(i / colsP), c = i % colsP;
-      const inRow = Math.min(colsP, n - r * colsP);
-      const rowW = inRow * pw + (inRow - 1) * gapP, sx = (W - rowW) / 2;
-      const px = sx + c * (pw + gapP), py = baseY + r * (ph + 10 * u), active = p.id === s.turn;
-      x.fillStyle = active ? 'rgba(62,84,150,.92)' : 'rgba(8,14,36,.8)';
-      x.strokeStyle = active ? '#ffd166' : 'rgba(255,255,255,.18)';
-      x.lineWidth = (active ? 4.5 : 1.8) * u;
-      x.beginPath(); x.roundRect(px, py, pw, ph, 16 * u); x.fill(); x.stroke();
-      const avR = rowsP === 1 ? 26 * u : 17 * u;
-      x.save(); x.translate(px + avR + 14 * u, py + ph / 2); x.scale(avR * 0.95, avR * 0.95);
-      dot(x, 0, 0, 1.35, runnerColor(p.color)); drawHead(x, p.look); x.restore();
-      const tx = px + avR * 2 + 24 * u;
-      x.fillStyle = '#fff'; x.font = `900 ${(rowsP === 1 ? 25 : 18) * u}px ${FONT}`; x.textAlign = 'left'; x.textBaseline = 'middle';
-      x.fillText(shortName(p, rowsP === 1 ? 11 : 9), tx, py + ph * 0.34);
-      x.fillStyle = '#ffd166'; x.font = `800 ${(rowsP === 1 ? 21 : 16) * u}px ${FONT}`;
-      x.fillText(`${p.count} ${p.count === 1 ? 'ficha' : 'fichas'}${p.pips !== null ? ` (${p.pips})` : ''}`, tx, py + ph * 0.72);
-    });
+    cardRow(x, W, H, u, s.people, p => ({ active: p.id === s.turn, tile: true, value: `${p.count}${p.pips !== null ? ` · ${p.pips} pts` : ''}` }));
     this.confetti.frame(x, dt, H);
   }
 }
@@ -341,27 +346,10 @@ class OcaView {
       });
     }
 
-    // Panel derecho: dado y clasificación (1 columna hasta 8, 2 columnas compactas de 9 a 16)
-    const rx = W * 0.77, rw = W * 0.21;
-    if (s.lastRoll) {
-      drawRollingDie(x, rx + rw / 2, 180 * u, 112 * u, s.lastRoll.die, this.rolledAt);
-    }
-    const sorted = [...s.people].sort((a, b) => b.pos - a.pos);
-    const twoCol = sorted.length > 8;
-    const colW = twoCol ? (rw - 10 * u) / 2 : rw, rowH = twoCol ? 78 * u : 74 * u, boxH = twoCol ? 68 * u : 62 * u;
-    sorted.forEach((p, i) => {
-      const c = twoCol ? i % 2 : 0, r = twoCol ? Math.floor(i / 2) : i;
-      const px = rx + c * (colW + 10 * u), py = 266 * u + r * rowH, active = p.id === s.turn;
-      x.fillStyle = active ? 'rgba(62,84,150,.92)' : 'rgba(8,14,36,.78)';
-      x.strokeStyle = active ? '#ffd166' : 'rgba(255,255,255,.14)';
-      x.lineWidth = (active ? 3.5 : 1.5) * u;
-      x.beginPath(); x.roundRect(px, py, colW, boxH, 14 * u); x.fill(); x.stroke();
-      dot(x, px + (twoCol ? 20 : 30) * u, py + boxH / 2, (twoCol ? 12 : 18) * u, runnerColor(p.color));
-      x.fillStyle = '#fff'; x.font = `800 ${(twoCol ? 16 : 22) * u}px ${FONT}`; x.textAlign = 'left'; x.textBaseline = 'middle';
-      x.fillText(shortName(p, twoCol ? 8 : 12), px + (twoCol ? 38 : 56) * u, py + (twoCol ? boxH * 0.34 : boxH / 2));
-      x.fillStyle = '#ffd166'; x.textAlign = twoCol ? 'left' : 'right';
-      x.fillText(`${p.pos}/63`, twoCol ? px + 38 * u : px + colW - 14 * u, py + (twoCol ? boxH * 0.72 : boxH / 2));
-    });
+    // Panel derecho: dado y clasificación, a lo alto que haya
+    const rx = W * 0.765, rw = W * 0.222, sorted = [...s.people].sort((a, b) => b.pos - a.pos), rowH = Math.min(78 * u, (H - 272 * u) / sorted.length);
+    if (s.lastRoll) drawRollingDie(x, rx + rw / 2, 180 * u, 112 * u, s.lastRoll.die, this.rolledAt);
+    sorted.forEach((p, i) => playerCard(x, rx, 260 * u + i * rowH, rw, rowH - 8 * u, p, u, { active: p.id === s.turn, value: String(p.pos) }));
     drawClock(x, u, s.endAt, s.phase);
     this.confetti.frame(x, dt, H);
   }
@@ -542,18 +530,15 @@ class ParchisView {
     // Panel derecho: dado y jugadores
     const rx = W * 0.71, rw = W * 0.255;
     if (s.die) drawRollingDie(x, rx + rw / 2, 196 * u, 128 * u, s.die, this.rolledAt, cur ? PARCHIS_COLORS[cur.seat] : '#ffd166');
+    const many = s.people.some(p => (p.names?.length || 1) > 1), ph = (many ? 178 : 120) * u;
     s.people.forEach((p, i) => {
-      const py = 296 * u + i * 116 * u, active = p.active || p.id === s.turn;
-      x.fillStyle = active ? 'rgba(54,74,136,.92)' : 'rgba(8,14,36,.8)';
-      x.strokeStyle = active ? PARCHIS_COLORS[p.seat] : 'rgba(255,255,255,.15)';
-      x.lineWidth = (active ? 5 : 2) * u;
-      x.beginPath(); x.roundRect(rx, py, rw, 98 * u, 20 * u); x.fill(); x.stroke();
-      dot(x, rx + 42 * u, py + 49 * u, 26 * u, PARCHIS_COLORS[p.seat]);
-      x.save(); x.translate(rx + 42 * u, py + 49 * u); x.scale(18 * u, 18 * u); drawHead(x, p.look); x.restore();
-      x.fillStyle = '#fff'; x.font = `900 ${(p.name.length > 15 ? 20 : 25) * u}px ${FONT}`; x.textAlign = 'left'; x.textBaseline = 'middle';
-      x.fillText(shortName(p, 24), rx + 84 * u, py + 33 * u);
-      x.fillStyle = '#ffd166'; x.font = `800 ${20 * u}px ${FONT}`;
-      x.fillText(`Meta: ${p.finished}/${s.perPlayer}  ·  Comidas: ${p.eats}`, rx + 84 * u, py + 68 * u);
+      const names = p.names?.length ? p.names : [{ name: p.name }], py = 288 * u + i * (ph + 14 * u), active = p.active || p.id === s.turn, col = PARCHIS_COLORS[p.seat], cx = rx + 50 * u;
+      x.fillStyle = active ? 'rgba(54,74,136,.94)' : 'rgba(8,14,36,.84)'; x.strokeStyle = active ? col : 'rgba(255,255,255,.15)'; x.lineWidth = (active ? 6 : 2) * u;
+      x.beginPath(); x.roundRect(rx, py, rw, ph, 22 * u); x.fill(); x.stroke();
+      dot(x, cx, py + ph / 2, 34 * u, col); x.save(); x.translate(cx, py + ph / 2); x.scale(24 * u, 24 * u); drawHead(x, p.look); x.restore();
+      const tx = rx + 98 * u, w = rw - 112 * u, cols = names.length > 1 ? 2 : 1, cw = w / cols; x.textAlign = 'left'; x.textBaseline = 'middle';
+      names.forEach((o, q) => { const now = active && names.length > 1 && o.id === s.turn, t = fitName(`${p.away ? '💤 ' : ''}${o.name}`, cw - 10 * u, 28 * u); x.fillStyle = now ? '#ffd166' : '#fff'; x.font = `900 ${t.f}px ${FONT}`; x.fillText(t.t, tx + (q % cols) * cw, py + (names.length > 1 ? 36 : 40) * u + (q / cols | 0) * 42 * u); });
+      const t = fitName(`Meta ${p.finished}/${s.perPlayer} · Comidas ${p.eats}`, w, 25 * u); x.fillStyle = names.length > 1 ? '#cfe0ff' : '#ffd166'; x.font = `900 ${t.f}px ${FONT}`; x.fillText(t.t, tx, py + ph - 34 * u);
     });
     drawClock(x, u, s.endAt, s.phase);
     this.confetti.frame(x, dt, H);
@@ -579,7 +564,7 @@ class HangmanView {
     Object.assign(this, { W, H, k, u: Math.min(W / 1920, H / 1080) });
     this.back = layer(W, H, k, x => {
       drawTable(x, W, H, this.u, 'rgba(150,130,255,.16)', '#2b1f3a', 19);
-      const u = this.u, m = 70 * u, by = 106 * u, bh = H * 0.735; drawFrame(x, m, by, W - m * 2, bh, u);
+      const u = this.u, m = 70 * u, by = 106 * u, bh = H * 0.708; drawFrame(x, m, by, W - m * 2, bh, u);
       const g = x.createRadialGradient(W * 0.45, H * 0.35, 60 * u, W * 0.5, H * 0.45, W * 0.55); g.addColorStop(0, '#35405f'); g.addColorStop(1, '#1b2238'); x.fillStyle = g; x.fillRect(m, by, W - m * 2, bh); // pizarra
       const r = seeded(31); x.lineCap = 'round'; for (let i = 0; i < 26; i++) { x.strokeStyle = `rgba(255,255,255,${0.012 + r() * 0.022})`; x.lineWidth = (30 + r() * 60) * u; const px = m + r() * (W - m * 2), py = by + r() * bh; x.save(); x.beginPath(); x.rect(m, by, W - m * 2, bh); x.clip(); x.beginPath(); x.moveTo(px, py); x.lineTo(px + (r() - 0.3) * 500 * u, py + (r() - 0.5) * 120 * u); x.stroke(); x.restore(); }
     });
@@ -620,7 +605,7 @@ class HangmanView {
 
     // Horca a la izquierda
     this.drawGallows(x, W * 0.17, H * 0.46, u * 1.3, s.misses, s.roundState === 'reveal' && s.misses < s.maxMisses);
-    outlined(x, `Fallos: ${s.misses} / ${s.maxMisses}`, W * 0.17, H * 0.79, 38 * u, s.misses >= 5 ? '#ff8a8f' : '#cfe0ff');
+    outlined(x, `Fallos: ${s.misses} / ${s.maxMisses}`, W * 0.17, H * 0.772, 38 * u, s.misses >= 5 ? '#ff8a8f' : '#cfe0ff');
 
     // Categoría + palabra gigante a la derecha
     const rx = W * 0.64;
@@ -666,28 +651,7 @@ class HangmanView {
       x.fillText(ch, px + kw / 2, py + kh / 2 + 1 * u);
     });
 
-    // Marcador de jugadores abajo (1 fila hasta 8, 2 filas compactas de 9 a 16)
-    const sorted = [...s.people].sort((a, b) => b.points - a.points).slice(0, 16);
-    const rowsH = sorted.length > 8 ? 2 : 1, colsH = Math.ceil(sorted.length / rowsH);
-    const gapH = 10 * u, pw = Math.min(230 * u, (W * 0.94 - (colsH - 1) * gapH) / Math.max(1, colsH));
-    const ph = rowsH === 1 ? 72 * u : 52 * u;
-    const baseY = H - rowsH * ph - (rowsH - 1) * 8 * u - 18 * u;
-    sorted.forEach((p, i) => {
-      const r = Math.floor(i / colsH), c = i % colsH;
-      const inRow = Math.min(colsH, sorted.length - r * colsH);
-      const rowW = inRow * pw + (inRow - 1) * gapH, px0 = (W - rowW) / 2;
-      const px = px0 + c * (pw + gapH), py0 = baseY + r * (ph + 8 * u), active = p.id === s.turn;
-      x.fillStyle = active ? 'rgba(62,84,150,.95)' : 'rgba(8,14,36,.82)';
-      x.strokeStyle = active ? '#ffd166' : 'rgba(255,255,255,.16)';
-      x.lineWidth = (active ? 3.5 : 1.5) * u;
-      x.beginPath(); x.roundRect(px, py0, pw, ph, 14 * u); x.fill(); x.stroke();
-      const hr = (rowsH === 1 ? 17 : 12) * u; x.save(); x.translate(px + (rowsH === 1 ? 30 : 22) * u, py0 + ph / 2); x.scale(hr, hr); dot(x, 0, 0, 1.35, runnerColor(p.color)); drawHead(x, p.look); x.restore();
-      const tx = px + (rowsH === 1 ? 56 : 42) * u;
-      x.fillStyle = '#fff'; x.font = `800 ${(rowsH === 1 ? 20 : 16) * u}px ${FONT}`; x.textAlign = 'left'; x.textBaseline = 'middle';
-      x.fillText(shortName(p, 9), tx, py0 + ph * 0.34);
-      x.fillStyle = '#ffd166'; x.font = `900 ${(rowsH === 1 ? 20 : 16) * u}px ${FONT}`;
-      x.fillText(`${p.points} pts`, tx, py0 + ph * 0.72);
-    });
+    cardRow(x, W, H, u, [...s.people].sort((a, b) => b.points - a.points).slice(0, 16), p => ({ active: p.id === s.turn, value: String(p.points) }));
     this.confetti.frame(x, dt, H);
   }
 }

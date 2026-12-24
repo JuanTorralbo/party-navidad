@@ -15,7 +15,7 @@ const plain = s => String(s || '').toUpperCase()
 const norm = s => plain(s).replace(/[^A-ZÑ ]/g, '').replace(/\s+/g, ' ').trim();
 
 const meta = {
-  id: 'ahorcado', name: 'El Ahorcado', emoji: '🪢', minPlayers: 2, maxPlayers: 16, free: true,
+  id: 'ahorcado', name: 'El Ahorcado', emoji: '🪢', minPlayers: 2, patient: true, maxPlayers: 16, free: true,
   description: 'Adivina la palabra letra a letra, o resuélvela antes que nadie.',
   choiceLabel: 'Temática',
   choices: [{ id: 'mezcla', name: '🎲 Mezcla' }, ...Object.entries(PACKS).map(([id, p]) => ({ id, name: p.name }))],

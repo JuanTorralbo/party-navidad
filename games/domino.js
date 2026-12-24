@@ -6,7 +6,7 @@ const { now, clamp, shuffle, roster, createMatch, createAway, plural } = require
 const TURN_MS = 22000;
 
 const meta = {
-  id: 'domino', name: 'Dominó', emoji: '🀫', minPlayers: 2, maxPlayers: 16, free: true,
+  id: 'domino', name: 'Dominó', emoji: '🀫', minPlayers: 2, patient: true, maxPlayers: 16, free: true,
   description: 'El clásico dominó doble 6 (hasta 16 jugadores): encaja tus fichas antes que nadie.',
   instructions: [
     '🀫 Hasta 4 jugadores: 7 fichas con 1 juego doble 6. De 5 a 16 jugadores: 5 fichas con juegos combinados.',

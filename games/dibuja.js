@@ -10,7 +10,7 @@ const MAX_POINTS = 12000; // límite de puntos por dibujo
 const COLORS = 8, SIZES = 3;
 
 const meta = {
-  id: 'dibuja', name: 'Dibuja y adivina', emoji: '✏️', minPlayers: 2,
+  id: 'dibuja', name: 'Dibuja y adivina', emoji: '✏️', minPlayers: 2, patient: true,
   description: 'Uno dibuja en su móvil, sale en la tele y los demás lo adivinan.',
   instructions: [
     '✏️ Por turnos, a uno le sale una palabra secreta y la dibuja en el móvil.',
@@ -102,6 +102,8 @@ function create(room, io) {
     if (++round >= rounds) return end();
     const q = queues[(first + round) % 2];
     do { drawer = q.shift(); q.push(drawer); } while (!people.has(drawer)); // los que se van salen de la cola
+    // A quien está sin conexión se le salta, si en su equipo hay alguien que sí esté.
+    for (let k = 0; k < q.length && !room.players.get(drawer)?.connected; k++) { drawer = q.shift(); q.push(drawer); }
     const d = people.get(drawer);
     drawn.set(drawer, (drawn.get(drawer) || 0) + 1);
     word = pickWord(d.bot); strokes = []; count = 0; feed = []; started = swapped = false; slots();
@@ -195,6 +197,7 @@ function create(room, io) {
     hostState,
     playerState: id => people.has(id) && !['finished', 'done'].includes(m.phase)
       ? { id: meta.id, startAt: m.startAt, instructions: meta.instructions, current: m.phase === 'draw' ? { ...turnFor(people.get(id)), strokes: id === drawer ? strokes : undefined } : null } : null,
+    offline(id) { if (id === drawer && m.phase === 'draw' && !started) later(6000, () => { if (!started && !room.players.get(id)?.connected) reveal(); }); else checkAll(); },
     leave(id) {
       const p = people.get(id);
       if (!p || m.phase === 'finished') return;

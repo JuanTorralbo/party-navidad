@@ -7,7 +7,7 @@ const TURN_MS = 14000, LIMIT_MS = 6 * 60000; // pasado el límite gana quien vay
 const OCAS = [5, 9, 14, 18, 23, 27, 32, 36, 41, 45, 50, 54, 59];
 
 const meta = {
-  id: 'oca', name: 'La Oca', emoji: '🪿', minPlayers: 2, maxPlayers: 16, free: true,
+  id: 'oca', name: 'La Oca', emoji: '🪿', minPlayers: 2, patient: true, maxPlayers: 16, free: true,
   description: 'El tablero clásico de 63 casillas: de oca a oca y tiro porque me toca.',
   instructions: [
     '🎲 En tu turno, pulsa en tu móvil para tirar el dado y avanzar por la espiral.',

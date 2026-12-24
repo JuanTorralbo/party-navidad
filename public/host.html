@@ -50,6 +50,7 @@
   .av{width:1.75em;height:1.75em;border-radius:50%;flex:none;display:block}
   .chip i{width:10px;height:10px;border-radius:50%;background:#b8c2d4;flex:none}.chip i.ok{background:#12a150}.chip i.meh{background:#e8a100}.chip i.bad{background:#dc2b3c}
   .chip .kick{background:rgba(11,22,48,.1);border:none;border-radius:50%;width:1.35em;height:1.35em;display:inline-flex;align-items:center;justify-content:center;font-size:.82em;font-weight:900;color:#4a5875;padding:0;line-height:1}
+  .chip u{text-decoration:none;font-size:.85em;line-height:1}
   .chip .kick:hover{background:#dc2b3c;color:#fff}
   .chip.off{opacity:.48}
   .team-tip{font-size:13px;color:var(--soft);margin:8px 0 0;opacity:.82}
@@ -121,6 +122,7 @@
   .modal h1{margin:0 0 18px;font-size:clamp(34px,3.2vw,62px);line-height:1.05}
   .modal ul{font-size:clamp(19px,1.55vw,30px);line-height:1.35;padding:0;margin:0;list-style:none}
   .modal li{margin:11px 0}.modal p{font-size:clamp(18px,1.4vw,26px);line-height:1.45;color:var(--soft);margin:0 0 12px}
+  .actions .btn[hidden]{display:none}
   .actions{display:flex;flex-wrap:wrap;gap:16px;margin-top:28px}
   #choices h2{font-size:clamp(20px,1.5vw,28px);margin:22px 0 10px}#choices div{display:flex;flex-wrap:wrap;gap:10px}
   #choices button{border:3px solid transparent;border-radius:14px;background:#24385f;padding:9px 16px;font-weight:800;font-size:clamp(16px,1.25vw,24px)}
@@ -261,6 +263,7 @@
   <button id="exit">Salir</button>
 </section>
 
+<div id="quitBox" class="modal"><div class="card"><h1>¿Salir del juego?</h1><p id="quitText"></p><div class="actions"><button class="btn big" id="quitBack">Seguir jugando</button><button class="btn big ghost" id="quitSkip">Saltar este juego</button><button class="btn big ghost" id="quitGo"></button></div></div></div>
 <div id="partyBox" class="modal"><div class="card" id="partyCard"></div></div>
 <div id="rankBox" class="modal"><div class="card" id="rankCard">
   <h1>Ranking</h1>

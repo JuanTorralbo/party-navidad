@@ -9,7 +9,7 @@ const LETTERS = 'AABCCDEFGHJLLMMNOPPRSSTTV'.split('');
 const CATS = [['🙋', 'Nombre'], ['🐾', 'Animal'], ['🍽️', 'Comida o bebida'], ['🌍', 'Ciudad o país'], ['🛋️', 'Cosa de casa'], ['🧑‍🚒', 'Profesión']];
 
 const meta = {
-  id: 'stop', name: 'Stop', emoji: '✋', minPlayers: 2, maxPlayers: 16, free: true, ...MODES,
+  id: 'stop', name: 'Stop', emoji: '✋', minPlayers: 2, patient: true, maxPlayers: 16, free: true, ...MODES,
   description: 'Una letra, cinco casillas y mucha prisa. El tutti frutti de siempre.',
   instructions: [
     '🔤 Sale una letra. Escribe en tu móvil un nombre, un animal, una comida… que empiecen por ella.',
@@ -118,6 +118,7 @@ function create(room, io, opts = {}) {
     },
     hostState,
     playerState: id => (people.has(id) && m.phase !== 'finished' ? forPlayer(people.get(id)) : null),
+    offline: allOk,
     leave(id) { if (!people.delete(id) || m.phase === 'finished') return; items = items.filter(o => o.id !== id); if (people.size < 1) return finish(); pushHost(); if (step === 'review') allOk(); },
     stop() { pushHost.cancel(); m.stop(); },
     test: { people, info: () => ({ step, round, letter, cat, items, cats }) }, // para las pruebas

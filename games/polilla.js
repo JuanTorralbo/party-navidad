@@ -16,7 +16,7 @@ const PENALTY = { num: 1, hormiga: 5, cucaracha: 5, mosquito: 5, arana: 5, polil
 const DECK = { num: 8, hormiga: 1, cucaracha: 1, mosquito: 1, arana: 1, polilla: 1.6 }; // copias de cada número
 
 const meta = {
-  id: 'polilla', name: 'La polilla tramposa', emoji: '🦋', minPlayers: 3, maxPlayers: 16, free: true,
+  id: 'polilla', name: 'La polilla tramposa', emoji: '🦋', minPlayers: 3, patient: true, maxPlayers: 16, free: true,
   description: 'Cartas para 3 a 16 tramposos: quédate sin ellas sin que te pillen.',
   instructions: [
     '🃏 En tu turno, juega una carta con un número más o uno menos que la del montón. Del 5 se pasa al 1.',

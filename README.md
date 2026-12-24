@@ -1,4 +1,4 @@
-# 🎄 Party Navidad (v0.8.2)
+# 🎄 Party Navidad (v0.9.0)
 
 Juegos de fiesta estilo **AirConsole**: un ordenador/tele hace de pantalla y los **móviles de los jugadores son los mandos** (sin instalar nada, solo escanear un QR).
 
@@ -17,7 +17,9 @@ npm start
 - **Activa el «modo juego» de la tele**: muchas añaden entre 50 y 150 ms de retraso por su cuenta. Lo que quede se compensa con el botón **Ajustar la tele** (15 segundos, una vez por tele).
 - En la sala, el punto junto a cada nombre indica su WiFi: verde bien, amarillo regular, rojo mal.
 - **El Mac no se duerme**: mientras el servidor está abierto en un Mac, `caffeinate` lo mantiene despierto (se apaga con `NO_CAFFEINATE=1`).
-- **Modo fiesta** juega varios juegos seguidos en orden aleatorio, con accesos rápidos (**Rápida 3**, **Normal 5**, **Clásicos**, **Sin cámara**, **Todos**), elección de **cada cual para sí / por equipos / alternando** para los juegos que valen de las dos maneras, botón **Pausar** entre juegos y podio final de 3 escalones.
+- **Modo fiesta** juega varios juegos seguidos en orden aleatorio, con accesos rápidos (**Rápida 3**, **Normal 5**, **Clásicos**, **Sin cámara**, **Todos**), elección de **cada cual para sí / por equipos / alternando** para los juegos que valen de las dos maneras, botón **Pausar** entre juegos y podio final de 3 escalones. Si la tele se recarga, la fiesta sigue por donde iba.
+- **Elegir juego desde el móvil**: quien lleva más tiempo en la sala (📱 junto a su nombre en la tele) tiene el botón **🎮 Elegir juego** y maneja también el modo fiesta. Si se va, le toca a la siguiente persona.
+- **Salir** de un juego pregunta antes; en el modo fiesta se puede saltar solo ese juego.
 
 ## Jugar desde la nube (GitHub Codespaces)
 Un ordenador de GitHub ejecuta el servidor; la tele y los móviles entran por internet, sin compartir WiFi y sin avisos de certificado.
@@ -160,8 +162,12 @@ El servidor simula a 60 pasos por segundo y manda a la tele 30 fotos por segundo
 | `game:state` / `game:event` | srv→host (y `event` al móvil afectado) | según juego |
 | `game:over` | srv→host/móviles | host `{winner,note,free,podium,counts,…}`, móvil `{won,title,note,place,of,points,general}` (`null` = empate) |
 | `room:closed` | srv→móviles | — |
+| `host:panel` / `panel` | host→srv→móvil que manda | lo que se puede hacer ahora: `{view:'lobby'｜'next'｜'game',…}` |
+| `boss:panel` (ack) / `boss:do` / `remote` | móvil que manda→srv→host | pide el panel / `{do:'play'｜'party'｜'go'｜'pause'｜'skip'｜'stop',…}` |
+| `host:refused` | srv→host | no se puede empezar ese juego ahora |
+| `tv` | srv→móviles | la tele se ha desconectado (`false`) o ha vuelto (`true`) |
 
-Reconexión: un móvil bloqueado conserva su sitio 25 s (2 min al saltar a HTTPS) y la sala aguanta 30 s sin la tele.
+Reconexión: un móvil bloqueado conserva su sitio 25 s (2 min en los juegos con `meta.patient` y al saltar a HTTPS). `offline(id)`, opcional en cada juego, avisa en cuanto se corta una conexión. Con gente dentro, la sala aguanta 10 min sin la tele. Las salas se copian en `data/salas.json` cada 5 s: tras reiniciar el programa, todos vuelven solos (se pierde solo la partida a medias).
 
 ## Ideas / próximos pasos
 - [ ] Más juegos. Los que inclinen el móvil o usen la cámara tienen que pasar por la página segura, como los duendes y los karts (`jumpToSecure` en `ar-pad.js`).

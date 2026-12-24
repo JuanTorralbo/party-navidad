@@ -27,7 +27,7 @@ const QUESTIONS = [
 ];
 
 const meta = {
-  id: 'quien', name: '¿Quién es quién?', emoji: '🧐', minPlayers: 2,
+  id: 'quien', name: '¿Quién es quién?', emoji: '🧐', minPlayers: 2, patient: true,
   description: 'Descubrid al personaje secreto a base de preguntas de sí o no.',
   instructions: [
     '🧐 Cada equipo busca a su personaje secreto entre los 24 del tablero.',
@@ -163,6 +163,7 @@ function create(room, io) {
     input(id, data) { const p = people.get(id); if (!p) return; away.back(p); if (data.type === 'vote') vote(p, data); },
     hostState,
     playerState: id => (people.has(id) && !['finished', 'done'].includes(m.phase) ? { id: meta.id, startAt: m.startAt, instructions: meta.instructions, board, current: round >= 0 ? forPlayer(people.get(id)) : null } : null),
+    offline: checkAll,
     leave(id) {
       const p = people.get(id);
       if (!p || ['finished', 'done'].includes(m.phase)) return;

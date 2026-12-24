@@ -8,7 +8,7 @@ const ANSWER_MS = 14000, ANSWER_VF_MS = 9000;
 const REVEAL_MS = 5500;
 
 const meta = {
-  id: 'quiz', name: 'Quiz', emoji: '🎓', minPlayers: 2,
+  id: 'quiz', name: 'Quiz', emoji: '🎓', minPlayers: 2, patient: true,
   description: 'Ocho preguntas contrarreloj. Elige tema y demostrad quién sabe más.',
   instructions: [
     '📺 La pregunta sale en la tele y las respuestas, en tu móvil.',
@@ -132,6 +132,7 @@ function create(room, io, opts) {
     hostState,
     playerState: id => people.has(id) && !['finished', 'done'].includes(m.phase)
       ? { id: meta.id, startAt: m.startAt, instructions: meta.instructions, current: m.phase === 'question' && !people.get(id).answer ? forPlayer(people.get(id)) : null } : null,
+    offline: checkAll,
     leave(id) {
       const p = people.get(id);
       if (!p || m.phase === 'finished') return;

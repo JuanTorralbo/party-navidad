@@ -17,8 +17,11 @@ const PORT = +process.env.PORT || 3000;
 const HTTPS_PORT = +process.env.HTTPS_PORT || PORT + 443;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data'); // ranking y certificado
 const PLAYER_GRACE_MS = 25000; // un móvil bloqueado conserva su sitio este tiempo
+const PATIENT_MS = 120000;     // más en los juegos por turnos o preguntas: ahí no estorba y puede volver
 const MOVING_MS = 120000;      // más si está pasando a la página con cámara (hay que aceptar un aviso)
 const HOST_GRACE_MS = 30000;   // y la sala sobrevive a una recarga de la tele
+const HOST_AWAY_MS = 600000;   // con gente dentro, también a que la tele se quede un rato sin conexión
+const ROOMS_MAX_AGE = 1800000; // tras reiniciar el programa se recuperan las salas de la última media hora
 const MAX_PLAYERS = 24;        // límite razonable para una sala doméstica
 const LOOKS = 6, COLORS = 12;  // personajes y colores disponibles (se dibujan en public/js/art.js)
 const VERSION = require('./package.json').version;
@@ -109,6 +112,7 @@ function lobbyState(room) {
     playing: !!room.game,
     score: room.score,
     secure: !!secureUrl,
+    boss: bossOf(room),
   };
 }
 // Los móviles no necesitan la lista de juegos (es casi todo el peso): con doce personas entrando a la vez se nota.
@@ -118,6 +122,8 @@ function pushLobby(room) {
   io.to(room.code).except(room.hostId).emit('lobby', light);
 }
 const teamSizes = room => [0, 1].map(t => [...room.players.values()].filter(p => p.team === t).length);
+// Manda en la tele desde su móvil quien lleve más tiempo en la sala.
+const bossOf = room => [...room.players.values()].find(p => !p.bot && p.connected)?.id || null;
 const smallestTeam = room => { const [a, b] = teamSizes(room); return a <= b ? 0 : 1; };
 
 // El color menos repetido, primero en su equipo y luego en la sala: así cada uno se reconoce en la tele.
@@ -151,13 +157,26 @@ function award(room, results, teams) {
 }
 function setTeam(room, p, team) { p.team = team; p.color = freeColor(room, team, p); }
 
+function hostGone(room) {
+  clearTimeout(room.timer);
+  room.timer = setTimeout(() => closeRoom(room), [...room.players.values()].some(p => !p.bot) ? HOST_AWAY_MS : HOST_GRACE_MS);
+}
+
 function removePlayer(room, id) {
   if (!room.players.delete(id)) return;
   room.game?.leave?.(id);
   pushLobby(room);
 }
 
+// Al empezar un juego de reflejos, a quien ya estaba sin conexión se le espera poco: si no, frenaría a su equipo.
+function waitFor(room, p) {
+  clearTimeout(p.timer);
+  const ms = p.moving ? MOVING_MS : room.game?.patient ? PATIENT_MS : PLAYER_GRACE_MS;
+  p.timer = setTimeout(() => removePlayer(room, p.id), ms);
+}
+
 function closeRoom(room) {
+  clearTimeout(room.timer);
   room.game?.stop();
   room.players.forEach(p => clearTimeout(p.timer));
   for (const [k, v] of handoffs) if (v.code === room.code) handoffs.delete(k);
@@ -191,18 +210,22 @@ io.on('connection', socket => {
   socket.on('host:create', async (opts, cb) => {
     if (typeof opts === 'function') [opts, cb] = [{}, opts];
     if (typeof cb !== 'function') return;
-    let room = opts?.token && [...rooms.values()].find(r => r.token === opts.token);
+    const byToken = t => typeof t === 'string' && t ? [...rooms.values()].find(r => r.token === t) : null;
+    let room = byToken(opts?.token);
+    // Si se cerró la pestaña y se abre otra en la misma tele, sigue la misma sala (si nadie más la está enseñando).
+    if (!room) { const last = byToken(opts?.last); if (last && !last.hostOn) room = last; }
     if (!room) {
       room = { code: newCode(), token: randomUUID(), players: new Map(), game: null, score: [0, 0], tonight: new Map() };
       rooms.set(room.code, room);
     }
     clearTimeout(room.timer);
-    room.hostId = socket.id;
+    room.hostId = socket.id; room.hostOn = true;
     socket.join(room.code);
     socket.data = { role: 'host', code: room.code };
     const url = `${BASE_URL}/play?room=${room.code}`;
     const qr = await QRCode.toDataURL(url, { margin: 1, width: 720 });
     cb({ code: room.code, token: room.token, url, qr, lobby: lobbyState(room), ranking: rankingState(room) });
+    socket.to(room.code).emit('tv', true);
     if (room.game) socket.emit('game:start', room.game.hostState()); // la tele se recargó a media partida
   });
 
@@ -210,8 +233,9 @@ io.on('connection', socket => {
     const room = hostRoom();
     const Game = games.get(gameId);
     if (!room || room.game || !Game) return;
+    const refuse = () => socket.emit('host:refused'); // alguien se ha ido justo ahora: que la tele elija otra cosa
     const { minPlayers, maxPlayers = Infinity, solo, free } = Game.meta;
-    if (room.players.size < minPlayers || room.players.size > maxPlayers || (!solo && !free && teamSizes(room).includes(0))) return;
+    if (room.players.size < minPlayers || room.players.size > maxPlayers || (!solo && !free && teamSizes(room).includes(0))) return refuse();
     const game = Game.create(room, {
       toHost: (ev, d) => io.to(room.hostId).emit(ev, d),
       toPlayers: (ev, d) => io.to(room.code).except(room.hostId).emit(ev, d),
@@ -225,7 +249,9 @@ io.on('connection', socket => {
         pushLobby(room);
       },
     }, opts && typeof opts === 'object' ? opts : {});
+    game.patient = !!Game.meta.patient;
     room.game = game;
+    for (const p of room.players.values()) if (!p.bot && !p.connected) waitFor(room, p);
     pushLobby(room);
   });
 
@@ -233,6 +259,16 @@ io.on('connection', socket => {
     const room = hostRoom();
     if (room?.game) { room.game.stop(); room.game = null; pushLobby(room); }
   });
+
+  // La tele cuenta qué se puede hacer ahora y quien manda lo ve en su móvil, para no tener que ir hasta el ratón.
+  socket.on('host:panel', panel => {
+    const room = hostRoom();
+    if (!room || !panel || typeof panel !== 'object') return;
+    room.panel = panel;
+    const s = room.players.get(bossOf(room))?.socketId; if (s) io.to(s).emit('panel', panel);
+  });
+  socket.on('boss:panel', cb => { const room = myRoom(), p = me(); if (typeof cb === 'function') cb(p && bossOf(room) === p.id ? room.panel || null : null); });
+  socket.on('boss:do', d => { const room = myRoom(), p = me(); if (p && d && typeof d === 'object' && bossOf(room) === p.id) io.to(room.hostId).emit('remote', d); });
 
   socket.on('host:input', data => { const room = hostRoom(); if (data) room?.game?.hostInput?.(data); });
 
@@ -340,7 +376,7 @@ io.on('connection', socket => {
     player.connected = true; player.moving = false;
     socket.join(room.code);
     socket.data = { role: 'player', code: room.code, playerId: player.id };
-    cb({ ok: true, player: { id: player.id, name: player.name, team: player.team, look: player.look, color: player.color }, token: player.token, playing: !!room.game });
+    cb({ ok: true, player: { id: player.id, name: player.name, team: player.team, look: player.look, color: player.color }, token: player.token, playing: !!room.game, tv: !!room.hostOn });
     const resume = room.game?.playerState(player.id);
     if (resume) socket.emit('game:start', resume);
     pushLobby(room);
@@ -382,16 +418,52 @@ io.on('connection', socket => {
     const room = myRoom();
     if (!room) return;
     if (room.hostId === socket.id) {
-      room.timer = setTimeout(() => closeRoom(room), HOST_GRACE_MS);
+      room.hostOn = false; hostGone(room);
+      io.to(room.code).emit('tv', false);
       return;
     }
     const p = me();
     if (!p || p.socketId !== socket.id) return; // ya ha vuelto con otra conexión
     p.connected = false;
-    p.timer = setTimeout(() => removePlayer(room, p.id), p.moving ? MOVING_MS : PLAYER_GRACE_MS);
+    waitFor(room, p);
+    room.game?.offline?.(p.id); // por si solo se le esperaba a él
     pushLobby(room);
   });
 });
+
+// ---------- Copia de las salas ----------
+// Si el programa se reinicia (o se va la luz), la tele y los móviles vuelven solos a su sala, con sus nombres,
+// equipos y puntos de la noche. Solo se pierde la partida que hubiera a medias.
+const ROOMS_FILE = path.join(DATA_DIR, 'salas.json');
+const MEMORY = ['usedQuestions', 'usedSecrets', 'usedWords', 'usedHang', 'usedStop']; // lo que ya ha salido esta noche
+let roomsText = '[]';
+function snapshot() {
+  return JSON.stringify([...rooms.values()].filter(r => [...r.players.values()].some(p => !p.bot)).map(r => ({
+    code: r.code, token: r.token, score: r.score, tonight: [...r.tonight], memory: MEMORY.filter(k => r[k]).map(k => [k, [...r[k]]]),
+    players: [...r.players.values()].map(({ id, token, name, team, look, color, bot }) => ({ id, token, name, team, look, color, bot: !!bot })),
+  })));
+}
+function saveRooms(force) {
+  const text = snapshot(); if (text === '[]' && roomsText === '[]') return;
+  if (text === roomsText && !force && Date.now() - saveRooms.at < 60000) return;
+  roomsText = text; saveRooms.at = Date.now();
+  try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(ROOMS_FILE + '.tmp', JSON.stringify({ at: Date.now(), rooms: JSON.parse(text) }), { mode: 0o600 }); fs.renameSync(ROOMS_FILE + '.tmp', ROOMS_FILE); } catch (e) { console.error('No se pudieron guardar las salas:', e.message); }
+}
+function restoreRooms() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(ROOMS_FILE, 'utf8'));
+    if (Date.now() - saved.at > ROOMS_MAX_AGE) return;
+    for (const r of saved.rooms) {
+      const room = { code: r.code, token: r.token, hostId: '', hostOn: false, players: new Map(), game: null, score: r.score, tonight: new Map(r.tonight) };
+      for (const [k, list] of r.memory) if (MEMORY.includes(k)) room[k] = new Set(list);
+      for (const p of r.players) { room.players.set(p.id, { ...p, connected: p.bot }); }
+      rooms.set(room.code, room); hostGone(room);
+      for (const p of room.players.values()) if (!p.bot) p.timer = setTimeout(() => removePlayer(room, p.id), PATIENT_MS);
+    }
+  } catch (e) { if (e.code !== 'ENOENT') console.error('No se pudieron recuperar las salas:', e.message); }
+}
+restoreRooms();
+setInterval(saveRooms, 5000);
 
 // La tele enseña en la sala la conexión de cada móvil.
 setInterval(() => {
@@ -402,7 +474,7 @@ setInterval(() => {
 process.on('uncaughtException', e => console.error(new Date().toLocaleTimeString(), e));
 server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `El puerto ${PORT} ya está en uso.` : e); process.exit(1); });
 
-for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { general.flush(); process.exit(0); });
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { general.flush(); saveRooms(true); process.exit(0); });
 
 // En un Mac, que no se duerma ni apague la pantalla a mitad de fiesta. Deja de actuar al cerrar el juego.
 function stayAwake() {

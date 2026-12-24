@@ -1,6 +1,6 @@
 {
   "name": "party-navidad",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "description": "Juegos de fiesta estilo AirConsole: la tele es la pantalla, los móviles son los mandos.",
   "main": "server.js",
   "engines": { "node": ">=20" },

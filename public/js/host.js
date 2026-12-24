@@ -6,10 +6,12 @@ const MUSIC = { 'karts': 'race', 'polilla': 'lobby', 'impostor': 'lobby', 'quien
 
 // ---------- Conexión ----------
 let roomUrl = '', knownHumans = null;
+const store = { get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } }, set(k, v) { sessionStorage.setItem(k, JSON.stringify(v)); } };
 socket.on('connect', () => {
   $('lost').style.display = 'none';
-  socket.emit('host:create', { token: sessionStorage.getItem('hostToken') }, res => {
-    sessionStorage.setItem('hostToken', res.token);
+  socket.emit('host:create', { token: sessionStorage.getItem('hostToken'), last: localStorage.getItem('hostToken') }, res => {
+    sessionStorage.setItem('hostToken', res.token); localStorage.setItem('hostToken', res.token); panelSent = '';
+    if (!party) restoreParty(res.token);
     roomUrl = res.url;
     $('qr').src = res.qr; $('code').textContent = res.code; $('url').textContent = res.url.replace(/^https?:\/\//, '').split('?')[0];
     showRanking(res.ranking); renderLobby(res.lobby);
@@ -35,7 +37,7 @@ function renderLobby(l) {
     const list = l.players.filter(p => p.team === t);
     $('c' + t).textContent = list.length ? `(${list.length})` : '';
     const box = $('team' + t);
-    box.innerHTML = list.map(p => `<span class="chip ${p.connected ? '' : 'off'}" data-id="${p.id}" title="Clic para cambiar de equipo">${avatarImg(p)}${esc(p.name)}${p.bot ? '' : '<i></i>'}<button class="kick" type="button" data-kick="${p.id}" aria-label="Sacar a ${esc(p.name)}" title="Sacar de la sala">×</button></span>`).join('') || '<span class="none">Nadie todavía</span>';
+    box.innerHTML = list.map(p => `<span class="chip ${p.connected ? '' : 'off'}" data-id="${p.id}" title="Clic para cambiar de equipo">${avatarImg(p)}${esc(p.name)}${p.id === l.boss ? '<u title="Puede elegir juego desde su móvil">📱</u>' : ''}${p.bot ? '' : '<i></i>'}<button class="kick" type="button" data-kick="${p.id}" aria-label="Sacar a ${esc(p.name)}" title="Sacar de la sala">×</button></span>`).join('') || '<span class="none">Nadie todavía</span>';
     box.querySelectorAll('.chip').forEach(el => { el.onclick = e => { if (e.target.closest('.kick')) return; socket.emit('host:move', el.dataset.id); }; });
     box.querySelectorAll('.kick').forEach(btn => { btn.onclick = e => { e.stopPropagation(); socket.emit('host:kick', btn.dataset.kick); }; });
   });
@@ -46,7 +48,8 @@ function renderLobby(l) {
     const el = document.querySelector(`.game[data-id="${g.id}"]`), no = missing(g);
     el.disabled = !!no; el.querySelector('em').textContent = no;
   }
-  if (!l.playing) { leaveGame(); if (party) nextInParty(); }
+  if (!l.playing) { leaveGame(); if (party) partyLobby(); }
+  sendPanel();
 }
 
 // Por qué no se puede jugar ahora a un juego ('' = sí se puede).
@@ -213,7 +216,7 @@ addEventListener('pointerdown', () => Sound.unlock());
 addEventListener('keydown', e => {
   Sound.unlock();
   if (e.key !== 'Escape') return;
-  if ([$('help'), $('tuneBox'), $('rankBox')].some(d => d.style.display === 'flex')) closeHelp(); else if (party) stopParty(); else if ($('partyBox').style.display === 'flex') $('partyBox').style.display = 'none'; else if (Stage.view) socket.emit('host:stop');
+  if ([$('help'), $('tuneBox'), $('rankBox')].some(d => d.style.display === 'flex')) closeHelp(); else if ($('quitBox').style.display === 'flex') $('quitBox').style.display = 'none'; else if (Stage.view) askQuit(); else if (party) $('pPause').click(); else if ($('partyBox').style.display === 'flex') $('partyBox').style.display = 'none';
 });
 
 function showHelp(g) {
@@ -246,6 +249,23 @@ const partyStage = points => {
   const slots = [list[1] ? { e: list[1], p: 2 } : null, { e: list[0], p: 1 }, list[2] ? { e: list[2], p: 3 } : null];
   return `<div class="podium-stage">${slots.map(s => s ? `<div class="step p${s.p}">${medal(s.p)}${avatarImg(s.e)}<b>${s.p === 1 ? '👑 ' : ''}${esc(s.e.name)}</b><strong>${s.e.points} pts</strong></div>` : '<div></div>').join('')}</div>`;
 };
+// La fiesta se guarda en la pestaña: si la tele se recarga, sigue por donde iba.
+let partyRoom = '';
+function saveParty() { store.set('party', party && { ...party, points: [...party.points], room: partyRoom, mode: partyMode }); }
+function restoreParty(room) {
+  partyRoom = room; const s = store.get('party');
+  if (!s || s.room !== room || !Array.isArray(s.queue)) return;
+  partyMode = s.mode || 'solo'; party = { queue: s.queue, total: s.total, points: new Map(s.points), flip: s.flip, now: '' };
+}
+function startParty(ids, mode) {
+  if (mode) partyMode = mode;
+  const queue = [...ids].sort(() => Math.random() - 0.5);
+  party = { queue, total: queue.length, points: new Map(), flip: Math.random() < 0.5, now: '' }; nextInParty();
+}
+const PRESETS = {
+  3: can => [...can].sort(() => Math.random() - 0.5).slice(0, 3), 5: can => [...can].sort(() => Math.random() - 0.5).slice(0, 5),
+  classic: can => can.filter(g => CLASSICS.includes(g.id)), nocam: can => can.filter(g => g.id !== 'duendes'), all: can => can,
+};
 $('party').onclick = () => {
   const can = games.filter(g => !missing(g)), chosen = () => can.filter(g => !partyOff.has(g.id));
   $('partyBox').style.display = 'flex';
@@ -253,10 +273,8 @@ $('party').onclick = () => {
   const mark = () => { $('partyPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', !partyOff.has(b.dataset.g))); const n = chosen().length; $('pBegin').disabled = !n; $('pBegin').textContent = `Empezar con ${n} ${n === 1 ? 'juego' : 'juegos'}`; };
   $('partyCard').querySelectorAll('.presets button').forEach(b => {
     b.onclick = () => {
-      const pre = b.dataset.pre; partyOff.clear();
-      if (pre === 'nocam') partyOff.add('duendes');
-      else if (pre === 'classic') can.forEach(g => { if (!CLASSICS.includes(g.id)) partyOff.add(g.id); });
-      else if (pre === '3' || pre === '5') { const keep = new Set([...can].sort(() => Math.random() - 0.5).slice(0, +pre).map(g => g.id)); can.forEach(g => { if (!keep.has(g.id)) partyOff.add(g.id); }); }
+      const keep = new Set(PRESETS[b.dataset.pre](can)); partyOff.clear();
+      can.forEach(g => { if (!keep.has(g)) partyOff.add(g.id); });
       mark();
     };
   });
@@ -264,9 +282,16 @@ $('party').onclick = () => {
   const modeNow = () => $('pMode').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === partyMode)); modeNow(); $('pMode').hidden = !can.some(g => g.modes);
   $('pMode').querySelectorAll('button').forEach(b => { b.onclick = () => { partyMode = b.dataset.m; modeNow(); }; });
   $('pBack').onclick = () => { $('partyBox').style.display = 'none'; };
-  $('pBegin').onclick = () => { const queue = chosen().map(g => g.id).sort(() => Math.random() - 0.5); party = { queue, total: queue.length, points: new Map(), flip: Math.random() < 0.5 }; nextInParty(); };
+  $('pBegin').onclick = () => startParty(chosen().map(g => g.id));
   $('pBegin').focus();
 };
+// La sala cambia a menudo entre juego y juego (alguien bloquea el móvil, cambia de personaje…). La cuenta
+// atrás sigue como estaba: solo se busca otro juego si a este ya no se puede jugar.
+function partyLobby() {
+  if (Date.now() - (party.startedAt || 0) < 3000) return; // ya se ha pedido empezar: está al llegar
+  const g = games.find(q => q.id === party.now);
+  if (!g || party.queue[0] !== party.now || missing(g)) nextInParty();
+}
 function nextInParty() {
   clearInterval(partyTimer);
   // Si alguien se ha ido y a un juego ya no se puede jugar, se salta.
@@ -276,24 +301,55 @@ function nextInParty() {
   if (!g) {
     const all = [...party.points.values()], top = Math.max(0, ...all.map(e => e.points)), best = all.filter(e => e.points === top);
     $('partyCard').innerHTML = `<h1>${best.length === 1 ? `¡${esc(best[0].name)} gana la fiesta!` : best.length ? '¡Empate en la fiesta!' : 'Fin de la fiesta'}</h1>${partyStage(party.points)}${table}<div class="actions"><button class="btn big" id="pEnd">Volver a la sala</button></div>`;
-    Sound.partyWin(); party = null; $('pEnd').onclick = () => { $('partyBox').style.display = 'none'; }; $('pEnd').focus(); return;
+    Sound.partyWin(); party = null; saveParty(); $('pEnd').onclick = () => { $('partyBox').style.display = 'none'; sendPanel(); }; $('pEnd').focus(); sendPanel(); return;
   }
   const choice = !g.modes ? undefined : partyMode === 'mix' ? (party.flip ? 'solo' : 'equipos') : partyMode;
-  let left = PARTY_WAIT, paused = false;
+  let left = PARTY_WAIT, paused = false; party.now = g.id; saveParty();
   $('partyCard').innerHTML = `<p class="pnum">Modo fiesta · Juego ${n} de ${party.total}</p><h1>${esc(g.name)}${choice ? `<small class="pm">${choice === 'equipos' ? '👥 Por equipos' : '👤 Cada cual para sí'}</small>` : ''}</h1>${table}<ul>${g.instructions.map(t => `<li>${esc(t)}</li>`).join('')}</ul><div class="actions"><button class="btn big" id="pGo"></button><button class="btn big ghost" id="pPause">Pausar</button><button class="btn big ghost" id="pSkip">Saltar</button><button class="btn big ghost" id="pStop">Terminar</button></div>`;
   const label = () => { $('pGo').textContent = paused ? 'Empezar ahora' : `Empezar (${left})`; $('pPause').textContent = paused ? 'Seguir cuenta' : 'Pausar'; }; label();
-  const go = () => { clearInterval(partyTimer); $('partyBox').style.display = 'none'; party.queue.shift(); if (choice) party.flip = !party.flip; socket.emit('host:start', g.id, choice ? { choice } : undefined); };
+  const go = () => { clearInterval(partyTimer); $('partyBox').style.display = 'none'; party.queue.shift(); party.now = ''; party.startedAt = Date.now(); if (choice) party.flip = !party.flip; saveParty(); socket.emit('host:start', g.id, choice ? { choice } : undefined); };
   $('pGo').onclick = go;
-  $('pPause').onclick = () => { paused = !paused; label(); };
+  $('pPause').onclick = () => { paused = !paused; party.paused = paused; label(); sendPanel(); };
+  party.paused = false; sendPanel();
   $('pSkip').onclick = () => { party.queue.shift(); nextInParty(); }; $('pStop').onclick = stopParty; $('pGo').focus();
   partyTimer = setInterval(() => { if (paused) return; if (--left <= 0) go(); else label(); }, 1000);
 }
-function stopParty() { clearInterval(partyTimer); party = null; $('partyBox').style.display = 'none'; if (Stage.view) socket.emit('host:stop'); }
+function stopParty() { clearInterval(partyTimer); party = null; saveParty(); $('partyBox').style.display = 'none'; if (Stage.view) socket.emit('host:stop'); sendPanel(); }
+
+// ---------- Mando a distancia: quien manda en la sala elige desde su móvil ----------
+let panelSent = '';
+function sendPanel() {
+  if (!lobby) return;
+  const g = party && games.find(q => q.id === party.now);
+  const panel = lobby.playing || Stage.view ? { view: 'game', party: !!party }
+    : g ? { view: 'next', name: g.name, n: party.total - party.queue.length + 1, total: party.total, paused: !!party.paused }
+    : { view: 'lobby', party: lobby.players.length > 1, games: games.map(q => ({ id: q.id, name: q.name, why: missing(q), label: q.choiceLabel, choices: q.choices, last: lastChoice[q.id] })) };
+  const text = JSON.stringify(panel); if (text === panelSent) return;
+  panelSent = text; socket.emit('host:panel', panel);
+}
+socket.on('host:refused', () => { if (party) { party.startedAt = 0; partyLobby(); } });
+socket.on('remote', d => {
+  if (!lobby || lobby.playing) return;
+  if (party) { const b = { go: 'pGo', pause: 'pPause', skip: 'pSkip', stop: 'pStop' }[d.do]; if (b && party.now) $(b).click(); return; }
+  if (d.do === 'play') {
+    const g = games.find(q => q.id === d.game); if (!g || missing(g)) return;
+    const choice = g.choices && (g.choices.find(c => c.id === d.choice) || g.choices[0]).id;
+    lastChoice[g.id] = choice; closeHelp(); $('partyBox').style.display = 'none'; socket.emit('host:start', g.id, { choice });
+  } else if (d.do === 'party' && Object.hasOwn(PRESETS, d.size)) {
+    const list = PRESETS[d.size](games.filter(q => !missing(q))); if (!list.length) return;
+    closeHelp(); startParty(list.map(q => q.id), ['solo', 'equipos', 'mix'].includes(d.mode) ? d.mode : 'solo');
+  }
+});
+
+// Que la pantalla no se apague a media fiesta (en la nube o en otro ordenador no hay quien la mantenga despierta).
+let wake = null;
+async function stayAwake() { if (wake || document.hidden || !navigator.wakeLock) return; try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } catch {} }
+addEventListener('visibilitychange', stayAwake); stayAwake();
 
 // ---------- Partida ----------
 let cancelCountdown = () => {}, overTimer = 0;
 function leaveGame() {
-  cancelCountdown(); clearTimeout(overTimer); Stage.close();
+  cancelCountdown(); clearTimeout(overTimer); Stage.close(); $('quitBox').style.display = 'none';
   if (Sound.currentTheme !== 'lobby') Sound.music('lobby');
   overlay(''); $('lobby').style.display = 'grid'; $('game').style.display = 'none';
 }
@@ -302,7 +358,8 @@ function overlay(html) { $('overlay').innerHTML = html; $('overlay').style.displ
 socket.on('game:start', s => {
   const View = VIEWS[s.id];
   if (!View) return;
-  cancelCountdown(); clearTimeout(overTimer); closeHelp(); overlay('');
+  clearInterval(partyTimer); if (party) party.startedAt = 0;
+  cancelCountdown(); clearTimeout(overTimer); closeHelp(); overlay(''); $('partyBox').style.display = 'none';
   $('lobby').style.display = 'none'; $('game').style.display = 'block';
   const view = new View();
   Stage.open(view); view.start(s);
@@ -318,7 +375,7 @@ socket.on('game:over', s => {
   if (!Stage.view) return;
   Stage.view.over(s); Sound.music(false);
   if ('lag' in s) return; // ajuste de la tele: lleva su propio cartel
-  if (party) for (const e of s.podium) { const o = party.points.get(e.id) || { points: 0 }; party.points.set(e.id, { name: e.name, look: e.look, color: e.color, points: o.points + e.points }); }
+  if (party) for (const e of s.podium) { const o = party.points.get(e.id) || { points: 0 }; party.points.set(e.id, { name: e.name, look: e.look, color: e.color, points: o.points + e.points }); saveParty(); }
   clearTimeout(overTimer);
   overTimer = setTimeout(() => {
     Sound.win();
@@ -327,7 +384,16 @@ socket.on('game:over', s => {
     overlay(`<div class="result pop" style="--c:${s.winner === null ? 'var(--gold)' : TEAM[s.winner].main}"><h1 class="${title.length > 26 ? 'long' : ''}">${title}</h1>${s.note ? `<p>${s.plainNote ? '' : 'Lo mejor: '}${esc(s.note)}</p>` : ''}<div class="podium">${s.podium.slice(0, 12).map(e => `<span>${medal(e.place)}${avatarImg(e)}${esc(e.name)}<b>+${e.points}</b></span>`).join('')}</div><small>${s.counts ? 'Puntos para el ranking general' : 'No suma al ranking general: hacen falta dos personas'}</small></div>`);
   }, 1100);
 });
-$('exit').onclick = () => (party ? stopParty() : socket.emit('host:stop'));
+$('exit').onclick = askQuit;
+// Un clic sin querer no debe acabar con la partida, y menos con la fiesta entera.
+function askQuit() {
+  $('quitText').textContent = party ? 'Podéis pasar al juego siguiente o terminar la fiesta aquí.' : 'La partida se quedará a medias y no dará puntos.';
+  $('quitSkip').hidden = !party; $('quitGo').textContent = party ? 'Terminar la fiesta' : 'Salir del juego';
+  $('quitBox').style.display = 'flex'; $('quitBack').focus();
+}
+$('quitBack').onclick = () => { $('quitBox').style.display = 'none'; };
+$('quitSkip').onclick = () => { $('quitBox').style.display = 'none'; socket.emit('host:stop'); };
+$('quitGo').onclick = () => { $('quitBox').style.display = 'none'; if (party) stopParty(); else socket.emit('host:stop'); };
 
 // ---------- Fondo ----------
 let resizeTimer = 0;

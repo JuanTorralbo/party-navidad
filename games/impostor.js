@@ -12,7 +12,7 @@ const POINTS = { vote: 100, all: 100, escape: 300, guess: 150 };
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 
 const meta = {
-  id: 'impostor', name: 'El impostor', emoji: '🕵️', minPlayers: 3, maxPlayers: 16, free: true,
+  id: 'impostor', name: 'El impostor', emoji: '🕵️', minPlayers: 3, patient: true, maxPlayers: 16, free: true,
   description: 'Todos saben la palabra menos uno. Descubridlo por sus pistas.',
   instructions: [
     '🤫 Mira tu móvil sin que nadie lo vea: ahí está la palabra secreta. Al impostor no le sale.',
@@ -184,6 +184,7 @@ function create(room, io, opts) {
     },
     hostState,
     playerState: id => (people.has(id) && !['finished', 'done'].includes(m.phase) ? { id: meta.id, startAt: m.startAt, instructions: meta.instructions, current: round >= 0 ? forPlayer(people.get(id)) : null } : null),
+    offline() { checkSeen(); if (m.phase === 'vote') checkVotes(); },
     leave(id) {
       const p = people.get(id);
       if (!p || ['finished', 'done'].includes(m.phase)) return;

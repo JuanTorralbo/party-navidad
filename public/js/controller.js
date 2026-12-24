@@ -40,7 +40,6 @@ function pulse(color = '#ffd166', ms = 180) {
 // Lo que se haya escrito mientras la página terminaba de cargar no se borra.
 $('room').value = (queryRoom || $('room').value || sessionStorage.getItem('room') || '').toUpperCase();
 $('name').value = $('name').value || localStorage.getItem('name') || '';
-const savedLook = localStorage.getItem('look');
 
 // ---------- Personaje ----------
 let lookDrawn = '';
@@ -59,7 +58,7 @@ function join(again) {
   if (!name && !handoff) return void ($('err').textContent = 'Escribe tu nombre');
   $('err').textContent = ''; if (!again) $('joinBtn').textContent = 'Entrando…'; // con mala conexión, que se vea que ha hecho caso
   if (name) localStorage.setItem('name', name);
-  const recovery = localStorage.getItem('party_rec_' + code) || '';
+  const recovery = localStorage.getItem('party_rec_' + code) || '', savedLook = localStorage.getItem('look');
   socket.emit('player:join', { code, name, token, recovery, handoff, look: savedLook === null ? null : +savedLook }, res => {
     $('joinBtn').textContent = 'Entrar';
     if (res.error) { pendingHandoff = ''; me = null; sessionStorage.removeItem('room'); keepAwake(false); show('join'); $('err').textContent = again ? 'La sala se cerró' : res.error; return; }
@@ -69,15 +68,16 @@ function join(again) {
     me = res.player;
     $('name').value = me.name; localStorage.setItem('name', me.name);
     keepAwake(true);
+    boss = false; // en cuanto llegue la sala se vuelve a pedir lo que enseña la tele
     $('hello').textContent = `¡Hola, ${me.name}!`; drawLooks();
     $('waitTxt').innerHTML = res.playing ? 'Hay una partida en marcha.<br>Entras en la siguiente.' : 'Mira la pantalla grande.<br>El juego empezará pronto.';
-    if (!showing('play') || !res.playing) show('wait');
+    tvNote(res.tv !== false); if (!showing('play') || !res.playing) show('wait');
   });
 }
 $('joinBtn').onclick = () => join(false);
 $('name').onkeydown = $('room').onkeydown = e => { if (e.key === 'Enter') join(false); };
 socket.on('connect', () => { $('lost').style.display = 'none'; if (me || pendingHandoff || sessionStorage.getItem('room')) join(true); });
-socket.on('disconnect', () => { if (me) $('lost').style.display = 'block'; });
+socket.on('disconnect', () => { if (me) { $('lost').textContent = 'Reconectando…'; $('lost').style.display = 'block'; } });
 
 $('tm0').onclick = () => socket.emit('player:team', 0);
 $('tm1').onclick = () => socket.emit('player:team', 1);
@@ -87,14 +87,64 @@ socket.on('lobby', l => {
   const p = me && l.players.find(x => x.id === me.id);
   if (!p) return;
   Object.assign(me, { team: p.team, look: p.look, color: p.color }); drawLooks();
+  setBoss(l.boss === me.id);
   $('tm0').classList.toggle('sel', p.team === 0); $('tm1').classList.toggle('sel', p.team === 1);
   if (!l.playing) {
     $('waitTxt').innerHTML = 'Mira la pantalla grande.<br>El juego empezará pronto.';
     if (!showing('wait')) { stopPad(); show('wait'); }
   }
 });
-socket.on('room:closed', () => { me = null; sessionStorage.removeItem('room'); keepAwake(false); stopPad(); show('join'); $('err').textContent = 'La sala se cerró'; });
-socket.on('player:kicked', () => { me = null; sessionStorage.removeItem('room'); keepAwake(false); stopPad(); show('join'); $('err').textContent = 'Te han sacado de la sala'; });
+socket.on('room:closed', () => { me = null; setBoss(false); tvNote(true); sessionStorage.removeItem('room'); keepAwake(false); stopPad(); show('join'); $('err').textContent = 'La sala se cerró'; });
+socket.on('player:kicked', () => { me = null; setBoss(false); sessionStorage.removeItem('room'); keepAwake(false); stopPad(); show('join'); $('err').textContent = 'Te han sacado de la sala'; });
+
+// La tele se ha quedado sin conexión: la sala sigue abierta y conviene saberlo.
+function tvNote(ok) { $('lost').textContent = ok ? 'Reconectando…' : 'La tele se ha desconectado. Esperad un momento…'; $('lost').style.display = ok ? 'none' : 'block'; }
+socket.on('tv', ok => { if (me) tvNote(ok); });
+
+// ---------- Elegir juego desde el móvil (solo quien lleva más tiempo en la sala) ----------
+let boss = false, panel = null, bossView = '', bossMode = 'solo';
+function setBoss(on) {
+  if (on === boss) return;
+  boss = on; if (!on) { panel = null; return drawBoss(); }
+  socket.emit('boss:panel', p => { if (p) panel = p; drawBoss(); });
+}
+socket.on('panel', p => { boss = true; panel = p; drawBoss(); });
+const act = d => { socket.emit('boss:do', d); buzz(15); };
+function drawBoss() {
+  const lob = boss && panel?.view === 'lobby', next = boss && panel?.view === 'next';
+  $('bossBtn').hidden = !lob; $('bossNext').hidden = !next;
+  if (!lob) closeBoss(); else if ($('boss').classList.contains('on') && bossView === '') openBoss('');
+  if (next) {
+    $('bossNext').innerHTML = `<p>Juego ${panel.n} de ${panel.total}: ${esc(panel.name)}</p><div><button class="btn" data-do="go">Empezar ya</button><button class="btn ghost" data-do="pause">${panel.paused ? 'Seguir cuenta' : 'Pausar'}</button><button class="btn ghost" data-do="skip">Saltar</button><button class="btn ghost" data-do="stop">Terminar</button></div>`;
+    $('bossNext').querySelectorAll('button').forEach(b => { b.onclick = () => { if (b.dataset.do === 'stop' && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = '¿Seguro?'; return; } act({ do: b.dataset.do }); }; });
+  }
+}
+function closeBoss() { $('boss').classList.remove('on'); bossView = ''; }
+// '' = lista de juegos, 'fiesta' = modo fiesta, id = opciones de un juego
+function openBoss(view) {
+  if (!panel?.games) return;
+  const body = $('bossBody'), top = view === bossView ? body.scrollTop : 0; bossView = view; $('boss').classList.add('on');
+  const g = panel.games.find(q => q.id === view);
+  if (g) {
+    let choice = g.choices && (g.choices.find(c => c.id === g.last) || g.choices[0]).id;
+    $('bossTitle').textContent = g.name;
+    body.innerHTML = `<img class="cover" src="/img/cover-${g.id}.jpg" alt="" onerror="this.remove()">${g.choices ? `<h3>${esc(g.label)}</h3><div class="bo">${g.choices.map(c => `<button data-c="${c.id}">${esc(c.name)}</button>`).join('')}</div>` : ''}<button class="btn big" id="bossGo">Empezar en la tele</button>`;
+    const mark = () => body.querySelectorAll('.bo button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.c === choice); b.onclick = () => { choice = b.dataset.c; mark(); }; }); mark();
+    $('bossGo').onclick = () => { act({ do: 'play', game: g.id, choice }); closeBoss(); };
+  } else if (view === 'fiesta') {
+    let size = '5'; $('bossTitle').textContent = 'Modo fiesta';
+    body.innerHTML = `<h3>¿Cuántos juegos?</h3><div class="bo" id="bSize"><button data-c="3">⚡ Rápida: 3 juegos</button><button data-c="5">🎄 Normal: 5 juegos</button><button data-c="classic">🎲 Los clásicos</button><button data-c="all">✨ Todos</button></div><h3>Bingo, Serpientes, Flota y Stop</h3><div class="bo" id="bMode"><button data-c="solo">👤 Cada cual para sí</button><button data-c="equipos">👥 Por equipos</button><button data-c="mix">🔀 Alternando</button></div><button class="btn big" id="bossGo">Empezar la fiesta</button>`;
+    const mark = () => { for (const [id, now, set] of [['bSize', size, v => { size = v; }], ['bMode', bossMode, v => { bossMode = v; }]]) $(id).querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.c === now); b.onclick = () => { set(b.dataset.c); mark(); }; }); }; mark();
+    $('bossGo').onclick = () => { act({ do: 'party', size, mode: bossMode }); closeBoss(); };
+  } else {
+    bossView = ''; $('bossTitle').textContent = 'Elegir juego';
+    body.innerHTML = `<button class="bg fiesta" data-g="fiesta" ${panel.party ? '' : 'disabled'}><i>🎉</i><span>Modo fiesta<small>${panel.party ? 'Varios juegos seguidos' : 'Hacen falta dos personas'}</small></span></button>${panel.games.map(q => `<button class="bg" data-g="${q.id}" ${q.why ? 'disabled' : ''}><img src="/img/cover-${q.id}.jpg" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><span>${esc(q.name)}${q.why ? `<small>${esc(q.why)}</small>` : ''}</span></button>`).join('')}`;
+    body.querySelectorAll('.bg').forEach(b => { b.onclick = () => openBoss(b.dataset.g); });
+  }
+  body.scrollTop = top;
+}
+$('bossBtn').onclick = () => openBoss('');
+$('bossBack').onclick = () => (bossView ? openBoss('') : closeBoss());
 
 // ---------- Partida ----------
 function stopPad() {
@@ -109,7 +159,7 @@ const refresh = () => { if (pad?.info) $('info').textContent = pad.info(); };
 socket.on('game:start', d => {
   if (!me || !PADS[d.id]) return;
   if (d.setup && pad === PADS[d.id] && pad.box) return pad.resume(d); // ha vuelto la conexión a mitad
-  stopPad(); pad = PADS[d.id]; Clock.pace(100);
+  closeBoss(); stopPad(); pad = PADS[d.id]; Clock.pace(100);
   // Primero, la cuenta atrás con las instrucciones; los paneles propios se montan al empezar.
   $('tap').className = pad.free ? 'free' : 't' + me.team; $('tap').style.display = ''; $('icon').style.display = pad.panel ? 'none' : '';
   $('info').textContent = '';

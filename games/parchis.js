@@ -10,7 +10,7 @@ const SEAT_NAMES = ['Amarillo', 'Azul', 'Rojo', 'Verde'];
 const SEGUROS = new Set([5, 12, 17, 22, 29, 34, 39, 46, 51, 56, 63, 68]);
 
 const meta = {
-  id: 'parchis', name: 'Parchís', emoji: '🎯', minPlayers: 2, maxPlayers: 16, free: true,
+  id: 'parchis', name: 'Parchís', emoji: '🎯', minPlayers: 2, patient: true, maxPlayers: 16, free: true,
   description: 'Parchís español de 2 a 16 jugadores (en equipos de color si sois más de 4).',
   choiceLabel: 'Fichas por color',
   choices: [
@@ -147,6 +147,7 @@ function create(room, io, opts = {}) {
       return {
         id: lead?.id || `seat-${s.seat}`,
         name: members.length === 1 ? members[0].name : members.map(x => x.name).join(', '),
+        names: members.map(x => ({ id: x.id, name: x.name })),
         look: lead?.look ?? 0, color: lead?.color ?? s.seat, team: lead?.team ?? 0,
         seat: s.seat, seatName: s.name, tokens: s.tokens, eats: s.eats, finished: s.finished,
         active: s.seat === currentSide()?.seat, away: members.length > 0 && members.every(away.is),

@@ -11,7 +11,7 @@ const HIT = 10, SINK = 20, AFLOAT = 40;
 const FLEETS = [0, 0, 0, [4, 3, 2], [4, 3, 3, 2], [4, 3, 3, 2, 2], [4, 4, 3, 3, 2, 2], [4, 4, 3, 3, 3, 2, 2], [4, 4, 3, 3, 3, 2, 2, 2]];
 
 const meta = {
-  id: 'flota', name: 'Hundir la flota', emoji: '🚢', minPlayers: 2, maxPlayers: 16, free: true, ...MODES,
+  id: 'flota', name: 'Hundir la flota', emoji: '🚢', minPlayers: 2, patient: true, maxPlayers: 16, free: true, ...MODES,
   description: 'Esconde tu barco y dispara a los demás. Todos a la vez.',
   instructions: [
     '🚢 Tienes tu barco escondido. Solo lo ves tú, en el móvil.',
@@ -153,6 +153,7 @@ function create(room, io, opts = {}) {
     },
     hostState,
     playerState: id => (people.has(id) && m.phase !== 'finished' ? forPlayer(people.get(id)) : null),
+    offline() { allReady(); allLocked(); },
     leave(id) {
       const p = people.get(id); if (!p || m.phase === 'finished') return;
       people.delete(id);

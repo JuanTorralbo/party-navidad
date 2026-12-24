@@ -45,6 +45,17 @@
   #looks{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;width:100%;max-width:360px}
   #looks button{padding:0;background:none;border:4px solid transparent;border-radius:50%;aspect-ratio:1}#looks .av{width:100%;height:100%;display:block;border-radius:50%}
   #looks [aria-pressed=true]{border-color:#fff}
+  /* Elegir juego desde el móvil */
+  #bossBtn{width:100%;max-width:360px}
+  #bossNext{width:100%;max-width:360px;background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:14px}#bossNext p{margin:0 0 10px;font-weight:800}#bossNext div{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  #bossNext .btn{padding:14px 8px;font-size:17px}
+  #boss{position:fixed;inset:0;z-index:15;display:none;flex-direction:column;background:linear-gradient(#0a1734,#0d2145);padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left))}#boss.on{display:flex}
+  #boss header{display:flex;align-items:center;gap:10px;padding-bottom:10px;flex:none}#boss h2{font-size:24px}#bossBack{width:48px;height:48px;border:none;border-radius:50%;background:rgba(255,255,255,.12);font-size:32px;line-height:1;font-weight:700;padding:0 4px 5px 0;flex:none}
+  #bossBody{flex:1;min-height:0;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;padding-bottom:max(20px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
+  .bg{display:flex;align-items:center;gap:14px;width:100%;min-height:74px;text-align:left;border:1px solid var(--line);border-radius:18px;background:rgba(28,48,94,.8);padding:7px 14px 7px 7px;font-weight:800;font-size:19px;flex:none}.bg img{width:84px;height:60px;object-fit:cover;border-radius:12px;flex:none}.bg small{display:block;font-size:14px;font-weight:700;color:#ffb9a8;margin-top:2px}.bg:disabled{opacity:.55}
+  .bg.fiesta{background:linear-gradient(180deg,var(--gold-h),var(--gold));color:#2a1700}.bg.fiesta span::first-line{font-size:21px}.bg.fiesta small{color:#5b3a00}.bg.fiesta i{width:84px;font-style:normal;font-size:38px;text-align:center;flex:none}
+  .bo{display:grid;gap:10px}.bo button{border:3px solid transparent;border-radius:16px;background:#24385f;padding:15px 16px;font-weight:800;font-size:18px;text-align:left}.bo button[aria-pressed=true]{border-color:var(--gold);background:#3a4f86}
+  #bossBody h3{margin:8px 2px 0;font-size:17px;color:var(--soft)}#bossBody .cover{width:100%;max-height:30vh;object-fit:cover;border-radius:20px;flex:none}#bossGo{flex:none;margin-top:8px}
   /* Paneles propios de cada juego */
   #custom:empty{display:none}
   #custom{width:100%;height:100%;border-radius:28px;overflow:hidden;font-weight:800;touch-action:none}
@@ -208,6 +219,8 @@
   <p class="soft">Elige personaje y equipo</p>
   <div id="looks"></div>
   <div class="teambtns"><button id="tm0">Rojo</button><button id="tm1">Verde</button></div>
+  <button class="btn big" id="bossBtn" hidden>🎮 Elegir juego</button>
+  <div id="bossNext" hidden></div>
   <p class="soft" id="waitTxt">Mira la pantalla grande.<br>El juego empezará pronto.</p>
   <p class="soft" id="ping"></p>
 </section>
@@ -216,6 +229,8 @@
   <button id="tap"><canvas id="icon"></canvas><span id="tapTxt"></span><span id="info"></span><ul id="howto"></ul></button>
   <div id="custom"></div>
 </section>
+
+<div id="boss" role="dialog" aria-label="Elegir juego"><header><button id="bossBack" aria-label="Volver">‹</button><h2 id="bossTitle"></h2></header><div id="bossBody"></div></div>
 
 <section id="over"><div id="overWho"></div><h1 id="overTxt"></h1><p id="overPlace"></p><p class="soft" id="overSub" style="font-size:20px"></p><p id="overRank"></p></section>
 

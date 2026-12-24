@@ -10,7 +10,7 @@ const LAST_MS = 12000;  // con las 90 fuera, lo que se espera a que alguien cant
 const PRIZES = [{ id: 'linea', name: 'Línea', rows: 1, points: 20 }, { id: 'doble', name: 'Doble línea', rows: 2, points: 30 }, { id: 'bingo', name: 'Bingo', rows: 3, points: 100 }];
 
 const meta = {
-  id: 'bingo', name: 'Bingo', emoji: '🎱', minPlayers: 2, maxPlayers: 16, free: true, ...MODES,
+  id: 'bingo', name: 'Bingo', emoji: '🎱', minPlayers: 2, patient: true, maxPlayers: 16, free: true, ...MODES,
   description: 'Cada uno con su cartón en el móvil. ¡Línea y bingo!',
   instructions: [
     '🎟️ Tienes un cartón de 15 números en tu móvil.',
