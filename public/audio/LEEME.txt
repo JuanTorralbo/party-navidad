@@ -1,0 +1,18 @@
+Música real para Party Navidad
+==============================
+
+Puedes añadir tus propias canciones simplemente copiando archivos .mp3, .ogg, .wav o .m4a en esta carpeta:
+- Si se llaman `race.mp3`, `party.mp3`, `rush.mp3`, `festive.mp3` o `lobby.mp3` (la sala), sustituyen al tema correspondiente.
+- Cualquier otro archivo de audio que pongas aquí (por ejemplo `mi-villancico.mp3`) se detectará automáticamente y sonará en las partidas.
+
+Pistas incluidas (Creative Commons: By Attribution 4.0 License):
+- race.mp3    — "Jingle Bells" Kevin MacLeod (incompetech.com)
+- party.mp3   — "Up on a Housetop" Kevin MacLeod (incompetech.com)
+- rush.mp3    — "Deck the Halls B" Kevin MacLeod (incompetech.com)
+- festive.mp3 — "Wish Background" Kevin MacLeod (incompetech.com)
+
+Las cuatro pistas se han recomprimido a 128 kbps para que carguen antes, y de festive.mp3 se usan los
+primeros 4 minutos y medio, con entrada y salida suaves (el original dura casi 20). No hay más cambios.
+festive.mp3 suena también, bajita, en la sala y en los juegos de hablar.
+Licensed under Creative Commons: By Attribution 4.0 License
+http://creativecommons.org/licenses/by/4.0/

@@ -1,0 +1,7 @@
+node_modules/
+# Ranking y clave privada del certificado: nunca se suben
+data/
+*.pem
+*.log
+.env*
+.DS_Store

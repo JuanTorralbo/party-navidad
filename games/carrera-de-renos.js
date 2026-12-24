@@ -1,0 +1,186 @@
+// CARRERA DE RENOS: cada jugador es un reno que tira del trineo de su equipo. Vienen obstáculos y
+// hay que saltarlos tocando el móvil. El trineo va a la velocidad MEDIA de sus renos, así que es
+// justo con equipos desiguales. Gana el primer trineo que cruza la meta.
+//
+// Latencia: el móvil manda la hora exacta del toque (reloj del servidor) y aquí se juzga el salto
+// con esa hora, no con la de llegada. Cada tropiezo se decide un instante después de pasar el obstáculo:
+// 100 ms, o algo más para quien tenga mala WiFi (ver graceOf en util.js).
+const { now, graceOf, stampOf, COUNTDOWN_MS, RESULTS_MS, announce } = require('./util');
+
+const LENGTH = 340;        // metros hasta la meta
+const GAP = 3;             // metros entre renos
+const BASE_SPEED = 8;      // m/s con ánimo 1
+const JUMP_MS = 660;
+const CLEAR_FROM = 50, CLEAR_TO = 610;  // ventana del salto en la que se libra el obstáculo
+const PERFECT_MS = 95;     // margen respecto al centro del salto para un "perfecto"
+const COOLDOWN_MS = 110;   // entre que aterriza y puede volver a saltar
+const STUN_MS = 420;       // tras tropezar, tiempo sin poder saltar
+const STEP_MS = 16, PUSH_MS = 50;
+// Magia del equipo: se llena con saltos limpios (el perfecto, el doble) y baja al tropezar. Va por
+// persona, así que un equipo pequeño la llena igual de rápido. Llena, da un turbo.
+const MAGIC_JUMPS = 5, TURBO_MS = 3000, TURBO = 1.3;
+const MIN_PULL = 0.45, MAX_PULL = 1.4;
+
+const meta = {
+  id: 'carrera-de-renos', name: 'Carrera de renos', emoji: '🦌', minPlayers: 2,
+  description: 'Sois los renos del trineo. Salta los obstáculos y llega antes a la meta.',
+  instructions: [
+    '🦌 Cada jugador es un reno. Busca tu nombre y tu color en la tele.',
+    '📱 Toca la pantalla del móvil para saltar.',
+    '🪵 Salta justo antes de que el obstáculo llegue a TU reno. Si tropiezas, frenas el trineo.',
+    '⭐ Cada salto limpio os da velocidad. Saltar por saltar os la quita.',
+    '✨ Los saltos limpios llenan la magia de vuestro trineo. Llena, ¡turbo!',
+    '🏆 Gana el primer trineo que cruce la meta.',
+  ],
+};
+
+function makeCourse() {
+  const list = [];
+  for (let x = 26; x < LENGTH - 14; x += 11.5 + Math.random() * 8.5) list.push(+x.toFixed(2));
+  return list;
+}
+
+function create(room, io) {
+  const startAt = now() + COUNTDOWN_MS;
+  const course = makeCourse();
+  const teams = [0, 1].map(() => ({ dist: 0, speed: 0, magic: 0, turbo: 0 }));
+  const runners = new Map();
+  const slots = [0, 0];
+  for (const p of room.players.values()) {
+    runners.set(p.id, {
+      id: p.id, name: p.name, team: p.team, look: p.look, color: p.color, slot: slots[p.team]++, bot: !!p.bot,
+      pull: 0.25,         // cuánto tira: 1 = ritmo normal
+      takeoff: -Infinity, landed: true, useful: false, stunUntil: 0,
+      next: 0,            // siguiente obstáculo que le toca
+      pending: [],        // obstáculos ya pasados a la espera de veredicto
+      clean: 0, hits: 0, lead: 0.33,
+    });
+  }
+  let phase = 'countdown', last = 0, lastPush = 0, loop = null;
+  const timers = [];
+
+  const list = () => [...runners.values()];
+  const snapshot = () => ({ phase, t: now(), teams: teams.map(t => ({ d: +t.dist.toFixed(3), v: +t.speed.toFixed(3), m: +t.magic.toFixed(2), u: t.turbo })) });
+  const hostState = () => ({
+    id: meta.id, startAt, length: LENGTH, gap: GAP, jumpMs: JUMP_MS, course,
+    runners: list().map(r => ({ id: r.id, name: r.name, team: r.team, slot: r.slot, color: r.color })), ...snapshot(),
+  });
+  const forPlayer = r => ({ id: meta.id, startAt, instructions: meta.instructions, slot: r.slot, color: r.color });
+
+  io.toHost('game:start', hostState());
+  for (const r of runners.values()) io.toPlayer(r.id, 'game:start', forPlayer(r));
+
+  timers.push(setTimeout(() => {
+    phase = 'playing'; last = now();
+    loop = setInterval(step, STEP_MS);
+    pushState();
+  }, COUNTDOWN_MS));
+
+  function pushState() { lastPush = now(); io.toHost('game:state', snapshot()); }
+
+  function jump(r, t) {
+    if (t < r.takeoff + JUMP_MS + COOLDOWN_MS || t < r.stunUntil) return;
+    r.takeoff = t; r.landed = false; r.useful = false;
+    io.toHost('game:event', { type: 'jump', id: r.id, t });
+  }
+
+  function magic(r, jumps) {
+    const team = teams[r.team], mates = list().filter(o => o.team === r.team), t = now();
+    if (t < team.turbo) return;
+    team.magic = Math.max(0, team.magic + jumps / (MAGIC_JUMPS * Math.max(1, mates.length)));
+    if (team.magic < 0.999) return;
+    team.magic = 0; team.turbo = t + TURBO_MS;
+    io.toHost('game:event', { type: 'turbo', team: r.team });
+    for (const o of mates) io.toPlayer(o.id, 'game:event', { type: 'turbo', ms: TURBO_MS });
+  }
+
+  function judge(r, { index, at }) {
+    const air = at - r.takeoff;
+    if (air >= CLEAR_FROM && air <= CLEAR_TO) {
+      const perfect = Math.abs(air - JUMP_MS / 2) <= PERFECT_MS;
+      r.useful = true; r.clean++;
+      r.pull = Math.min(MAX_PULL, r.pull + (perfect ? 0.11 : 0.07));
+      magic(r, perfect ? 2 : 1); report(r, { type: 'clear', perfect, index });
+    } else {
+      r.hits++; r.pull = MIN_PULL; r.stunUntil = now() + STUN_MS;
+      magic(r, -1.5); report(r, { type: 'hit', index });
+    }
+  }
+  function report(r, ev) {
+    io.toHost('game:event', { ...ev, id: r.id, t: now() });
+    io.toPlayer(r.id, 'game:event', ev);
+  }
+
+  function step() {
+    const t = now(), dt = (t - last) / 1000, from = last;
+    last = t;
+    for (const [i, team] of teams.entries()) {
+      const all = list().filter(r => r.team === i);
+      const active = all.filter(r => room.players.get(r.id)?.connected !== false);
+      const pulling = active.length ? active : all;
+      for (const r of all) {
+        if (r.pull < 1) r.pull = Math.min(1, r.pull + 0.4 * dt); else r.pull = Math.max(1, r.pull - 0.02 * dt);
+      }
+      team.speed = BASE_SPEED * pulling.reduce((s, r) => s + r.pull, 0) / Math.max(1, pulling.length) * (t < team.turbo ? TURBO : 1);
+      const before = team.dist;
+      team.dist += team.speed * dt;
+
+      for (const r of all) {
+        const grace = graceOf(room.players.get(r.id));
+        const x0 = before - r.slot * GAP, x1 = team.dist - r.slot * GAP;
+        if (r.bot) botThink(r, x1, team.speed, t);
+        while (r.next < course.length && course[r.next] <= x1) {
+          const at = from + (x1 > x0 ? (course[r.next] - x0) / (x1 - x0) : 1) * (t - from);
+          r.pending.push({ index: r.next++, at });
+        }
+        while (r.pending.length && t >= r.pending[0].at + grace) judge(r, r.pending.shift());
+        if (!r.landed && t >= r.takeoff + JUMP_MS + grace) { // saltar sin obstáculo cansa
+          r.landed = true;
+          if (!r.useful) r.pull = Math.max(Math.min(r.pull, 0.6), r.pull - 0.08);
+        }
+      }
+    }
+    const done = teams.map((tm, i) => ({ i, late: (tm.dist - LENGTH) / tm.speed })).filter(d => d.late >= 0);
+    if (done.length) return finish(done.sort((a, b) => b.late - a.late)[0].i);
+    if (t - lastPush >= PUSH_MS) pushState();
+  }
+
+  function botThink(r, x, speed, t) {
+    if (r.next >= course.length || r.plan === r.next) return;
+    if ((course[r.next] - x) / speed > r.lead) return;
+    r.plan = r.next;
+    jump(r, t);
+    // Calcula con qué antelación saltará el próximo; a veces se equivoca a propósito.
+    r.lead = Math.random() < 0.14 ? 0.02 : 0.33 + (Math.random() + Math.random() - 1) * 0.2;
+  }
+
+  function finish(winner) {
+    if (phase === 'finished') return;
+    phase = 'finished';
+    clearInterval(loop); timers.forEach(clearTimeout);
+    const best = list().sort((a, b) => a.hits - b.hits || b.clean - a.clean)[0];
+    const jumps = n => `${n} ${n === 1 ? 'salto limpio' : 'saltos limpios'}`;
+    const trips = n => n === 0 ? 'sin tropezar' : `${n} ${n === 1 ? 'tropiezo' : 'tropiezos'}`;
+    announce(io, winner, { host: snapshot(), people: runners, scoreOf: r => r.clean * 10 - r.hits * 15, note: best ? `${best.name}, ${jumps(best.clean)} y ${trips(best.hits)}` : '', noteFor: id => { const r = runners.get(id); return `${jumps(r.clean)}, ${trips(r.hits)}`; } });
+    timers.push(setTimeout(() => io.end(winner), RESULTS_MS));
+  }
+
+  return {
+    input(id, data) {
+      const r = runners.get(id);
+      if (phase === 'playing' && r && data?.type === 'tap') jump(r, stampOf(room.players.get(id), data.t));
+    },
+    hostState,
+    playerState: id => runners.has(id) && phase !== 'finished' ? forPlayer(runners.get(id)) : null,
+    leave(id) {
+      const r = runners.get(id);
+      if (!r || phase === 'finished') return;
+      runners.delete(id);
+      io.toHost('game:event', { type: 'leave', id });
+      if (!list().some(o => o.team === r.team)) finish(1 - r.team);
+    },
+    stop() { phase = 'finished'; clearInterval(loop); timers.forEach(clearTimeout); },
+  };
+}
+
+module.exports = { meta, create };

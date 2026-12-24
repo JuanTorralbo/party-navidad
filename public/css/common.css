@@ -1,0 +1,19 @@
+:root{
+  --red:#e6394b;--red-d:#8a1220;--green:#1fa85f;--green-d:#0c5730;--gold:#ffd166;--gold-h:#ffe79e;
+  --ink:#0b1630;--panel:rgba(10,18,40,.82);--line:rgba(255,222,150,.2);--soft:#c4d4ec;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;background:linear-gradient(#060e24,#0f274a 60%,#224669);min-height:100vh}
+button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible,input:focus-visible{outline:4px solid #fff;outline-offset:3px}
+.btn{background:linear-gradient(180deg,var(--gold-h),var(--gold) 55%,#f2b830);color:#2a1700;border:none;border-radius:16px;padding:12px 20px;font-weight:900;font-size:18px;box-shadow:0 4px 0 #a87410,0 8px 20px rgba(0,0,0,.28)}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #a87410}
+.btn.big{font-size:26px;padding:16px 40px}
+.btn.ghost{background:linear-gradient(180deg,#2c4472,#1f3257);color:#eef4ff;border:1px solid rgba(255,222,150,.18);box-shadow:0 4px 0 #101c35}
+/* Nieve: capas que solo se trasladan, así las mueve la GPU sin repintar la pantalla */
+.snow{pointer-events:none;position:fixed;inset:0;overflow:hidden;z-index:-1}
+.snow::before,.snow::after{content:"";position:absolute;left:-60px;right:-60px;top:-480px;bottom:0;will-change:transform;animation:snow 16s linear infinite}
+.snow::before{background:radial-gradient(3px 3px at 40px 60px,#fff,transparent),radial-gradient(2px 2px at 210px 190px,#fff,transparent),radial-gradient(4px 4px at 330px 320px,#fff,transparent),radial-gradient(2px 2px at 110px 410px,#fff,transparent);background-size:400px 480px;opacity:.75}
+.snow::after{background:radial-gradient(2px 2px at 60px 140px,#fff,transparent),radial-gradient(1.5px 1.5px at 190px 40px,#fff,transparent),radial-gradient(2px 2px at 270px 250px,#fff,transparent);background-size:300px 240px;opacity:.45;animation-duration:13s}
+@keyframes snow{from{transform:translate3d(0,0,0)}to{transform:translate3d(40px,480px,0)}}
+@media (prefers-reduced-motion:reduce){.snow::before,.snow::after{animation:none}}

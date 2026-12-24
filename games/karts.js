@@ -1,0 +1,301 @@
+// KARTS DE NAVIDAD: carrera de 3 vueltas en la que cada móvil es un volante. Al girarlo, gira el kart.
+// El servidor lleva la física a 60 pasos por segundo y manda una foto a la tele cada 33 ms; la tele
+// adelanta esa foto a la hora exacta a la que dibuja, así que el giro se ve sin esperar a la siguiente.
+// Quien no tiene el volante listo, o pierde la conexión, sigue en piloto automático hasta que vuelve.
+const { now, clamp, pick, shuffle, coalesce, roster, createMatch, plural } = require('./util');
+const { TRACKS, buildTrack, wrap } = require('../public/js/kart-track');
+
+const LAPS = 3, DT = 1 / 60, TICK = 1000 / 60, SNAP_EVERY = 2;
+const SETUP_MS = 120000, REST_MS = 30000, GO_MS = 5000;  // preparar volantes; con la mitad lista, se espera poco más
+const CAP_MS = 180000, TAIL_MS = 25000;                  // duración máxima; margen tras llegar el primero
+const VMAX = 27, ACC = 0.85, BRAKE = 30, YAW = 1.75;     // m/s, 1/s, m/s², rad/s
+const RADIUS = 1.25, SILENT_MS = 2500;                   // tamaño del kart; sin noticias del móvil = automático
+const ITEMS = { turbo: 1700, nieve: 0, carbon: 0, estrella: 5000 };
+
+const meta = {
+  id: 'karts', name: 'Karts de Navidad', emoji: '🏎️', minPlayers: 2, maxPlayers: 12, free: true,
+  description: 'Carrera de karts: tu móvil es el volante. ¡Gíralo para conducir!',
+  choiceLabel: 'Circuito',
+  choices: [{ id: 'sorpresa', name: '🎲 Sorpresa' }, ...Object.entries(TRACKS).map(([id, t]) => ({ id, name: t.name }))],
+  instructions: [
+    '🏎️ Tu móvil es el volante: cógelo tumbado con las dos manos y gíralo para conducir.',
+    '⚡ El kart acelera solo. Frena en las curvas cerradas con el botón izquierdo.',
+    '🎁 Pasa por los regalos para coger un objeto y lánzalo con el botón derecho.',
+    '❄️ La bola de nieve persigue al de delante, el carbón se queda detrás y la estrella te hace invencible.',
+    '🏁 Son 3 vueltas. Gana quien cruce primero la meta.',
+  ],
+};
+
+function create(room, io, opts = {}) {
+  const m = createMatch(io);
+  const trackId = TRACKS[opts.choice] ? opts.choice : pick(Object.keys(TRACKS));
+  const T = buildTrack(trackId);
+  const karts = shuffle(roster(room)).slice(0, 12).map((p, n) => ({
+    ...p, n, ready: p.bot ? 'bot' : '', wheel: 0, brake: false, heard: 0, item: '', itemAt: 0, useAt: 0,
+    x: 0, z: 0, h: 0, d: 0, v: 0, st: 0, yaw: 0, i: 0, s: 0, lat: 0, prog: 0, lap: 1, place: n + 1, best: 0, lapAt: 0, time: 0, hits: 0,
+    boost: 0, star: 0, spin: 0, safe: 0, off: false, wrongAt: 0, stuckAt: 0, wrong: false, wallAt: 0, line: 0, lineAt: 0, skill: 0.89 + Math.random() * 0.08, gone: false,
+  }));
+  const people = new Map(karts.map(p => [p.id, p]));
+  const racing = () => karts.filter(p => !p.gone);
+  const boxes = T.boxes.map(b => ({ ...b, back: 0 }));
+  let balls = [], coals = [], serial = 0, simT = 0, ticks = 0, endAt = 0, rest = null, finished = 0;
+  m.phase = 'setup'; m.startAt = now() + SETUP_MS;
+
+  // Parrilla de dos en dos, detrás de la línea.
+  karts.forEach((p, n) => {
+    const s = -5 - Math.floor(n / 2) * 5.5 - (n % 2) * 2.4, q = T.point(s, n % 2 ? 2.6 : -2.6);
+    Object.assign(p, { x: q.x, z: q.z, h: q.h, d: q.h, i: q.i, prog: s, line: n % 2 ? 0.35 : -0.35 });
+  });
+
+  const auto = p => p.bot || p.time > 0 || !p.ready || now() - p.heard > SILENT_MS;
+  const person = p => ({ id: p.id, n: p.n, name: p.name, look: p.look, color: p.color, team: p.team, bot: p.bot, ready: p.ready, place: p.place, lap: p.lap, item: p.item, time: p.time, gone: p.gone, away: !p.bot && !p.time && auto(p) });
+  const hostState = () => ({ id: meta.id, phase: m.phase, startAt: m.startAt, endAt, track: trackId, laps: LAPS, secure: !!io.secureUrl(), people: karts.map(person), snap: snapshot(), boxes: boxes.map(b => (b.back > simT ? 0 : 1)) });
+  const forPlayer = p => ({
+    id: meta.id, setup: true, phase: m.phase, startAt: m.startAt, instructions: meta.instructions, secure: io.secureUrl(),
+    ready: p.ready, laps: LAPS, track: T.name, ...hud(p),
+  });
+  const hud = p => ({ place: p.place, of: racing().length, lap: p.lap, item: p.item, time: p.time, wrong: p.wrong });
+  const push = () => io.toHost('game:state', hostState());
+  const push2 = coalesce(push, 90);
+  const tell = (p, d) => { if (!p.bot) io.toPlayer(p.id, 'game:event', d); };
+  // El móvil solo recibe algo cuando le cambia el puesto, la vuelta o el objeto.
+  const told = new Map();
+  function report() {
+    let any = false;
+    for (const p of racing()) { const d = hud(p), key = JSON.stringify(d); if (told.get(p.id) !== key) { told.set(p.id, key); any = true; tell(p, { type: 'hud', ...d }); } }
+    if (any) push2();
+  }
+  const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
+  function snapshot() {
+    return {
+      t: simT || now(),
+      k: karts.map(p => [r2(p.x), r2(p.z), r3(p.h), r3(p.d), r2(p.v), r3(p.yaw), r2(p.st), (p.spin > simT ? 1 : 0) | (p.boost > simT ? 2 : 0) | (p.star > simT ? 4 : 0) | (p.off ? 8 : 0) | (p.wrong ? 16 : 0) | (p.brake && !auto(p) ? 32 : 0) | (p.gone ? 64 : 0), r2(p.prog)]),
+      b: balls.map(b => [b.n, r2(b.x), r2(b.z), r3(b.h)]), c: coals.map(c => [c.n, r2(c.x), r2(c.z)]),
+    };
+  }
+
+  io.toHost('game:start', hostState());
+  for (const p of karts) io.toPlayer(p.id, 'game:start', forPlayer(p));
+
+  // ---------- Preparación: cada cual coge su volante, y en la tele se ve girar ----------
+  m.after(SETUP_MS, begin);
+  if (karts.every(p => p.bot)) m.after(1500, begin);
+  const wheels = m.every(66, () => { if (m.phase === 'setup') io.toHost('game:event', { type: 'wheels', w: karts.map(p => r2(p.wheel)) }); });
+  function checkReady() {
+    if (m.phase !== 'setup') return;
+    const humans = racing().filter(p => !p.bot), ok = humans.filter(p => p.ready).length;
+    if (ok === humans.length) return void m.after(1200, begin);
+    if (!rest && ok * 2 >= humans.length) rest = m.after(REST_MS, begin);
+  }
+  function begin() {
+    if (m.phase !== 'setup') return;
+    m.cancel(wheels);
+    m.phase = 'countdown'; m.startAt = now() + GO_MS; endAt = m.startAt + CAP_MS;
+    io.toHost('game:start', hostState()); io.toPlayers('game:event', { type: 'go', startAt: m.startAt });
+    m.after(GO_MS, () => {
+      m.phase = 'playing'; simT = now(); karts.forEach(p => { p.lapAt = simT; p.stuckAt = simT; });
+      push(); m.every(8, run);
+    });
+  }
+
+  // ---------- Física ----------
+  function run() {
+    const t = now(); let n = 0;
+    if (t - simT > 400) simT = t - 400; // el equipo se ha dormido un momento: no se recupera de golpe
+    while (simT + TICK <= t && m.phase === 'playing' && n++ < 30) { simT += TICK; step(); }
+  }
+  function step() {
+    ticks++;
+    const all = racing(), lead = Math.max(...all.map(p => p.prog));
+    for (const p of all) move(p, lead);
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) bump(all[i], all[j]);
+    things(all);
+    if (ticks % 6 === 0) { rank(); report(); }
+    if (ticks % SNAP_EVERY === 0) io.toHost('game:event', { type: 'snap', ...snapshot() });
+    if (simT > endAt) finish();
+  }
+
+  function move(p, lead) {
+    const c0 = T.S[p.i], ai = auto(p), spin = p.spin > simT, star = p.star > simT, boost = p.boost > simT;
+    let want = 0, brake = false, gas = 1;
+    if (ai) ({ want, brake, gas } = drive(p)); else { want = p.wheel; brake = p.brake; }
+    if (spin) { want = 0; brake = false; }
+    p.st += (want - p.st) * Math.min(1, (ai ? 16 : 26) * DT); // el volante de verdad responde más deprisa
+    // Con mucha ventaja se corre un pelín menos y muy atrás un poco más: así todos siguen en la carrera.
+    const gap = (lead - p.prog) / T.L, help = lead === p.prog ? 0.985 : 1 + clamp(gap * 0.3, 0, 0.08);
+    const top = VMAX * help * gas * (p.time ? 0.55 : 1) * (p.off && !star ? 0.52 : 1) * (boost ? 1.42 : 1) * (star ? 1.12 : 1) * (spin ? 0.12 : 1);
+    if (brake) p.v = Math.max(0, p.v - BRAKE * DT); else p.v += (top - p.v) * (p.v < top ? (boost ? 2.6 : ACC) : spin ? 2.4 : 1.7) * DT;
+    // Giro: el del volante más una ayuda suave que acompaña la curva, y que se nota menos cuanto más se gira.
+    const err = wrap(p.h - c0.h), help2 = ai ? 0 : (1 - 0.6 * Math.abs(p.st)) * (0.42 * c0.k * p.v + clamp(err, -0.6, 0.6) * 0.5 - (p.lat / c0.w) ** 3 * 0.22) * (p.v / VMAX);
+    p.yaw = spin ? 0 : p.st * YAW * clamp(p.v / 8, 0, 1) * (1 - 0.2 * clamp(p.v / VMAX, 0, 1)) + help2;
+    p.h = wrap(p.h - p.yaw * DT);
+    const slip = wrap(p.h - p.d), grip = T.grip * (p.off ? 0.8 : 1);
+    p.d = wrap(p.d + slip * Math.min(1, grip * DT)); p.v -= Math.min(p.v, Math.abs(slip) * p.v * 0.35 * DT);
+    p.x += Math.sin(p.d) * p.v * DT; p.z += Math.cos(p.d) * p.v * DT;
+
+    const q = T.where(p.x, p.z, p.i), ds = q.s - p.s;
+    p.i = q.i; p.lat = q.lat; p.prog += ds > T.L / 2 ? ds - T.L : ds < -T.L / 2 ? ds + T.L : ds; p.s = q.s; p.off = Math.abs(q.lat) > q.c.w;
+    const lim = q.c.w + T.wall;
+    if (Math.abs(q.lat) > lim) wall(p, q, lim);
+
+    // Al revés o atascado: se le vuelve a colocar mirando adelante.
+    if (p.time) return;
+    const back = Math.cos(p.h - q.c.h) < -0.25 && !spin;
+    if (!back) p.wrongAt = 0; else if (!p.wrongAt) p.wrongAt = simT;
+    p.wrong = back && simT - p.wrongAt > 500;
+    if (p.v > 3 || p.brake || spin) p.stuckAt = simT;
+    if (back && simT - p.wrongAt > 2600 || simT - p.stuckAt > 2000) place(p);
+
+    if (p.prog >= p.lap * T.L) {
+      const lap = simT - p.lapAt; p.lapAt = simT; p.best = p.best ? Math.min(p.best, lap) : lap;
+      if (p.lap >= LAPS) return cross(p);
+      p.lap++; io.toHost('game:event', { type: 'lap', n: p.n, lap: p.lap }); tell(p, { type: 'lap', lap: p.lap });
+    }
+  }
+  function wall(p, q, lim) {
+    const side = Math.sign(q.lat), over = Math.abs(q.lat) - lim, c = q.c;
+    p.x += c.tz * side * over; p.z -= c.tx * side * over; p.lat = side * lim;
+    // Lo que iba contra el muro se pierde; lo que iba a lo largo, se conserva.
+    const a = wrap(p.d - c.h), into = -Math.sin(a) * side; // > 0 si iba hacia el muro
+    if (into <= 0) return;
+    const along = Math.cos(a) >= 0 ? c.h : wrap(c.h + Math.PI), hard = into * p.v;
+    p.d = wrap(along + side * 0.05); p.h = wrap(p.h + wrap(p.d - p.h) * 0.35); p.v *= 1 - clamp(into, 0, 1) * 0.55;
+    if (hard > 5 && simT - p.wallAt > 500) { p.wallAt = simT; io.toHost('game:event', { type: 'wall', n: p.n, k: r2(hard / VMAX) }); tell(p, { type: 'bump' }); }
+  }
+  function place(p) {
+    const q = T.point(p.s, clamp(p.lat, -3, 3));
+    Object.assign(p, { x: q.x, z: q.z, h: q.h, d: q.h, v: 7, wrongAt: 0, wrong: false, stuckAt: simT, safe: simT + 1500 });
+    io.toHost('game:event', { type: 'reset', n: p.n });
+  }
+  function bump(a, b) {
+    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz) || 0.01, over = RADIUS * 2 - d;
+    if (over <= 0) return;
+    const ux = dx / d, uz = dz / d, wa = b.star > simT ? 1 : a.star > simT ? 0 : 0.5;
+    a.x -= ux * over * wa; a.z -= uz * over * wa; b.x += ux * over * (1 - wa); b.z += uz * over * (1 - wa);
+    const rel = (Math.sin(a.d) * a.v - Math.sin(b.d) * b.v) * ux + (Math.cos(a.d) * a.v - Math.cos(b.d) * b.v) * uz;
+    if (rel <= 0) return;
+    if (a.star > simT) return hurt(b, a, 'estrella'); if (b.star > simT) return hurt(a, b, 'estrella');
+    // Un toque por detrás empuja al de delante y frena al de atrás; de lado, solo separa.
+    const fa = Math.sin(a.d) * ux + Math.cos(a.d) * uz, fb = Math.sin(b.d) * ux + Math.cos(b.d) * uz;
+    a.v = Math.max(0, a.v - rel * 0.45 * Math.max(0, fa)); b.v = clamp(b.v + rel * 0.45 * Math.max(0, fb), 0, VMAX * 1.5);
+    if (rel > 3 && simT - Math.max(a.wallAt, b.wallAt) > 400) { a.wallAt = b.wallAt = simT; io.toHost('game:event', { type: 'touch', n: a.n, o: b.n }); tell(a, { type: 'bump' }); tell(b, { type: 'bump' }); }
+  }
+
+  // ---------- Objetos ----------
+  function hurt(p, by, how) {
+    if (p.star > simT || p.safe > simT || p.time) return false;
+    p.spin = simT + 1100; p.safe = simT + 2600; p.boost = 0; p.stuckAt = simT + 1100; if (by && by !== p) by.hits++;
+    io.toHost('game:event', { type: 'hit', n: p.n, by: by ? by.n : -1, how }); tell(p, { type: 'hit', how, by: by && by !== p ? by.name : '' });
+    if (by && by !== p) tell(by, { type: 'struck', name: p.name });
+    return true;
+  }
+  function things(all) {
+    for (const p of all) {
+      if (p.time) continue;
+      for (const pad of T.pads) if (p.boost < simT + 300 && Math.abs(p.lat - pad.lat) < 2.4 && Math.abs(wrap((p.s - pad.s) / T.L * Math.PI * 2)) * T.L / Math.PI / 2 < 2.6) speed(p, 1100);
+      if (!p.item) for (let k = 0; k < boxes.length; k++) {
+        const b = boxes[k];
+        if (b.back > simT || Math.abs(b.x - p.x) > 1.9 || Math.abs(b.z - p.z) > 1.9) continue;
+        b.back = simT + 5000; p.item = draw(p); p.itemAt = simT; p.useAt = simT + 900 + Math.random() * 5000;
+        io.toHost('game:event', { type: 'box', n: p.n, b: k, item: p.item }); tell(p, { type: 'item', item: p.item }); break;
+      }
+      if (p.item && auto(p) && simT > p.useAt) use(p);
+    }
+    for (const b of balls) {
+      const target = b.to >= 0 ? karts[b.to] : null;
+      b.s += 46 * DT;
+      const near = target && !target.gone && target.prog - b.s < 9;
+      if (near) { // ya lo tiene cerca: va derecha a por él
+        const a = Math.atan2(target.x - b.x, target.z - b.z); b.h = a; b.x += Math.sin(a) * 46 * DT; b.z += Math.cos(a) * 46 * DT; b.s = Math.min(b.s, target.prog);
+      } else { b.lat += ((target ? target.lat : 0) - b.lat) * 1.5 * DT; const q = T.point(b.s, b.lat); b.x = q.x; b.z = q.z; b.h = q.h; }
+      for (const p of all) if (p.n !== b.by && Math.hypot(p.x - b.x, p.z - b.z) < 1.9) { hurt(p, karts[b.by], 'nieve'); b.dead = true; io.toHost('game:event', { type: 'splat', x: r2(b.x), z: r2(b.z) }); break; }
+      if (simT > b.until) b.dead = true;
+    }
+    for (const c of coals) for (const p of all) if ((p.n !== c.by || simT > c.at + 900) && Math.hypot(p.x - c.x, p.z - c.z) < 1.7 && !p.time) { c.dead = true; hurt(p, karts[c.by], 'carbon'); break; }
+    if (balls.some(b => b.dead)) balls = balls.filter(b => !b.dead);
+    if (coals.some(c => c.dead || simT > c.at + 45000)) coals = coals.filter(c => !c.dead && simT <= c.at + 45000);
+  }
+  function speed(p, ms) { const fresh = p.boost < simT; p.boost = simT + ms; p.v = Math.max(p.v, 20); if (fresh) { io.toHost('game:event', { type: 'boost', n: p.n }); tell(p, { type: 'boost' }); } }
+  // A quien va detrás le tocan objetos mejores.
+  function draw(p) {
+    const q = racing().length > 1 ? (p.place - 1) / (racing().length - 1) : 0.5, bag = { turbo: 2 + q * 3, nieve: q ? 2.5 : 0, carbon: 3 - q * 2.4, estrella: q > 0.45 ? q * 1.6 : 0 };
+    let r = Math.random() * Object.values(bag).reduce((a, b) => a + b, 0);
+    for (const [k, w] of Object.entries(bag)) if ((r -= w) <= 0) return k;
+    return 'turbo';
+  }
+  function use(p) {
+    if (!p.item || m.phase !== 'playing' || p.time || p.spin > simT || simT - p.itemAt < 350) return;
+    const it = p.item; p.item = '';
+    if (it === 'turbo') speed(p, ITEMS.turbo);
+    else if (it === 'estrella') { p.star = simT + ITEMS.estrella; }
+    else if (it === 'carbon') { const x = p.x - Math.sin(p.h) * 2.9, z = p.z - Math.cos(p.h) * 2.9; coals.push({ n: ++serial, by: p.n, x, z, at: simT }); }
+    else {
+      const ahead = racing().filter(o => o !== p && !o.time && o.prog > p.prog && o.prog - p.prog < 170).sort((a, b) => a.prog - b.prog)[0];
+      balls.push({ n: ++serial, by: p.n, to: ahead ? ahead.n : -1, s: p.prog + 2.5, lat: p.lat, x: p.x, z: p.z, h: p.h, until: simT + 5000 });
+    }
+    io.toHost('game:event', { type: 'use', n: p.n, item: it }); tell(p, { type: 'used', item: it }); report();
+  }
+
+  // ---------- Piloto automático: bots, quien ya ha llegado y quien no tiene el volante listo ----------
+  function drive(p) {
+    if (simT > p.lineAt) { p.lineAt = simT + 1500 + Math.random() * 3000; p.line = clamp(p.line + (Math.random() - 0.5) * 0.9, -0.6, 0.6); }
+    const far = T.point(p.s + 6 + p.v * 0.5, p.line * T.S[p.i].w);
+    let lat = 0; for (const c of coals) { const q = T.where(c.x, c.z, p.i); if (q.s - p.s > 1 && q.s - p.s < 20 && Math.abs(q.lat - p.lat) < 2.2) lat = q.lat > p.lat ? -1 : 1; }
+    const want = clamp(wrap(p.h - Math.atan2(far.x - p.x, far.z - p.z)) * 2.3 + lat * 0.5, -1, 1);
+    let k = 0; for (let j = 2; j < 13; j++) k = Math.max(k, Math.abs(T.S[(p.i + j) % T.N].k));
+    const safe = Math.min(VMAX * 1.5, 1.32 / Math.max(k, 0.01));
+    return { want, brake: p.v > safe + 2.5, gas: p.bot ? p.skill : p.time ? 1 : 0.86 };
+  }
+
+  // ---------- Puestos y final ----------
+  function rank() {
+    const order = racing().sort((a, b) => (a.time && b.time ? a.time - b.time : a.time ? -1 : b.time ? 1 : b.prog - a.prog));
+    order.forEach((p, k) => { p.place = k + 1; });
+    return order;
+  }
+  function cross(p) {
+    p.time = Math.max(1, simT - m.startAt); p.item = ''; finished++; rank(); report();
+    io.toHost('game:event', { type: 'goal', n: p.n, place: p.place, time: p.time }); tell(p, { type: 'goal', place: p.place, time: p.time });
+    if (finished === 1) endAt = Math.min(endAt, simT + TAIL_MS);
+    checkEnd(); push2();
+  }
+  function checkEnd() { // si ya han llegado todas las personas, no hay que esperar a los bots
+    const left = racing().filter(p => !p.time), humans = racing().some(p => !p.bot);
+    if (!left.length || humans && left.every(p => p.bot)) endAt = Math.min(endAt, simT + 2500);
+  }
+  const clock = ms => `${ms / 60000 | 0}:${String((ms / 1000 % 60).toFixed(1)).padStart(4, '0')}`;
+  function finish() {
+    if (m.phase === 'finished') return;
+    push2.cancel();
+    const order = rank(), n = order.length, win = order[0];
+    m.finish(null, {
+      free: true, people: new Map(order.map(p => [p.id, p])), host: { ...hostState(), plainNote: true }, scoreOf: p => n - p.place + 1,
+      note: win.time ? `${win.name} gana en ${clock(win.time)}` : '',
+      noteFor: id => { const p = people.get(id); return `${p.time ? `Tiempo: ${clock(p.time)}` : `Vuelta ${p.lap} de ${LAPS}`}${p.best ? ` · Mejor vuelta: ${clock(p.best)}` : ''}${p.hits ? ` · ${plural(p.hits, 'golpe dado', 'golpes dados')}` : ''}`; },
+    });
+  }
+
+  return {
+    input(id, data) {
+      const p = people.get(id);
+      if (!p || p.gone || p.bot) return;
+      if (data.type === 'w' && Number.isFinite(data.a)) { p.heard = now(); p.wheel = clamp(data.a, -1, 1); p.brake = !!data.b; }
+      else if (data.type === 'item') { p.heard = now(); if (!auto(p)) use(p); }
+      else if (data.type === 'ready' && ['giro', 'dedo'].includes(data.how)) { p.heard = now(); p.ready = data.how; push(); checkReady(); }
+      else if (data.type === 'unready' && m.phase === 'setup') { p.ready = ''; push(); }
+    },
+    hostInput(data) { if (data.type === 'begin') begin(); }, // «Empezar ya»: sin esperar a quien falte
+    hostState,
+    playerState: id => (people.has(id) && !people.get(id).gone && m.phase !== 'finished' ? forPlayer(people.get(id)) : null),
+    leave(id) {
+      const p = people.get(id);
+      if (!p || p.gone || m.phase === 'finished') return;
+      p.gone = true;
+      if (racing().length < 2) return m.phase === 'playing' ? finish() : (m.stop(), io.end(null));
+      rank(); push(); checkReady(); if (m.phase === 'playing') { report(); checkEnd(); }
+    },
+    stop() { push2.cancel(); m.stop(); },
+  };
+}
+
+module.exports = { meta, create };

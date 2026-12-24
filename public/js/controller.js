@@ -1,0 +1,152 @@
+// Mando del móvil: entrar, sala de espera y partida. Los mandos de cada juego están en pads.js.
+
+// Al pasar a la página segura (juego de la cámara), los datos pueden llegar por ?room=...&handoff=...
+// (sobrevive al aviso de certificado de Safari en iPhone) o tras la almohadilla (#) como respaldo.
+const searchParams = new URLSearchParams(location.search);
+let pendingHandoff = searchParams.get('handoff') || '';
+const queryRoom = (searchParams.get('room') || '').toUpperCase();
+if (location.hash.length > 1) {
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (q.get('token') && q.get('room')) { for (const k of ['room', 'token']) sessionStorage.setItem(k, q.get(k)); for (const k of ['name', 'look']) if (q.get(k)) localStorage.setItem(k, q.get(k)); }
+}
+if (pendingHandoff || location.hash.length > 1) history.replaceState(null, '', location.pathname);
+
+// Identifica a este móvil para recuperar su sitio si se bloquea o recarga.
+let token = sessionStorage.getItem('token') || Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join('');
+sessionStorage.setItem('token', token);
+
+const show = id => document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === id));
+const showing = id => $(id).classList.contains('on');
+let me = null, pad = null, live = false, cancelCountdown = () => {};
+
+// Mantiene la pantalla encendida mientras estás en una sala (y se reactiva si vuelves a la pestaña).
+let wakeWanted = false, wakeLock = null;
+async function keepAwake(on) {
+  wakeWanted = on;
+  if (!('wakeLock' in navigator)) return;
+  if (!on) { wakeLock?.release?.().catch(() => {}); wakeLock = null; return; }
+  if (wakeLock || document.hidden) return;
+  try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } catch {}
+}
+
+// Pulso visual instantáneo (en iPhone no existe navigator.vibrate).
+let pulseTimer = 0;
+function pulse(color = '#ffd166', ms = 180) {
+  const el = $('pulse'); if (!el) return;
+  clearTimeout(pulseTimer); el.style.setProperty('--p', color); el.classList.add('on');
+  pulseTimer = setTimeout(() => el.classList.remove('on'), ms);
+}
+
+$('room').value = (queryRoom || sessionStorage.getItem('room') || '').toUpperCase();
+$('name').value = localStorage.getItem('name') || '';
+const savedLook = localStorage.getItem('look');
+
+// ---------- Personaje ----------
+let lookDrawn = '';
+function drawLooks() {
+  const key = `${me.color}|${me.look}|${me.team}`; if (key === lookDrawn) return;
+  lookDrawn = key;
+  $('looks').innerHTML = LOOKS.map((n, i) => `<button data-i="${i}" aria-label="${n}" aria-pressed="${i === me.look}">${avatarImg({ look: i, color: me.color }, 'av')}</button>`).join('');
+  $('looks').querySelectorAll('button').forEach(b => { b.onclick = () => { localStorage.setItem('look', b.dataset.i); socket.emit('player:look', +b.dataset.i); }; });
+}
+
+// ---------- Entrar y volver a entrar ----------
+function join(again) {
+  const code = $('room').value.trim().toUpperCase(), handoff = pendingHandoff;
+  const name = $('name').value.trim();
+  if (!code) return void ($('err').textContent = 'Escribe el código que sale en la tele');
+  if (!name && !handoff) return void ($('err').textContent = 'Escribe tu nombre');
+  $('err').textContent = '';
+  if (name) localStorage.setItem('name', name);
+  const recovery = localStorage.getItem('party_rec_' + code) || '';
+  socket.emit('player:join', { code, name, token, recovery, handoff, look: savedLook === null ? null : +savedLook }, res => {
+    if (res.error) { pendingHandoff = ''; me = null; sessionStorage.removeItem('room'); keepAwake(false); show('join'); $('err').textContent = again ? 'La sala se cerró' : res.error; return; }
+    pendingHandoff = '';
+    if (res.token) { token = res.token; sessionStorage.setItem('token', token); localStorage.setItem('party_rec_' + code, token); }
+    sessionStorage.setItem('room', code);
+    me = res.player;
+    $('name').value = me.name; localStorage.setItem('name', me.name);
+    keepAwake(true);
+    $('hello').textContent = `¡Hola, ${me.name}!`; drawLooks();
+    $('waitTxt').innerHTML = res.playing ? 'Hay una partida en marcha.<br>Entras en la siguiente.' : 'Mira la pantalla grande.<br>El juego empezará pronto.';
+    if (!showing('play') || !res.playing) show('wait');
+  });
+}
+$('joinBtn').onclick = () => join(false);
+$('name').onkeydown = $('room').onkeydown = e => { if (e.key === 'Enter') join(false); };
+socket.on('connect', () => { $('lost').style.display = 'none'; if (me || pendingHandoff || sessionStorage.getItem('room')) join(true); });
+socket.on('disconnect', () => { if (me) $('lost').style.display = 'block'; });
+
+$('tm0').onclick = () => socket.emit('player:team', 0);
+$('tm1').onclick = () => socket.emit('player:team', 1);
+setInterval(() => { if (showing('wait') && Clock.rtt !== null) $('ping').textContent = `Conexión: ${Math.max(1, Math.round(Clock.rtt))} ms${Clock.rtt > 120 ? ' · WiFi floja: acércate al router' : ''}`; }, 1000);
+
+socket.on('lobby', l => {
+  const p = me && l.players.find(x => x.id === me.id);
+  if (!p) return;
+  Object.assign(me, { team: p.team, look: p.look, color: p.color }); drawLooks();
+  $('tm0').classList.toggle('sel', p.team === 0); $('tm1').classList.toggle('sel', p.team === 1);
+  if (!l.playing) {
+    $('waitTxt').innerHTML = 'Mira la pantalla grande.<br>El juego empezará pronto.';
+    if (!showing('wait')) { stopPad(); show('wait'); }
+  }
+});
+socket.on('room:closed', () => { me = null; sessionStorage.removeItem('room'); keepAwake(false); stopPad(); show('join'); $('err').textContent = 'La sala se cerró'; });
+socket.on('player:kicked', () => { me = null; sessionStorage.removeItem('room'); keepAwake(false); stopPad(); show('join'); $('err').textContent = 'Te han sacado de la sala'; });
+
+// ---------- Partida ----------
+function stopPad() {
+  cancelCountdown(); padTimers.forEach(clearTimeout); padTimers = [];
+  pad?.stop?.(); if (pad) pad.box = null;
+  live = false; pad = null; Clock.pace(1000);
+  $('custom').innerHTML = ''; $('custom').className = '';
+  for (const ev of ['onpointerdown', 'onpointermove', 'onpointerup', 'onpointercancel']) $('custom')[ev] = null;
+}
+const refresh = () => { if (pad?.info) $('info').textContent = pad.info(); };
+
+socket.on('game:start', d => {
+  if (!me || !PADS[d.id]) return;
+  if (d.setup && pad === PADS[d.id] && pad.box) return pad.resume(d); // ha vuelto la conexión a mitad
+  stopPad(); pad = PADS[d.id]; Clock.pace(100);
+  // Primero, la cuenta atrás con las instrucciones; los paneles propios se montan al empezar.
+  $('tap').className = pad.free ? 'free' : 't' + me.team; $('tap').style.display = ''; $('icon').style.display = pad.panel ? 'none' : '';
+  $('info').textContent = '';
+  $('howto').innerHTML = d.instructions.map(t => `<li>${esc(t)}</li>`).join('');
+  show('play'); pad.start(d); refresh();
+  if (d.setup) { live = true; $('tap').style.display = 'none'; return pad.mount($('custom')); } // este lleva su propia cuenta atrás
+  cancelCountdown = countdown(d.startAt, n => { $('tapTxt').textContent = n; }, () => {
+    live = true; $('howto').innerHTML = '';
+    if (pad.panel) { $('tap').style.display = 'none'; pad.mount($('custom')); } else { $('tapTxt').textContent = pad.done ? '¡LLEGASTE!' : (pad.until && Clock.now() < pad.until) ? '¡PILLADO!' : pad.go; refresh(); }
+  });
+});
+socket.on('game:event', e => { if (pad?.event) { pad.event(e); refresh(); } });
+socket.on('game:over', r => {
+  document.activeElement?.blur(); stopPad(); show('over');
+  $('overTxt').textContent = r.title || (r.won === null ? '¡Empate!' : r.won ? '¡Habéis ganado!' : 'Esta vez no');
+  $('overSub').textContent = r.note; if (r.won) { buzz([40, 40, 40, 40, 120]); pulse('#ffd166', 320); }
+  $('overWho').innerHTML = avatarImg(me); $('overPlace').textContent = `Puesto ${r.place} de ${r.of}`;
+  $('overRank').innerHTML = r.points ? `<b>+${r.points}</b> para el ranking${r.general ? `. Vas en el puesto ${r.general}` : ''}` : '';
+});
+
+// El aviso sale en el mismo instante del contacto; lo visual va después.
+let flashTimer = 0;
+function flash(cls, ms) {
+  clearTimeout(flashTimer);
+  $('tap').classList.remove('hit', 'bad'); $('tap').classList.add(cls);
+  flashTimer = setTimeout(() => $('tap').classList.remove(cls), ms);
+}
+function tap() {
+  if (!live || !pad?.tap) return;
+  pad.tap(); flash('hit', 70); refresh(); buzz(10);
+}
+const hold = on => { if (pad?.hold && (live || !on)) pad.press(on); };
+$('tap').addEventListener('touchstart', e => { e.preventDefault(); hold(true); for (let i = 0; i < e.changedTouches.length; i++) tap(); }, { passive: false });
+for (const ev of ['touchend', 'touchcancel']) $('tap').addEventListener(ev, e => { e.preventDefault(); if (!e.targetTouches.length) hold(false); }, { passive: false });
+$('tap').addEventListener('mousedown', () => { hold(true); tap(); });
+addEventListener('mouseup', () => hold(false));
+addEventListener('visibilitychange', () => { if (document.hidden) hold(false); else if (wakeWanted) keepAwake(true); });
+addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat && showing('play') && !pad?.panel) { e.preventDefault(); hold(true); tap(); } });
+addEventListener('keyup', e => { if (e.code === 'Space') hold(false); });
+addEventListener('contextmenu', e => e.preventDefault());
+
+socket.connect();
