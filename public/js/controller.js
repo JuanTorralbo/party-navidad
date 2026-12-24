@@ -37,8 +37,9 @@ function pulse(color = '#ffd166', ms = 180) {
   pulseTimer = setTimeout(() => el.classList.remove('on'), ms);
 }
 
-$('room').value = (queryRoom || sessionStorage.getItem('room') || '').toUpperCase();
-$('name').value = localStorage.getItem('name') || '';
+// Lo que se haya escrito mientras la página terminaba de cargar no se borra.
+$('room').value = (queryRoom || $('room').value || sessionStorage.getItem('room') || '').toUpperCase();
+$('name').value = $('name').value || localStorage.getItem('name') || '';
 const savedLook = localStorage.getItem('look');
 
 // ---------- Personaje ----------
@@ -53,13 +54,14 @@ function drawLooks() {
 // ---------- Entrar y volver a entrar ----------
 function join(again) {
   const code = $('room').value.trim().toUpperCase(), handoff = pendingHandoff;
-  const name = $('name').value.trim();
+  const name = $('name').value.trim(); $('joinBtn').textContent = 'Entrar';
   if (!code) return void ($('err').textContent = 'Escribe el código que sale en la tele');
   if (!name && !handoff) return void ($('err').textContent = 'Escribe tu nombre');
-  $('err').textContent = '';
+  $('err').textContent = ''; if (!again) $('joinBtn').textContent = 'Entrando…'; // con mala conexión, que se vea que ha hecho caso
   if (name) localStorage.setItem('name', name);
   const recovery = localStorage.getItem('party_rec_' + code) || '';
   socket.emit('player:join', { code, name, token, recovery, handoff, look: savedLook === null ? null : +savedLook }, res => {
+    $('joinBtn').textContent = 'Entrar';
     if (res.error) { pendingHandoff = ''; me = null; sessionStorage.removeItem('room'); keepAwake(false); show('join'); $('err').textContent = again ? 'La sala se cerró' : res.error; return; }
     pendingHandoff = '';
     if (res.token) { token = res.token; sessionStorage.setItem('token', token); localStorage.setItem('party_rec_' + code, token); }
@@ -150,3 +152,4 @@ addEventListener('keyup', e => { if (e.code === 'Space') hold(false); });
 addEventListener('contextmenu', e => e.preventDefault());
 
 socket.connect();
+if (window.early) join(false); // pulsó «Entrar» antes de que esto cargara

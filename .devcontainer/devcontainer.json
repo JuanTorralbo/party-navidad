@@ -5,5 +5,5 @@
   "forwardPorts": [3000],
   "portsAttributes": { "3000": { "label": "Party Navidad", "onAutoForward": "notify" } },
   "postCreateCommand": "npm ci --omit=dev",
-  "postStartCommand": "nohup bash -c 'npm start &' > server.log 2>&1"
+  "postStartCommand": "git pull --ff-only; nohup bash -c 'npm start &' > server.log 2>&1"
 }

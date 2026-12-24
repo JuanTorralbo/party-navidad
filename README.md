@@ -1,4 +1,4 @@
-# 🎄 Party Navidad (v0.8.1)
+# 🎄 Party Navidad (v0.8.2)
 
 Juegos de fiesta estilo **AirConsole**: un ordenador/tele hace de pantalla y los **móviles de los jugadores son los mandos** (sin instalar nada, solo escanear un QR).
 
@@ -24,7 +24,8 @@ Un ordenador de GitHub ejecuta el servidor; la tele y los móviles entran por in
 1. En la página del repositorio: **Code → Codespaces → Create codespace on main**. El juego arranca solo (`.devcontainer/devcontainer.json`).
 2. En la pestaña **Ports**, clic derecho en el puerto 3000 → **Port Visibility → Public**. Sin esto los móviles no pueden entrar.
 3. Abre en la tele la dirección del puerto 3000. El QR ya lleva la dirección buena. La primera vez, GitHub enseña un aviso a cada persona: **Continue**.
-4. Al terminar, **para el codespace** (`gh codespace stop` o en github.com/codespaces): mientras está encendido gasta horas del cupo gratuito.
+4. Para actualizarlo tras subir cambios a GitHub, páralo y vuelve a encenderlo: al arrancar se pone al día.
+5. Al terminar, **para el codespace** (`gh codespace stop` o en github.com/codespaces): mientras está encendido gasta horas del cupo gratuito.
 
 Cualquiera que tenga la dirección puede entrar, así que no la publiques. Con la gente en la misma casa, el servidor en el ordenador de casa siempre responde antes. En otros servicios basta con `npm start` y `PUBLIC_URL=https://…` (en Render se detecta sola).
 
