@@ -60,6 +60,34 @@
     T.pads = def.pads.map(([f, l]) => { const p = T.point(f * L); return { ...T.point(f * L, l * p.w), s: f * L, lat: l * p.w }; });
     return T;
   }
-  const api = { TRACKS, buildTrack, wrap };
+  // ---------- Física de un kart ----------
+  // La misma en el servidor y en la pantalla: así la pantalla puede adelantar los karts sin esperar a la red.
+  // p: x z h d v st yaw i s lat prog off. c: want brake gas help · boost star spin done ai (sí o no).
+  // Avanza un paso y devuelve con qué fuerza se ha dado contra el muro.
+  const DT = 1 / 60, VMAX = 27, ACC = 0.85, BRAKE = 30, YAW = 1.75; // s, m/s, 1/s, m/s², rad/s
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  function step(T, p, c) {
+    const c0 = T.S[p.i], want = c.spin ? 0 : c.want;
+    p.st += (want - p.st) * Math.min(1, (c.ai ? 16 : 26) * DT); // el volante de verdad responde más deprisa
+    const top = VMAX * c.help * c.gas * (c.done ? 0.55 : 1) * (p.off && !c.star ? 0.52 : 1) * (c.boost ? 1.42 : 1) * (c.star ? 1.12 : 1) * (c.spin ? 0.12 : 1);
+    if (c.brake && !c.spin) p.v = Math.max(0, p.v - BRAKE * DT); else p.v += (top - p.v) * (p.v < top ? (c.boost ? 2.6 : ACC) : c.spin ? 2.4 : 1.7) * DT;
+    // Giro: el del volante más una ayuda suave que acompaña la curva, y que se nota menos cuanto más se gira.
+    const err = wrap(p.h - c0.h), aid = c.ai ? 0 : (1 - 0.6 * Math.abs(p.st)) * (0.42 * c0.k * p.v + clamp(err, -0.6, 0.6) * 0.5 - (p.lat / c0.w) ** 3 * 0.22) * (p.v / VMAX);
+    p.yaw = c.spin ? 0 : p.st * YAW * clamp(p.v / 8, 0, 1) * (1 - 0.2 * clamp(p.v / VMAX, 0, 1)) + aid;
+    p.h = wrap(p.h - p.yaw * DT);
+    const slip = wrap(p.h - p.d), grip = T.grip * (p.off ? 0.8 : 1);
+    p.d = wrap(p.d + slip * Math.min(1, grip * DT)); p.v -= Math.min(p.v, Math.abs(slip) * p.v * 0.35 * DT);
+    p.x += Math.sin(p.d) * p.v * DT; p.z += Math.cos(p.d) * p.v * DT;
+    const q = T.where(p.x, p.z, p.i), ds = q.s - p.s, lim = q.c.w + T.wall;
+    p.i = q.i; p.lat = q.lat; p.prog += ds > T.L / 2 ? ds - T.L : ds < -T.L / 2 ? ds + T.L : ds; p.s = q.s; p.off = Math.abs(q.lat) > q.c.w;
+    if (Math.abs(q.lat) <= lim) return 0;
+    // Muro: lo que iba contra él se pierde; lo que iba a lo largo, se conserva.
+    const side = Math.sign(q.lat), over = Math.abs(q.lat) - lim; p.x += q.c.tz * side * over; p.z -= q.c.tx * side * over; p.lat = side * lim;
+    const a = wrap(p.d - q.c.h), into = -Math.sin(a) * side; if (into <= 0) return 0; // > 0 si iba hacia el muro
+    const along = Math.cos(a) >= 0 ? q.c.h : wrap(q.c.h + Math.PI), hard = into * p.v;
+    p.d = wrap(along + side * 0.05); p.h = wrap(p.h + wrap(p.d - p.h) * 0.35); p.v *= 1 - clamp(into, 0, 1) * 0.55;
+    return hard;
+  }
+  const api = { TRACKS, buildTrack, wrap, step, DT, VMAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KartTrack = api;
 })(typeof window === 'undefined' ? globalThis : window);

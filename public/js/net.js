@@ -4,21 +4,27 @@
 const MINI = new URLSearchParams(location.search).get('mini') || '', MINI_ME = new URLSearchParams(location.search).get('me'); // la pantalla grande, metida en un móvil
 const socket = io({
   autoConnect: false,
-  transports: ['websocket', 'polling'], tryAllTransports: true, // sin pasar antes por polling
+  transports: ['websocket'], // sin pasar antes por polling
   reconnectionDelay: 250, reconnectionDelayMax: 1500, timeout: 5000,
 });
+// El canal lento (polling) solo se prueba si el directo no entra varias veces seguidas, y desde ahí se sube
+// al directo en cuanto se puede. Quedarse en él son miles de peticiones por minuto: en la nube, frena a toda la sala.
+let misses = 0;
+socket.on('connect_error', () => { socket.io.opts.transports = ++misses % 3 === 2 ? ['polling', 'websocket'] : ['websocket']; });
+socket.on('connect', () => { misses = 0; socket.io.opts.transports = ['websocket']; });
+const slowLink = () => socket.io.engine?.transport?.name === 'polling';
 
 // Clock.now() da la hora del servidor. Se queda con la muestra de menor ida y vuelta de los últimos
 // segundos, que es la que menos error tiene.
 const Clock = {
-  offset: 0, rtt: null, last: null, synced: false, samples: [], timer: 0,
+  offset: 0, rtt: null, last: null, synced: false, samples: [], timer: 0, every: 1000, back: 0, asked: 0,
   now() { return performance.now() + this.offset; },
   sample() {
     if (!socket.connected) return;
-    const sent = performance.now();
+    const sent = performance.now(); if (slowLink() && sent - this.asked < 900) return; this.asked = sent;
     socket.volatile.emit('clock', this.synced ? sent + this.offset : null, this.last, server => {
       const back = performance.now(), rtt = back - sent;
-      this.last = rtt;
+      this.last = rtt; this.back = back;
       this.samples.push({ rtt, offset: server + rtt / 2 - back, at: back });
       while (this.samples.length > 8 && back - this.samples[0].at > 12000) this.samples.shift();
       const best = this.samples.reduce((a, b) => (b.rtt < a.rtt ? b : a));
@@ -27,10 +33,18 @@ const Clock = {
   },
   // Durante la partida el móvil habla 10 veces por segundo: así su WiFi no entra en ahorro de energía,
   // que es lo que más retraso mete en una red doméstica.
-  pace(ms) { clearInterval(this.timer); this.timer = setInterval(() => this.sample(), ms); this.sample(); },
+  pace(ms) { this.every = ms; clearInterval(this.timer); this.timer = setInterval(() => this.sample(), ms); this.sample(); },
 };
+// Una conexión puede quedarse muda sin cerrarse (al cambiar de WiFi a datos, por ejemplo) y el navegador tarda
+// más de diez segundos en darse cuenta. Si nadie contesta en dos segundos de partida, se abre otra.
+let lookedAt = 0;
+setInterval(() => {
+  const t = performance.now(), late = t - lookedAt > 800; lookedAt = t;
+  if (!socket.connected || document.hidden || late || slowLink()) { Clock.back = t; return; }
+  if (t - Clock.back > Math.max(2000, Clock.every * 4)) { Clock.back = t; socket.io.engine?.close(); }
+}, 250);
 socket.on('connect', () => {
-  Clock.samples = []; Clock.synced = false;
+  Clock.samples = []; Clock.synced = false; Clock.back = performance.now();
   for (let i = 0; i < 6; i++) setTimeout(() => Clock.sample(), i * 60);
 });
 Clock.pace(1000);

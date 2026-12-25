@@ -29,9 +29,10 @@ if (MINI) {
   addEventListener('visibilitychange', () => { if (document.hidden) socket.emit('mini:away'); });
   socket.on('mini:off', () => { party = null; clearInterval(partyTimer); });
 }
+let wasId = ''; // si hacía de tele y se le cortó, lo dice para que no se espere a la conexión vieja
 function watch() {
-  party = null; clearInterval(partyTimer);
-  socket.emit('mini:watch', MINI, res => { if (res.lobby) renderLobby(res.lobby); });
+  party = null; clearInterval(partyTimer); const was = wasId; wasId = socket.id;
+  socket.emit('mini:watch', MINI, was, res => { if (res.lobby) renderLobby(res.lobby); });
 }
 socket.on('mini:host', d => { // le toca hacer de tele: sigue la fiesta por donde iba
   panelSent = ''; try { const s = JSON.parse(d.party); if (s) { partyMode = s.mode || 'solo'; party = { queue: s.queue, total: s.total, points: new Map(s.points), flip: s.flip, now: '' }; } } catch {}

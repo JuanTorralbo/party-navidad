@@ -51,6 +51,7 @@ Los móviles solo dejan usar la cámara y el sensor de giro en páginas HTTPS, a
   - En **iPhone (Safari)**: *Mostrar detalles → visitar este sitio web → Visitar sitio web*. Si antes había un certificado antiguo (>398 días) de una versión anterior y Safari lo rechaza, borra solo `data/https-cert.pem` y `data/https-key.pem` y reinicia el servidor para regenerarlo (no borres `data/ranking.json`).
   - En **Android (Chrome)**: *Configuración avanzada → Acceder a … (sitio no seguro)*.
 - **Privacidad y alternativa**: la imagen de la cámara nunca sale del móvil. Si un móvil (p. ej. iPhone con certificado local) bloquea el giroscopio, el juego activa automáticamente un **seguimiento óptico por cámara** para que los duendes sigan el movimiento real del salón (más arrastre táctil opcional). Quien no quiera cámara puede jugar en el bosque 360° deslizando el dedo.
+- **El volante se centra solo**: si alguien empieza con el móvil en vertical y lo tumba (también en plena carrera), esa postura pasa a ser el recto. Y si la carrera empieza sin que haya tocado «¡Listo!», conduce igual.
 - **Karts sin sensor**: si un móvil no da el giro, o alguien lo prefiere, aparece un volante en la pantalla que se gira con el dedo. Para que ningún móvil vea el aviso de certificado hace falta un HTTPS de confianza por delante: `SECURE_URL=https://… npm start`.
 
 ## Lista rápida para probar en el salón (WiFi real)
@@ -145,11 +146,17 @@ Cada jugador es un reno del trineo de su equipo y toca para saltar obstáculos. 
 - Durante la partida el móvil habla 10 veces por segundo (`Clock.pace(100)`) para que su WiFi no entre en ahorro de energía.
 - Lo que se pueda saber antes se manda antes, con su hora (giros de Papá Noel, parábola de cada bola), y la tele lo dibuja en `viewNow()`.
 - Los estados se envían con `coalesce` (nunca se pierde el último) o, si algo se mueve solo, como posición + velocidad + hora para que la tele lo calcule en cada fotograma.
+- La conexión va siempre por WebSocket. El canal lento (`polling`) solo se prueba tras varios fallos seguidos y vuelve al directo en cuanto puede: quedarse en él son miles de peticiones por minuto y la nube admite 1500 por sala. Si en partida nadie contesta en 2 s, `net.js` abre otra conexión (al pasar de WiFi a datos la vieja se queda muda).
 - Nada de `transition` CSS ni suavizados largos en valores que dependan de un toque. `ease()` va por tiempo real, no por fotogramas.
 - Lo que no cambia se dibuja una vez con `layer()` (o gradientes cacheados en `resize`/`build`); las luces y partículas son sprites. Evita `createLinearGradient`, `createRadialGradient`, `shadowBlur` y `backdrop-filter` en cada fotograma.
 
 ### Física de los karts
-El servidor simula a 60 pasos por segundo y manda a la tele 30 fotos por segundo con posición, velocidad y giro; la tele adelanta cada foto hasta `viewNow()`. El móvil manda el volante unas 40 veces por segundo como mensaje `volatile` (si la WiFi se atasca se descartan los viejos en vez de hacer cola). Hay una ayuda suave que acompaña las curvas y se nota menos cuanto más se gira.
+El servidor simula a 60 pasos por segundo y manda a la tele 30 fotos por segundo. La física (`step`) está en `kart-track.js` y la usan los dos lados:
+- **La pantalla** parte de la última foto y sigue simulando hasta `viewNow()`. Cuando llega otra, reparte la diferencia en unas décimas. Aguanta 1,5 s sin noticias sin congelarse.
+- **En el móvil de cada persona**, su propio kart usa el volante que tiene en la mano (`window.kartWheel.trail`), así que responde sin esperar al servidor.
+- **El servidor** recibe cada giro con su hora (`t`). Si llega tarde (hasta 700 ms), devuelve ese kart a aquel momento y repite el camino con el giro puesto (`replay`). A los 350 ms sin noticias suelta el volante poco a poco y a los 1200 ms pasa a piloto automático.
+
+Hay una ayuda suave que acompaña las curvas y se nota menos cuanto más se gira.
 
 ### Eventos Socket.IO
 | Evento | Dirección | Datos |

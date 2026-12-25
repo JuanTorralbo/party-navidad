@@ -11,11 +11,11 @@ const Stage = {
   canvas: $('stage'), view: null, raf: 0, last: 0, quality: 1, slow: 0,
   ctx: $('stage').getContext('2d', { alpha: false }),
   open(view) {
-    this.close(); this.view = view; this.resize();
+    this.close(); this.view = view; this.resize(); Clock.pace(250);
     this.last = performance.now(); this.slow = 0;
     this.raf = requestAnimationFrame(t => this.tick(t));
   },
-  close() { cancelAnimationFrame(this.raf); this.view?.close?.(); this.view = null; $('panel').innerHTML = ''; $('panel').className = ''; },
+  close() { cancelAnimationFrame(this.raf); if (this.view) Clock.pace(1000); this.view?.close?.(); this.view = null; $('panel').innerHTML = ''; $('panel').className = ''; },
   resize() {
     if (!this.view) return;
     const W = innerWidth, H = innerHeight;

@@ -1,15 +1,16 @@
 // KARTS DE NAVIDAD: carrera de 3 vueltas en la que cada móvil es un volante. Al girarlo, gira el kart.
 // El servidor lleva la física a 60 pasos por segundo y manda una foto a la tele cada 33 ms; la tele
-// adelanta esa foto a la hora exacta a la que dibuja, así que el giro se ve sin esperar a la siguiente.
+// sigue desde esa foto con la misma física (kart-track.js) hasta la hora exacta a la que dibuja. En el
+// móvil, además, usa su propio volante: el kart responde al momento aunque la conexión vaya lenta.
 // Quien no tiene el volante listo, o pierde la conexión, sigue en piloto automático hasta que vuelve.
 const { now, clamp, pick, shuffle, coalesce, roster, createMatch, plural } = require('./util');
-const { TRACKS, buildTrack, wrap } = require('../public/js/kart-track');
+const { TRACKS, buildTrack, wrap, step: physics, DT, VMAX } = require('../public/js/kart-track');
 
-const LAPS = 3, DT = 1 / 60, TICK = 1000 / 60, SNAP_EVERY = 2;
+const LAPS = 3, TICK = 1000 / 60, SNAP_EVERY = 2;
 const SETUP_MS = 120000, REST_MS = 30000, GO_MS = 5000;  // preparar volantes; con la mitad lista, se espera poco más
 const CAP_MS = 180000, TAIL_MS = 25000;                  // duración máxima; margen tras llegar el primero
-const VMAX = 27, ACC = 0.85, BRAKE = 30, YAW = 1.75;     // m/s, 1/s, m/s², rad/s
-const RADIUS = 1.25, SILENT_MS = 2500;                   // tamaño del kart; sin noticias del móvil = automático
+const RADIUS = 1.25, SILENT_MS = 1200;                   // tamaño del kart; sin noticias del móvil = automático
+const ROLL_MS = 700, ROLL_TICKS = 45, QUIET_MS = 350;     // hasta cuándo se corrige un giro que llega tarde; silencio antes de soltar el volante
 const ITEMS = { turbo: 1700, nieve: 0, carbon: 0, estrella: 5000 };
 
 const meta = {
@@ -31,7 +32,7 @@ function create(room, io, opts = {}) {
   const trackId = TRACKS[opts.choice] ? opts.choice : pick(Object.keys(TRACKS));
   const T = buildTrack(trackId);
   const karts = shuffle(roster(room)).slice(0, 12).map((p, n) => ({
-    ...p, n, ready: p.bot ? 'bot' : '', wheel: 0, brake: false, heard: 0, item: '', itemAt: 0, useAt: 0,
+    ...p, n, ready: p.bot ? 'bot' : '', wheel: 0, brake: false, wheels: [], log: [], dirty: Infinity, heard: 0, item: '', itemAt: 0, useAt: 0,
     x: 0, z: 0, h: 0, d: 0, v: 0, st: 0, yaw: 0, i: 0, s: 0, lat: 0, prog: 0, lap: 1, place: n + 1, best: 0, lapAt: 0, time: 0, hits: 0,
     boost: 0, star: 0, spin: 0, safe: 0, off: false, wrongAt: 0, stuckAt: 0, wrong: false, wallAt: 0, line: 0, lineAt: 0, skill: 0.89 + Math.random() * 0.08, gone: false,
   }));
@@ -54,7 +55,7 @@ function create(room, io, opts = {}) {
     id: meta.id, setup: true, phase: m.phase, startAt: m.startAt, instructions: meta.instructions, secure: io.secureUrl(),
     ready: p.ready, laps: LAPS, track: T.name, ...hud(p),
   });
-  const hud = p => ({ place: p.place, of: racing().length, lap: p.lap, item: p.item, time: p.time, wrong: p.wrong });
+  const hud = p => ({ place: p.place, of: racing().length, lap: p.lap, item: p.item, time: p.time, wrong: p.wrong, auto: !p.time && auto(p) });
   const push = () => io.toHost('game:state', hostState());
   const push2 = coalesce(push, 90);
   const tell = (p, d) => { if (!p.bot) io.toPlayer(p.id, 'game:event', d); };
@@ -69,7 +70,7 @@ function create(room, io, opts = {}) {
   function snapshot() {
     return {
       t: simT || now(),
-      k: karts.map(p => [r2(p.x), r2(p.z), r3(p.h), r3(p.d), r2(p.v), r3(p.yaw), r2(p.st), (p.spin > simT ? 1 : 0) | (p.boost > simT ? 2 : 0) | (p.star > simT ? 4 : 0) | (p.off ? 8 : 0) | (p.wrong ? 16 : 0) | (p.brake && !auto(p) ? 32 : 0) | (p.gone ? 64 : 0), r2(p.prog)]),
+      k: karts.map(p => [r2(p.x), r2(p.z), r3(p.h), r3(p.d), r2(p.v), r3(p.yaw), r2(p.st), (p.spin > simT ? 1 : 0) | (p.boost > simT ? 2 : 0) | (p.star > simT ? 4 : 0) | (p.off ? 8 : 0) | (p.wrong ? 16 : 0) | (p.brake && !auto(p) ? 32 : 0) | (p.gone ? 64 : 0) | (auto(p) ? 128 : 0), r2(p.prog)]),
       b: balls.map(b => [b.n, r2(b.x), r2(b.z), r3(b.h)]), c: coals.map(c => [c.n, r2(c.x), r2(c.z)]),
     };
   }
@@ -102,6 +103,7 @@ function create(room, io, opts = {}) {
   function run() {
     const t = now(); let n = 0;
     if (t - simT > 400) simT = t - 400; // el equipo se ha dormido un momento: no se recupera de golpe
+    for (const p of karts) if (p.dirty < Infinity) replay(p);
     while (simT + TICK <= t && m.phase === 'playing' && n++ < 30) { simT += TICK; step(); }
   }
   function step() {
@@ -110,37 +112,25 @@ function create(room, io, opts = {}) {
     for (const p of all) move(p, lead);
     for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) bump(all[i], all[j]);
     things(all);
+    for (const p of all) if (!p.bot && p.log.length) { const e = p.log[p.log.length - 1]; e.dx = p.x - e.x; e.dz = p.z - e.z; e.dv = p.v - e.v; e.after = keep(p); }
     if (ticks % 6 === 0) { rank(); report(); }
     if (ticks % SNAP_EVERY === 0) io.toHost('game:event', { type: 'snap', ...snapshot() });
     if (simT > endAt) finish();
   }
 
   function move(p, lead) {
-    const c0 = T.S[p.i], ai = auto(p), spin = p.spin > simT, star = p.star > simT, boost = p.boost > simT;
+    const ai = auto(p), spin = p.spin > simT, star = p.star > simT, boost = p.boost > simT;
     let want = 0, brake = false, gas = 1;
-    if (ai) ({ want, brake, gas } = drive(p)); else { want = p.wheel; brake = p.brake; }
-    if (spin) { want = 0; brake = false; }
-    p.st += (want - p.st) * Math.min(1, (ai ? 16 : 26) * DT); // el volante de verdad responde más deprisa
+    if (ai) ({ want, brake, gas } = drive(p)); else ({ want, brake } = wheelAt(p, simT));
     // Con mucha ventaja se corre un pelín menos y muy atrás un poco más: así todos siguen en la carrera.
-    const gap = (lead - p.prog) / T.L, help = lead === p.prog ? 0.985 : 1 + clamp(gap * 0.3, 0, 0.08);
-    const top = VMAX * help * gas * (p.time ? 0.55 : 1) * (p.off && !star ? 0.52 : 1) * (boost ? 1.42 : 1) * (star ? 1.12 : 1) * (spin ? 0.12 : 1);
-    if (brake) p.v = Math.max(0, p.v - BRAKE * DT); else p.v += (top - p.v) * (p.v < top ? (boost ? 2.6 : ACC) : spin ? 2.4 : 1.7) * DT;
-    // Giro: el del volante más una ayuda suave que acompaña la curva, y que se nota menos cuanto más se gira.
-    const err = wrap(p.h - c0.h), help2 = ai ? 0 : (1 - 0.6 * Math.abs(p.st)) * (0.42 * c0.k * p.v + clamp(err, -0.6, 0.6) * 0.5 - (p.lat / c0.w) ** 3 * 0.22) * (p.v / VMAX);
-    p.yaw = spin ? 0 : p.st * YAW * clamp(p.v / 8, 0, 1) * (1 - 0.2 * clamp(p.v / VMAX, 0, 1)) + help2;
-    p.h = wrap(p.h - p.yaw * DT);
-    const slip = wrap(p.h - p.d), grip = T.grip * (p.off ? 0.8 : 1);
-    p.d = wrap(p.d + slip * Math.min(1, grip * DT)); p.v -= Math.min(p.v, Math.abs(slip) * p.v * 0.35 * DT);
-    p.x += Math.sin(p.d) * p.v * DT; p.z += Math.cos(p.d) * p.v * DT;
-
-    const q = T.where(p.x, p.z, p.i), ds = q.s - p.s;
-    p.i = q.i; p.lat = q.lat; p.prog += ds > T.L / 2 ? ds - T.L : ds < -T.L / 2 ? ds + T.L : ds; p.s = q.s; p.off = Math.abs(q.lat) > q.c.w;
-    const lim = q.c.w + T.wall;
-    if (Math.abs(q.lat) > lim) wall(p, q, lim);
+    const gap = (lead - p.prog) / T.L, help = lead === p.prog ? 0.985 : 1 + clamp(gap * 0.3, 0, 0.08), ctl = { want, brake, gas, help, boost, star, spin, done: p.time > 0, ai };
+    const hard = physics(T, p, ctl);
+    if (!p.bot) { p.log.push({ t: simT, ctl, x: p.x, z: p.z, v: p.v }); if (p.log.length > ROLL_TICKS) p.log.shift(); }
+    if (hard > 5 && simT - p.wallAt > 500) { p.wallAt = simT; io.toHost('game:event', { type: 'wall', n: p.n, k: r2(hard / VMAX) }); tell(p, { type: 'bump' }); }
 
     // Al revés o atascado: se le vuelve a colocar mirando adelante.
     if (p.time) return;
-    const back = Math.cos(p.h - q.c.h) < -0.25 && !spin;
+    const back = Math.cos(p.h - T.S[p.i].h) < -0.25 && !spin;
     if (!back) p.wrongAt = 0; else if (!p.wrongAt) p.wrongAt = simT;
     p.wrong = back && simT - p.wrongAt > 500;
     if (p.v > 3 || p.brake || spin) p.stuckAt = simT;
@@ -152,19 +142,30 @@ function create(room, io, opts = {}) {
       p.lap++; io.toHost('game:event', { type: 'lap', n: p.n, lap: p.lap }); tell(p, { type: 'lap', lap: p.lap });
     }
   }
-  function wall(p, q, lim) {
-    const side = Math.sign(q.lat), over = Math.abs(q.lat) - lim, c = q.c;
-    p.x += c.tz * side * over; p.z -= c.tx * side * over; p.lat = side * lim;
-    // Lo que iba contra el muro se pierde; lo que iba a lo largo, se conserva.
-    const a = wrap(p.d - c.h), into = -Math.sin(a) * side; // > 0 si iba hacia el muro
-    if (into <= 0) return;
-    const along = Math.cos(a) >= 0 ? c.h : wrap(c.h + Math.PI), hard = into * p.v;
-    p.d = wrap(along + side * 0.05); p.h = wrap(p.h + wrap(p.d - p.h) * 0.35); p.v *= 1 - clamp(into, 0, 1) * 0.55;
-    if (hard > 5 && simT - p.wallAt > 500) { p.wallAt = simT; io.toHost('game:event', { type: 'wall', n: p.n, k: r2(hard / VMAX) }); tell(p, { type: 'bump' }); }
+
+  // ---------- Giros que llegan tarde ----------
+  // Cada giro trae la hora a la que se hizo. Si la conexión lo retrasa, el kart de esa persona vuelve a ese
+  // momento y repite el camino con el giro ya puesto: un parón corto de la red no le saca de la pista.
+  function wheelAt(p, t) {
+    const w = p.wheels; let i = w.length - 1; while (i > 0 && w[i].t > t) i--;
+    const e = w[i]; if (!e) return { want: 0, brake: false };
+    const late = t - e.t - QUIET_MS; // sin noticias, el volante se suelta poco a poco en vez de quedarse girado
+    return late <= 0 ? { want: e.a, brake: e.b } : { want: e.a * Math.max(0, 1 - late / 300), brake: false };
+  }
+  const STATE = ['x', 'z', 'h', 'd', 'v', 'st', 'yaw', 'i', 's', 'lat', 'prog', 'off'], keep = p => STATE.map(k => p[k]);
+  function replay(p) {
+    const from = p.dirty; p.dirty = Infinity; const { log } = p; let j = log.findIndex(e => e.t >= from); if (j < 1) j = 1; // el primero no tiene estado anterior
+    if (j >= log.length || p.time) return;
+    STATE.forEach((k, n) => { p[k] = log[j - 1].after[n]; });
+    for (; j < log.length; j++) {
+      const e = log[j], c = e.ctl; if (!c.ai) Object.assign(c, wheelAt(p, e.t));
+      physics(T, p, c); e.x = p.x; e.z = p.z; e.v = p.v;
+      p.x += e.dx; p.z += e.dz; p.v = Math.max(0, p.v + e.dv); e.after = keep(p); // empujones y turbos, como fueron
+    }
   }
   function place(p) {
     const q = T.point(p.s, clamp(p.lat, -3, 3));
-    Object.assign(p, { x: q.x, z: q.z, h: q.h, d: q.h, v: 7, wrongAt: 0, wrong: false, stuckAt: simT, safe: simT + 1500 });
+    Object.assign(p, { x: q.x, z: q.z, h: q.h, d: q.h, v: 7, wrongAt: 0, wrong: false, stuckAt: simT, safe: simT + 1500, log: [], off: false });
     io.toHost('game:event', { type: 'reset', n: p.n });
   }
   function bump(a, b) {
@@ -279,7 +280,13 @@ function create(room, io, opts = {}) {
     input(id, data) {
       const p = people.get(id);
       if (!p || p.gone || p.bot) return;
-      if (data.type === 'w' && Number.isFinite(data.a)) { p.heard = now(); p.wheel = clamp(data.a, -1, 1); p.brake = !!data.b; }
+      if (data.type === 'w' && Number.isFinite(data.a)) {
+        const t = now(), w = p.wheels, last = w.length ? w[w.length - 1].t : 0;
+        p.heard = t; p.wheel = clamp(data.a, -1, 1); p.brake = !!data.b;
+        const at = Math.max(last + 0.01, Number.isFinite(data.t) ? clamp(data.t, t - ROLL_MS, t) : t);
+        w.push({ t: at, a: p.wheel, b: p.brake }); while (w.length > 2 && w[1].t < t - 1500) w.shift();
+        p.dirty = Math.min(p.dirty, at);
+      }
       else if (data.type === 'item') { p.heard = now(); if (!auto(p)) use(p); }
       else if (data.type === 'ready' && ['giro', 'dedo'].includes(data.how)) { p.heard = now(); p.ready = data.how; push(); checkReady(); }
       else if (data.type === 'unready' && m.phase === 'setup') { p.ready = ''; push(); }

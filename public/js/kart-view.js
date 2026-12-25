@@ -36,13 +36,14 @@ class KartView {
   constructor() { this.parts = []; this.cams = new Map(); this.r = []; this.t0 = performance.now(); }
   start(s) {
     this.s = s; this.T = KartTrack.buildTrack(s.track); this.E = KartEngine.get(); this.people = s.people; this.boxes = this.T.boxes.map((_, i) => (s.boxes[i] ? 0 : viewNow() + 5000));
-    this.snap = s.snap; this.wheels = s.people.map(() => 0);
+    this.snap = s.snap; this.next = null; this.ctl = {}; this.sim = null; this.sim = s.snap.k.map((k, n) => this.model(k, n)); this.simT = s.snap.t; this.wheels = s.people.map(() => 0);
+    this.own = MINI_ME ? s.people.findIndex(p => p.id === MINI_ME) : -1; this.wheel = null; try { if (MINI && this.own >= 0) this.wheel = parent.kartWheel || null; } catch {} if (!this.wheel) this.own = -1;
     this.r = s.snap.k.map(k => this.fresh(k));
     if (this.E) { this.W3 = this.E.world(this.T); this.E.canvas.style.display = 'block'; $('stage').style.display = 'none'; this.tagTexture(); }
     this.layout(); if (this.W) this.resize(this.W, this.H, this.k);
   }
   close() { if (this.E) { this.E.canvas.style.display = 'none'; $('stage').style.display = ''; } $('panel').style.cssText = ''; }
-  fresh(k) { return { x: k[0], z: k[1], h: k[2], d: k[3], v: k[4], st: k[6], f: k[7], i: this.T.find(k[0], k[1]), y: 0, lat: 0, roll: 0, pitch: 0, spin: -1e9, turn: Math.random() * 6, squash: 0 }; }
+  fresh(k) { return { x: k[0], z: k[1], h: k[2], d: k[3], v: k[4], st: k[6], f: k[7], i: this.T.find(k[0], k[1]), y: 0, lat: 0, roll: 0, pitch: 0, spin: -1e9, turn: Math.random() * 6, squash: 0, ex: 0, ez: 0, eh: 0, ed: 0 }; }
 
   // ---------- Marcador ----------
   layout() {
@@ -86,11 +87,12 @@ class KartView {
   star() { let best = 0; this.people.forEach(p => { if (!p.gone && p.place < this.people[best].place || this.people[best].gone) best = p.n; }); return best; }
 
   state(s) {
-    const old = this.s.phase; Object.assign(this.s, s); this.people = s.people;
+    const old = this.s.phase; Object.assign(this.s, s); this.people = s.people; if (s.snap && s.snap.t >= (this.next || this.snap).t) this.next = s.snap;
+    if (old !== 'playing' && s.phase === 'playing') this.cold = true; // la salida: la foto que había es de antes de la cuenta atrás
     if (s.phase === 'setup') this.setup(); else if (old !== s.phase && s.phase === 'playing') { this.hud(); } else if (this.board || this.cells.length) this.hud();
   }
   event(e) {
-    if (e.type === 'snap') { this.snap = e; return; }
+    if (e.type === 'snap') { this.next = e; return; }
     if (e.type === 'wheels') { this.wheels = e.w; $('panel').querySelectorAll('[data-w] svg').forEach(el => { el.style.transform = `rotate(${e.w[el.parentNode.dataset.w] * 62}deg)`; }); return; }
     const r = this.r[e.n], p = this.people[e.n], mine = p && !p.bot;
     if (e.type === 'box') { const b = this.T.boxes[e.b]; this.boxes[e.b] = viewNow() + 5000; this.burst(b.x, b.y + 1, b.z, 14, [1, 0.85, 0.4], 5, 0.3); if (mine) Sound.pop(); }
@@ -123,20 +125,36 @@ class KartView {
     g.bindTexture(g.TEXTURE_2D, this.E.tagTex); g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, c); g.generateMipmap(g.TEXTURE_2D); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
   }
 
-  // Lleva cada kart a donde está AHORA: parte de la última foto, la adelanta y corrige con suavidad.
+  // ---------- Dónde está cada kart AHORA ----------
+  // Se parte de la última foto y se sigue con la física de verdad hasta el instante que se dibuja. Al llegar otra
+  // foto se vuelve a empezar desde ella, y la diferencia (si la hay) se reparte en unas décimas, sin saltos.
+  model(k, n) { const o = this.sim?.[n], near = o && Math.hypot(o.x - k[0], o.z - k[1]) < 9, i = this.T.find(k[0], k[1], near ? o.i : undefined), q = this.T.where(k[0], k[1], i); return { x: k[0], z: k[1], h: k[2], d: k[3], v: k[4], yaw: k[5], st: k[6], f: k[7], i: q.i, s: q.s, lat: q.lat, prog: k[8], off: !!(k[7] & 8) }; }
+  control(n, p, t) {
+    const f = p.f, who = this.people[n], age = t - this.snap.t, c = this.ctl; c.boost = !!(f & 2) && age < 700; c.star = !!(f & 4); c.spin = !!(f & 1) && age < 900; c.done = who.time > 0; c.gas = who.bot ? 0.93 : 1; c.help = 1; c.ai = false;
+    // En el móvil de cada uno, su kart usa el volante que tiene en la mano: responde sin esperar al servidor.
+    if (n === this.own && !(f & 128)) { const w = this.wheel.trail; let i = w.length - 1; while (i > 0 && w[i].t > t) i--; if (w[i]) { c.want = w[i].a; c.brake = !!w[i].b; return c; } }
+    // De los demás no se sabe qué harán: siguen girando igual un momento y luego acompañan la pista.
+    c.want = this.snap.k[n][6] * clamp(1 - (age - 150) / 350); c.brake = !!(f & 32) && age < 250; c.ai = !!(f & 128) && age < 150; return c;
+  }
+  run(to) { while (this.simT + 1000 / 60 <= to) { this.simT += 1000 / 60; this.sim.forEach((p, n) => { if (!(p.f & 64)) KartTrack.step(this.T, p, this.control(n, p, this.simT)); }); } }
+  pose(n, to) { const p = this.sim[n], q = clamp((to - this.simT) / 1000, 0, 0.02); return [p.x + Math.sin(p.d) * p.v * q, p.z + Math.cos(p.d) * p.v * q, p.h - p.yaw * q, p.d - p.yaw * q]; }
   advance(dt) {
-    const sec = dt / 1000, age = this.s.phase === 'playing' ? clamp(viewNow() - this.snap.t, 0, 200) / 1000 : 0, { T } = this;
-    this.snap.k.forEach((k, n) => {
-      const r = this.r[n]; if (!r) return;
-      const mid = k[3] - k[5] * age * 0.5, px = k[0] + Math.sin(mid) * k[4] * age, pz = k[1] + Math.cos(mid) * k[4] * age, ph = k[2] - k[5] * age, moving = this.s.phase === 'playing';
-      if (r.jump || Math.hypot(px - r.x, pz - r.z) > 7) { r.x = px; r.z = pz; r.h = ph; r.d = k[3]; r.i = T.find(px, pz); r.jump = false; }
-      else {
-        if (moving) { r.x += Math.sin(r.d) * r.v * sec; r.z += Math.cos(r.d) * r.v * sec; r.h -= k[5] * sec; r.d -= k[5] * sec; }
-        const c = 1 - Math.exp(-dt / 55); r.x += (px - r.x) * c; r.z += (pz - r.z) * c; r.h += KartTrack.wrap(ph - r.h) * c; r.d += KartTrack.wrap(k[3] - k[5] * age - r.d) * c;
-      }
-      r.v += (k[4] - r.v) * (1 - Math.exp(-dt / 60)); r.f = k[7]; const boost = !!(r.f & 2);
+    const sec = dt / 1000, { T, s } = this, moving = s.phase === 'playing', now = this.wheel ? this.wheel.now() : viewNow(), wrap = KartTrack.wrap;
+    const until = q => (moving ? clamp(now, q.t, q.t + 1500) : q.t); // más de segundo y medio sin noticias: se espera
+    if (this.cold && this.next) { this.cold = false; this.snap = this.next; this.next = null; this.sim = this.snap.k.map((k, n) => this.model(k, n)); this.simT = this.snap.t; }
+    this.run(until(this.snap));
+    if (this.next) {
+      const was = this.sim.map((p, n) => this.pose(n, until(this.snap))), q = this.next; this.next = null; this.snap = q;
+      this.sim = q.k.map((k, n) => this.model(k, n)); this.simT = q.t; this.run(until(q));
+      this.r.forEach((r, n) => { const [x, z, h, d] = this.pose(n, until(q)), o = was[n]; r.ex += o[0] - x; r.ez += o[1] - z; r.eh = wrap(r.eh + o[2] - h); r.ed = wrap(r.ed + o[3] - d); if (r.jump || Math.hypot(r.ex, r.ez) > 12) { r.ex = r.ez = r.eh = r.ed = 0; r.jump = false; } });
+    }
+    const fade = Math.exp(-dt / 110), at = until(this.snap);
+    this.r.forEach((r, n) => {
+      const m = this.sim[n], [x, z, h, d] = this.pose(n, at);
+      r.ex *= fade; r.ez *= fade; r.eh *= fade; r.ed *= fade; r.x = x + r.ex; r.z = z + r.ez; r.h = h + r.eh; r.d = d + r.ed;
+      r.v += (m.v - r.v) * (1 - Math.exp(-dt / 60)); r.f = m.f & ~8 | (m.off ? 8 : 0); const boost = !!(r.f & 2);
       const q = T.where(r.x, r.z, r.i), P = T.point(q.s); r.i = q.i; r.lat = q.lat; const y = P.y + kartBank(q.lat, P.w);
-      r.y = r.y ? lerp(r.y, y, 1 - Math.exp(-dt / 45)) : y; r.st = lerp(r.st, k[6], 1 - Math.exp(-dt / 50));
+      r.y = r.y ? lerp(r.y, y, 1 - Math.exp(-dt / 45)) : y; r.st = lerp(r.st, m.st, 1 - Math.exp(-dt / 40));
       r.pitch = lerp(r.pitch, -Math.atan(P.g * Math.cos(r.h - P.h)) - (boost ? 0.09 : 0) + (r.f & 32 ? 0.06 : 0), 1 - Math.exp(-dt / 90)); r.roll = lerp(r.roll, -r.st * 0.09 * Math.min(1, r.v / 12), 1 - Math.exp(-dt / 80));
       r.turn += r.v * sec / 0.36; r.bob = Math.sin(r.turn * 0.7 + n) * 0.018 * Math.min(1, r.v / 8) + (r.f & 8 ? Math.sin(r.turn * 1.9) * 0.05 * Math.min(1, r.v / 8) : 0);
       // Nieve que levantan las ruedas y llama del turbo
@@ -175,7 +193,7 @@ class KartView {
     this.T.boxes.forEach((q, i) => { const back = now - this.boxes[i]; if (back < 0) return; const z = Math.min(1, back / 300), y = q.y + 1.05 + Math.sin(t / 420 + i) * 0.14; b.gift.add(q.x, y, q.z, z, t / 900 + i, 0, 0.12, 0, ...cs[i % 5]); b.dots.add(q.x, q.y + 0.08, q.z, 0.9, 1, 0, 1, 0.45, 0, 0, 0); b.dots.add(q.x, y, q.z, 1.9, 0, 0, 1, 0, 0.3, 0.24, 0.1); });
     const h = (x, z) => { const q = this.T.where(x, z), P = this.T.point(q.s); return P.y + kartBank(q.lat, P.w); };
     for (const [n, px, pz] of this.snap.c) { const y = h(px, pz); b.coal.add(px, y, pz, 1.15, n, 0, 0, 0); b.dots.add(px, y + 0.06, pz, 1, 1, 0, 1, 0.55, 0, 0, 0); b.dots.add(px, y + 0.6, pz, 1.5, 0, 0, 1, 0, 0.35, 0.12, 0.03); }
-    const age = clamp(now - this.snap.t, 0, 200) / 1000 * 46; for (const [n, px, pz, a] of this.snap.b) { const X = px + Math.sin(a) * age, Z = pz + Math.cos(a) * age, y = h(X, Z); b.ball.add(X, y + 0.75, Z, 1, a, t / 60, 0, 0); b.dots.add(X, y + 0.07, Z, 0.9, 1, 0, 1, 0.5, 0, 0, 0); if (Math.random() < 0.7) this.dot(X, y + 0.7, Z, 0, 0.5, 0, 0.35, 0.4, [0.95, 0.97, 1], 0.5, 0.6); }
+    const age = clamp(now - this.snap.t, 0, 500) / 1000 * 46; for (const [n, px, pz, a] of this.snap.b) { const X = px + Math.sin(a) * age, Z = pz + Math.cos(a) * age, y = h(X, Z); b.ball.add(X, y + 0.75, Z, 1, a, t / 60, 0, 0); b.dots.add(X, y + 0.07, Z, 0.9, 1, 0, 1, 0.5, 0, 0, 0); if (Math.random() < 0.7) this.dot(X, y + 0.7, Z, 0, 0.5, 0, 0.35, 0.4, [0.95, 0.97, 1], 0.5, 0.6); }
     for (const p of this.parts) { const k = p.life / p.max, a = p.alpha === 2 ? 2 : p.alpha * k, f = p.alpha === 2 ? 1 : p.alpha ? a : k; b.dots.add(p.x, p.y, p.z, p.size * (1 + p.grow * (1 - k)), 0, 0, 1, a, p.color[0] * f, p.color[1] * f, p.color[2] * f); }
     for (const q of Object.values(b)) q.flush(); drivers.forEach(q => q.flush());
   }

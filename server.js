@@ -253,12 +253,14 @@ io.on('connection', socket => {
     const url = `${BASE_URL}/play?room=${room.code}`; cb({ code: room.code, url, qr: await QRCode.toDataURL(url, { margin: 1, width: 720 }) });
   });
   // La imagen de la tele dentro del móvil: solo mira, salvo que la sala no tenga tele y le toque hacer de ella.
-  socket.on('mini:watch', (code, cb) => {
+  socket.on('mini:watch', (code, was, cb) => {
+    if (typeof was === 'function') [was, cb] = ['', was];
     const room = typeof code === 'string' ? rooms.get(code) : null;
     if (typeof cb !== 'function' || myRoom()) return;
     if (!room) return cb({ error: true });
     socket.data = { role: 'mini', code: room.code }; socket.join(minis(room));
-    cb({ lobby: lobbyState(room) }); miniHost(room);
+    if (room.noTv && was && room.hostId === was) room.hostOn = false; // la conexión de antes se quedó muda
+    cb({ lobby: lobbyState(room) }); miniHost(room, was);
     if (room.game) socket.emit('game:start', room.game.hostState());
   });
   // Ha bloqueado el móvil: que haga de tele otro que esté despierto.
