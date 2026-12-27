@@ -58,7 +58,7 @@ const PADS = {
       if (this.until > Clock.now()) this.stun(this.until);
     },
     icon() { drawIcon((x, s) => { x.translate(s * 0.5, s * 0.97); x.scale(s * 0.4, s * 0.4); drawBuddy(x, me, { kind: this.done ? 'cheer' : this.on ? 'run' : 'stand', run: 0.2 }); }); },
-    info() { return this.done ? 'Espera a tu equipo' : Clock.now() < this.until ? 'Retrocedes un poco' : this.on ? 'Suelta cuando se gire' : 'Mira a Papá Noel'; },
+    info() { return this.done ? '¡Has llegado! Espera a los demás' : Clock.now() < this.until ? 'Retrocedes un poco' : this.on ? 'Suelta cuando se gire' : 'Mira a Papá Noel'; },
     stun(until) {
       this.until = until; this.on = false; $('tap').classList.remove('held'); $('tap').classList.add('stop'); $('tapTxt').textContent = '¡PILLADO!'; this.icon();
       padTimer(setTimeout(() => { $('tap').classList.remove('stop'); if (!this.done) { $('tapTxt').textContent = 'MANTÉN'; refresh(); } }, Math.max(0, until - Clock.now())));
@@ -121,9 +121,9 @@ const PADS = {
   // Tirachinas: se arrastra hacia atrás y se suelta. Se puede empezar en cualquier punto.
   'bolas-de-nieve': {
     panel: true,
-    start(d) { this.giant = !!d.giant; this.until = 0; this.reload = 0; this.note = null; this.pull = null; },
+    start(d) { this.side = d.side ?? me.team; this.color = d.mode === 'equipos' ? 't' + me.team : 'free'; this.giant = !!d.giant; this.until = 0; this.reload = 0; this.note = null; this.pull = null; },
     mount(box) {
-      box.className = 'p-sling t' + me.team; box.innerHTML = '<canvas></canvas>';
+      box.className = 'p-sling ' + this.color; box.innerHTML = '<canvas></canvas>';
       const c = this.c = box.firstChild, x = this.x = c.getContext('2d'), k = this.k = Math.min(3, devicePixelRatio || 1);
       const fit = this.fit = () => { const r = box.getBoundingClientRect(); this.W = r.width; this.H = r.height; c.width = r.width * k; c.height = r.height * k; this.draw(); };
       fit(); addEventListener('resize', fit);
@@ -166,7 +166,7 @@ const PADS = {
         text('¡Congelado!', H * 0.76, u * 0.12);
         return text(`Libre en ${left} s`, H * 0.85, u * 0.065, '#eef8ff');
       }
-      const q = this.pull && this.aim(), side = me.team ? -1 : 1;
+      const q = this.pull && this.aim(), side = this.side ? -1 : 1;
       if (q) {
         const { x0, y0, x: px, y: py } = this.pull, r = this.c.getBoundingClientRect(), ax = x0 - r.left, ay = y0 - r.top, fx = px - r.left, fy = py - r.top, full = u * 0.36, d = Math.min(1, full / Math.max(1, q.len)), bx = ax + (fx - ax) * d, by = ay + (fy - ay) * d;
         x.strokeStyle = 'rgba(255,255,255,.25)'; x.lineWidth = 3; x.beginPath(); x.arc(ax, ay, full, 0, TAU); x.stroke();

@@ -12,6 +12,7 @@ const games = require('./games');
 const ranking = require('./ranking');
 const certificate = require('./secure');
 const { now, noteLag } = require('./games/util');
+const favorites = require('./favorites');
 
 const PORT = +process.env.PORT || 3000;
 const HTTPS_PORT = +process.env.HTTPS_PORT || PORT + 443;
@@ -56,7 +57,7 @@ const E = process.env;
 const CLOUD_URL = E.CODESPACE_NAME ? `https://${E.CODESPACE_NAME}-${PORT}.${E.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || 'app.github.dev'}` : E.RENDER_EXTERNAL_URL || '';
 const BASE_URL = (E.PUBLIC_URL || CLOUD_URL || `http://${IP}:${PORT}`).replace(/\/+$/, '');
 const CERT_HOST = (() => { try { return new URL(BASE_URL).hostname || IP; } catch { return IP; } })();
-const general = ranking.open(DATA_DIR);
+const general = ranking.open(DATA_DIR), favs = favorites.open(DATA_DIR);
 
 // La misma página por HTTPS, solo para quien vaya a usar la cámara. Si algo falla, se juega sin ella.
 // SECURE_URL permite usar un túnel HTTPS de confianza SOLO para la cámara AR, manteniendo el resto en WiFi local (0 ms de lag extra).
@@ -108,7 +109,7 @@ function lobbyState(room) {
   return {
     code: room.code,
     players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, look: p.look, color: p.color, bot: !!p.bot, connected: p.connected })),
-    games: games.list(),
+    games: games.list(), favs: favs.list(),
     playing: !!room.game,
     score: room.score,
     secure: !!secureUrl,
@@ -275,9 +276,10 @@ io.on('connection', socket => {
     const Game = games.get(gameId);
     if (!room || room.game || !Game) return;
     const refuse = () => socket.emit('host:refused'); // alguien se ha ido justo ahora: que la tele elija otra cosa
-    const { minPlayers, maxPlayers = Infinity, solo, free } = Game.meta;
-    if (room.players.size < minPlayers || room.players.size > maxPlayers || (!solo && !free && teamSizes(room).includes(0))) return refuse();
-    const game = Game.create(room, {
+    const { minPlayers, maxPlayers = Infinity } = Game.meta;
+    if (room.players.size < minPlayers || room.players.size > maxPlayers) return refuse(); // sin gente en los dos equipos se juega de forma individual
+    let game = null;
+    game = games.start(Game, room, {
       toHost: (ev, d) => io.to([room.hostId, minis(room)]).emit(ev, d),
       toPlayers: (ev, d) => io.to(room.code).except(room.hostId).emit(ev, d),
       toPlayer: (id, ev, d) => { const s = room.players.get(id)?.socketId; if (s) io.to(s).emit(ev, d); },
@@ -295,6 +297,9 @@ io.on('connection', socket => {
     for (const p of room.players.values()) if (!p.bot && !p.connected) waitFor(room, p);
     pushLobby(room);
   });
+
+  // Juegos favoritos: salen los primeros. Se guardan en el servidor, así que valen para la tele y para los móviles.
+  socket.on('host:fav', id => { const room = hostRoom(); if (!room || !games.get(id) || !favs.toggle(id)) return; for (const r of rooms.values()) io.to(r.hostId).emit('favs', favs.list()); });
 
   socket.on('host:stop', () => {
     const room = hostRoom();

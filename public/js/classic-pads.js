@@ -110,7 +110,7 @@ PADS.flota = {
     if (!this.box) return; const d = this.d, solo = !d.teams;
     const [a, b] = d.step === 'place' ? [d.ready ? '¡Escondido!' : 'Aquí está tu barco', d.ready ? 'Espera a los demás' : 'Que nadie mire tu móvil'] : d.step === 'aim' ? [d.locked ? '¡Disparado!' : d.quota > 1 ? `Elige ${d.quota} casillas` : '¿Dónde disparas?', d.locked ? 'Mira la tele cuando estén todos' : solo ? 'Tu barco está en este mismo mar' : 'Mar del otro equipo'] : d.step === 'fire' ? ['¡Fuego!', 'Mira la tele'] : ['Hundir la flota', 'Mira la tele'];
     $('fHead').className = `b-head ${d.step === 'aim' && !d.locked ? 'mine' : ''}`; $('fHead').innerHTML = `<b>${a}</b><small>${d.round ? `Ronda ${d.round} · ` : ''}${b}${d.points ? ` · ${d.points} pts` : ''}</small>`;
-    if (d.until !== this.bar) { this.bar = d.until; runBar($('fTime'), d.until, d.step === 'place' ? 16000 : 15000); }
+    if (d.until !== this.bar) { this.bar = d.until; runBar($('fTime'), d.until, Math.max(1, d.until - Clock.now())); }
     this.buttons(); this.draw();
   },
   buttons() {
@@ -162,10 +162,11 @@ PADS.stop = {
   mount(box) { this.box = box; box.className = 'p-stop'; this.key = ''; this.render(); },
   render() {
     const d = this.d, key = d.step + d.round + '|' + d.cat; if (!this.box) return; if (key === this.key) return this.update(); this.key = key;
-    ({ write: () => this.write(), review: () => this.review(), tally: () => this.tally(), table: () => this.msg(`<h1>${d.points} puntos</h1><p>+${d.gained} con esta letra</p>`, d.gained ? 'good' : '') }[d.step] || (() => this.msg('<h1>Stop</h1><p>Mira la tele</p>')))();
+    ({ write: () => this.write(), review: () => this.review(), tally: () => this.tally(), table: () => this.table() }[d.step] || (() => this.msg('<h1>Stop</h1><p>Ahora sale la letra</p>')))();
   },
   msg(html, cls = '') { document.activeElement?.blur(); this.box.innerHTML = `<div class="msg ${cls}">${html}</div>`; },
-  update() { if (this.d.step === 'review') this.list(); },
+  update() { if (this.d.step !== 'review') return; if (this.d.until !== this.until) this.time(); this.list(); },
+  time() { this.until = this.d.until; runBar($('tBar'), this.d.until, this.d.until - this.d.from); },
   write() {
     const d = this.d; this.k = 0; this.mine = [...d.answers]; this.called = !!d.caller;
     this.box.innerHTML = `<div class="t-top"><div class="t-let" id="tLet">?</div><div class="t-mid"><p id="tMsg">Letra ${d.round} de ${d.total}</p><div class="time"><i id="tBar"></i></div></div></div><div class="t-cats">${d.cats.map(([e], k) => `<button data-k="${k}" aria-label="${esc(d.cats[k][1])}">${e}<u></u></button>`).join('')}</div><form id="tForm"><label id="tLab" for="tIn"></label><div><input id="tIn" maxlength="24" autocomplete="off" autocorrect="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="next" disabled><button class="btn" aria-label="Siguiente">➜</button></div></form><button class="btn big t-stop" id="tStop" disabled>✋ ¡STOP!</button><div class="t-list" id="tAll"></div>`;
@@ -176,9 +177,9 @@ PADS.stop = {
     this.box.querySelector('#tForm .btn').onpointerdown = e => { e.preventDefault(); $('tForm').requestSubmit(); };
     onPress($('tStop'), () => { if ($('tStop').disabled || this.called) return; this.called = true; send({ type: 'stop' }); buzz([60, 30, 120]); $('tStop').disabled = true; });
     const open = () => { if (!$('tIn')) return; $('tLet').textContent = d.letter; $('tLet').classList.add('on'); $('tIn').disabled = false; buzz([20, 30, 60]); runBar($('tBar'), this.until, this.until - d.from); this.show(); try { $('tIn').focus(); } catch {} };
-    this.until = d.until; const wait = d.from - Clock.now(); if (wait > 0) padTimer(setTimeout(open, wait)); else open(); this.shut(); this.show(); if (d.caller) this.hurry(d.caller, d.until);
+    this.until = d.until; const wait = d.from - Clock.now(); if (wait > 0) padTimer(setTimeout(open, wait)); else open(); this.shut(); this.show(); if (d.caller) this.hurry(d.caller, d.from, d.until);
   },
-  shut() { clearTimeout(this.shutTimer); this.shutTimer = padTimer(setTimeout(() => { if ($('tIn')) { $('tIn').blur(); $('tIn').disabled = true; $('tStop').disabled = true; $('tMsg').textContent = '¡Tiempo!'; } }, Math.max(0, this.until + 150 - Clock.now()))); },
+  shut() { clearTimeout(this.shutTimer); this.shutTimer = padTimer(setTimeout(() => { if ($('tIn')) { $('tIn').blur(); $('tIn').disabled = true; $('tStop').disabled = true; $('tMsg').textContent = '¡Tiempo!'; } }, Math.max(0, this.until - Clock.now()))); },
   good(k) { // la misma cuenta que hace el servidor: que empiece por la letra y no sea solo la letra
     const p = String(this.mine[k] || '').normalize('NFD').replace(/n\u0303/gi, 'Ñ').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-ZÑ0-9 ]/g, '').trim(), q = p.replace(/^(EL|LA|LOS|LAS|UN|UNA) (?=\S)/, ''); return q.replace(/ /g, '').length > 1 && (q[0] === this.d.letter || p.replace(/[^A-ZÑ]/g, '')[0] === this.d.letter);
   },
@@ -188,20 +189,34 @@ PADS.stop = {
     this.box.querySelectorAll('[data-k]').forEach(b => { const k = +b.dataset.k; b.className = `${k === this.k ? 'now' : ''} ${this.good(k) ? 'ok' : ''}`; });
     $('tLab').innerHTML = bad ? `<span>Tiene que empezar por ${L}</span>` : `${esc(d.cats[this.k][1])} con <b>${L}</b>`; $('tStop').disabled = this.called || !on || !this.done(); $('tAll').innerHTML = d.cats.map(([e, n], k) => `<span class="${this.good(k) ? 'ok' : ''}">${e} ${this.mine[k] ? esc(this.mine[k]) : n}</span>`).join('');
   },
-  hurry(name, until) { this.called = true; this.until = until; const el = $('tMsg'); if (!el) return; el.innerHTML = `<b>✋ ¡STOP de ${esc(name)}!</b> Acaba ya`; $('tStop').disabled = true; runBar($('tBar'), until, 7000); buzz([80, 40, 80]); pulse('#ff8a3d', 400); this.shut(); },
+  hurry(name, from, until) { this.called = true; this.until = until; const el = $('tMsg'); if (!el) return; el.innerHTML = `<b>✋ ¡STOP de ${esc(name)}!</b> Acaba ya`; $('tStop').disabled = true; runBar($('tBar'), until, until - from); buzz([80, 40, 80]); pulse('#ff8a3d', 400); this.shut(); },
+  // Repaso y puntos: la misma categoría, las mismas respuestas en el mismo orden y las mismas marcas que en la tele.
+  head() { const d = this.d, [e, n] = d.cats[d.cat]; return `<div class="b-head mine"><b>${e} ${esc(n)} con ${d.letter}</b><small id="tNote"></small></div>`; },
   review() {
-    document.activeElement?.blur(); const d = this.d, [e, n] = d.cats[d.cat];
-    this.box.innerHTML = `<div class="b-head mine"><b>${e} ${esc(n)} con ${d.letter}</b><small>Toca las que no valgan</small></div><div class="time"><i id="tBar"></i></div><div class="t-items" id="tItems"></div><button class="btn big" id="tOk">✓ Todo bien, seguir</button>`;
-    runBar($('tBar'), d.until, 10000); onPress($('tOk'), () => { if (this.d.ok) return; this.d.ok = true; send({ type: 'ok' }); buzz(12); this.list(); }); this.list();
+    document.activeElement?.blur(); this.want = new Map(); this.said = false;
+    this.box.innerHTML = `${this.head()}<div class="time"><i id="tBar"></i></div><div class="t-items" id="tItems"></div><button class="btn big" id="tOk"></button>`;
+    this.time(); onPress($('tOk'), () => { if (this.said || this.d.ok) return; this.said = true; send({ type: 'ok', cat: this.d.cat }); buzz(12); this.list(); }); this.list();
   },
   list() {
-    const d = this.d; if (!$('tItems')) return; $('tItems').innerHTML = d.items.length ? d.items.map(o => `<button data-id="${o.id}" class="${o.bad ? 'bad' : ''} ${o.mine ? 'mine' : ''} ${o.state === 'wrong' ? 'wrong' : ''}" ${o.mine || o.state === 'wrong' || d.ok ? 'disabled' : ''}><b>${esc(o.text)}</b><small>${o.mine ? 'Tú' : esc(o.name)}</small></button>`).join('') : '<p>Nadie ha puesto nada</p>';
-    $('tItems').querySelectorAll('button').forEach(b => { b.onclick = () => { const o = d.items.find(q => q.id === b.dataset.id); o.bad = !o.bad; send({ type: 'bad', id: o.id }); buzz(12); this.list(); }; });
-    const ok = $('tOk'), n = d.items.filter(o => o.bad).length; ok.disabled = !!d.ok; ok.textContent = d.ok ? 'Esperando a los demás…' : n ? `✓ Tachar ${n} y seguir` : '✓ Todo bien, seguir';
+    const d = this.d; if (!$('tItems')) return;
+    const done = d.step === 'tally', ready = this.said || d.ok, marked = o => this.want?.get(o.id) ?? o.bad;
+    for (const o of d.items) if (this.want?.get(o.id) === o.bad) this.want.delete(o.id);
+    $('tItems').innerHTML = d.items.map(o => `<button data-id="${o.id}" class="${!done && marked(o) ? 'bad' : ''} ${o.mine ? 'mine' : ''} s-${o.state} ${done ? 'done' : ''}" ${done || o.mine || !o.text || o.state === 'wrong' || ready ? 'disabled' : ''}><small>${o.mine ? 'Tú' : esc(o.name)}</small><b>${o.text ? esc(o.text) : '—'}</b><em>${done ? (o.text ? `<i class="p${o.pts}">${o.pts ? '+' + o.pts : '0'}</i>` : '') : o.state === 'wrong' ? 'No es con esa letra' : o.votes ? `👎 ${o.votes} de ${o.need}` : ''}</em></button>`).join('');
+    if (done) return;
+    $('tItems').querySelectorAll('button').forEach(b => { b.onclick = () => { const o = d.items.find(q => q.id === b.dataset.id), on = !marked(o); this.want.set(o.id, on); send({ type: 'bad', id: o.id, cat: d.cat, on }); buzz(12); this.list(); }; });
+    const any = d.items.some(o => o.text), n = d.items.filter(marked).length, ok = $('tOk'); $('tNote').textContent = any ? 'Toca las que no valgan' : 'Nadie ha puesto nada';
+    ok.hidden = !any; ok.disabled = !!ready; ok.textContent = ready ? `Listos ${Math.max(d.ready, 1)} de ${d.humans}` : n ? `✓ Tachar ${n} y seguir` : '✓ Todo bien, seguir';
   },
-  tally() { const o = this.d.mine || {}, t = { unique: 'Solo la tienes tú', repeat: 'Está repetida', only: '¡Nadie más ha puesto nada!', bad: 'Os la han tachado'.replace('Os', 'Te'), wrong: 'No empieza por esa letra', empty: 'La dejaste en blanco' }[o.state] || ''; this.msg(`<h1>${o.pts ? '+' + o.pts : '0'}</h1><p>${o.text ? `«${esc(o.text)}»` : ''}</p><p>${t}</p>`, o.pts ? 'good' : 'bad'); buzz(o.pts ? [15, 25, 15] : 40); },
+  tally() {
+    document.activeElement?.blur(); const o = this.d.items.find(q => q.mine) || {}, t = { unique: 'Solo la tienes tú', repeat: 'Está repetida', only: '¡Nadie más ha puesto nada!', bad: 'Te la han tachado', wrong: 'No empieza por esa letra', empty: 'La dejaste en blanco' }[o.state] || '';
+    this.box.innerHTML = `${this.head()}<div class="t-got ${o.pts ? 'good' : ''}"><b>${o.pts ? '+' + o.pts : '0'}</b><span>${t}</span></div><div class="t-items" id="tItems"></div>`; $('tNote').textContent = 'Puntos de esta categoría'; this.list(); buzz(o.pts ? [15, 25, 15] : 40);
+  },
+  table() {
+    const d = this.d; document.activeElement?.blur();
+    this.box.innerHTML = `<div class="b-head mine"><b>${d.round >= d.total ? 'Así acabáis' : 'Así vais'}</b><small>Letra ${d.round} de ${d.total}</small></div>${d.scores ? `<div class="sides">${[0, 1].map(t => `<span class="t${t} ${d.scores[t] >= d.scores[1 - t] ? 'top' : ''}"><i>${TEAM[t].name}</i><b>${d.scores[t]}</b></span>`).join('')}</div>` : ''}<div class="t-table">${d.table.map(p => `<div class="${p.mine ? 'mine' : ''} ${d.teams ? 't' + p.team : ''}"><u>${d.table.findIndex(q => q.points === p.points) + 1}</u>${avatarImg(p)}<span>${esc(p.name)}</span><small>+${p.gained}</small><b>${p.points}</b></div>`).join('')}</div>`; buzz(d.gained ? [15, 25, 15] : 20);
+  },
   event(e) {
     if (e.type === 'sync') { this.d = e; this.render(); }
-    if (e.type === 'stop') { this.d.caller = e.name; this.d.until = e.until; if (this.d.step === 'write') this.hurry(e.name, e.until); }
+    if (e.type === 'stop') { this.d.caller = e.name; this.d.from = e.from; this.d.until = e.until; if (this.d.step === 'write') this.hurry(e.name, e.from, e.until); }
   },
 };

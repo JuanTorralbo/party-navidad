@@ -1,16 +1,17 @@
 // DIBUJA Y ADIVINA: uno dibuja en el móvil y se ve trazo a trazo en la tele; los demás escriben qué
 // es. Puntúan quien acierta (más cuanto antes) y quien dibuja. La nota del equipo es la media.
-const { now, clamp, shuffle, roster, createMatch, mean, leader, plural } = require('./util');
+const { now, clamp, shuffle, roster, createMatch, mean, leader, plural, byTeams } = require('./util');
 const WORDS = require('./dibuja-palabras');
 
 const REVEAL_MS = 4500, READY_MS = 2500;
 const START_MS = 20000; // si quien dibuja no ha hecho ni un trazo, se pasa al siguiente
-const MIN_ROUNDS = 4, MAX_ROUNDS = 8, BIG = 8, BIG_ROUNDS = 6; // siendo muchos, menos dibujos y más cortos
+const MIN_ROUNDS = 4, MAX_ROUNDS = 8, BIG = 8, BIG_ROUNDS = 6; // siendo muchos, menos dibujos (si no se elige otra cosa)
 const MAX_POINTS = 12000; // límite de puntos por dibujo
 const COLORS = 8, SIZES = 3;
 
 const meta = {
-  id: 'dibuja', name: 'Dibuja y adivina', emoji: '✏️', minPlayers: 2, patient: true,
+  id: 'dibuja', name: 'Dibuja y adivina', emoji: '✏️', minPlayers: 2, patient: true, mode: 'equipos',
+  time: { label: 'Tiempo por dibujo', def: 60, list: [[30, '30 s'], [45, '45 s'], [60, '1 min'], [90, '1 min y medio'], [120, '2 min']], short: 'Cada dibujo' }, rounds: { label: '¿Cuántos dibujos?', def: 0, list: [[0, 'Según cuántos seáis'], 2, 4, 6, 8, 12, 16], short: 'Dibujos' },
   description: 'Uno dibuja en su móvil, sale en la tele y los demás lo adivinan.',
   instructions: [
     '✏️ Por turnos, a uno le sale una palabra secreta y la dibuja en el móvil.',
@@ -62,18 +63,18 @@ const DOODLES = {
   'corona': [[4, [[210, 720], [210, 370], [360, 540], [500, 280], [640, 540], [790, 370], [790, 720], [210, 720]]], [1, arc(500, 600, 32)], [2, arc(340, 615, 24)], [3, arc(660, 615, 24)]],
 };
 
-function create(room, io) {
-  const m = createMatch(io);
+function create(room, io, opts = {}) {
+  const m = createMatch(io), teams = byTeams(room, opts);
   const people = new Map(roster(room).map(p => [p.id, { ...p, points: 0, guessed: 0, gained: 0, ok: false }]));
   const list = () => [...people.values()];
-  const big = people.size >= BIG, DRAW_MS = big ? 45000 : 60000, drawn = (room.drawn ||= new Map());
+  const big = people.size >= BIG, DRAW_MS = (opts.time || 60) * 1000, drawn = (room.drawn ||= new Map());
   // Turnos alternos entre equipos; dentro de cada uno dibujan las personas (los bots, solo si no hay).
-  const queues = [0, 1].map(t => { const mates = list().filter(p => p.team === t), humans = mates.filter(p => !p.bot); return shuffle(humans.length ? humans : mates).sort((a, b) => (drawn.get(a.id) || 0) - (drawn.get(b.id) || 0)).map(p => p.id); }); // primero quien menos haya dibujado esta noche
-  const rounds = clamp(2 * Math.max(...queues.map(q => q.length)), MIN_ROUNDS, big ? BIG_ROUNDS : MAX_ROUNDS), first = Math.random() * 2 | 0;
+  const queues = (teams ? [0, 1] : [-1]).map(t => { const mates = list().filter(p => t < 0 || p.team === t), humans = mates.filter(p => !p.bot); return shuffle(humans.length ? humans : mates).sort((a, b) => (drawn.get(a.id) || 0) - (drawn.get(b.id) || 0)).map(p => p.id); }); // primero quien menos haya dibujado esta noche
+  const rounds = opts.rounds || clamp(queues.length * Math.max(...queues.map(q => q.length)), MIN_ROUNDS, big ? BIG_ROUNDS : MAX_ROUNDS), first = Math.random() * 2 | 0;
   const used = (room.usedWords ||= new Set());
 
   let round = -1, word = null, drawer = null, startsAt = 0, endsAt = 0, strokes = [], count = 0, hint = '', feed = [], roundTimers = [], started = false, swapped = false, idx = [], shown = new Set();
-  const scores = () => [0, 1].map(t => Math.round(mean(list().filter(p => p.team === t).map(p => p.points))));
+  const scores = () => teams && [0, 1].map(t => Math.round(mean(list().filter(p => p.team === t).map(p => p.points))));
   const base = () => ({ id: meta.id, startAt: m.startAt, phase: m.phase, total: rounds, scores: scores() });
   const hostState = () => ({
     ...base(), round, drawer, startsAt, endsAt, hint, strokes, feed, word: m.phase === 'reveal' ? word[0] : null,
@@ -100,7 +101,7 @@ function create(room, io) {
   function next() {
     roundTimers.forEach(m.cancel); roundTimers = [];
     if (++round >= rounds) return end();
-    const q = queues[(first + round) % 2];
+    const q = queues[(first + round) % queues.length];
     do { drawer = q.shift(); q.push(drawer); } while (!people.has(drawer)); // los que se van salen de la cola
     // A quien está sin conexión se le salta, si en su equipo hay alguien que sí esté.
     for (let k = 0; k < q.length && !room.players.get(drawer)?.connected; k++) { drawer = q.shift(); q.push(drawer); }
@@ -184,7 +185,7 @@ function create(room, io) {
   function end() {
     const best = list().sort((a, b) => b.points - a.points)[0];
     m.phase = 'done';
-    m.finish(leader(scores()), { host: base(), people, scoreOf: p => p.points, note: best?.points ? `${best.name}, con ${best.points} puntos` : '', noteFor: id => { const p = people.get(id); return `${plural(p.guessed, 'dibujo adivinado', 'dibujos adivinados')}, ${p.points} puntos`; } });
+    m.finish(teams ? leader(scores()) : null, { teams, sides: scores(), host: base(), people, scoreOf: p => p.points, note: best?.points ? `${best.name}, con ${best.points} puntos` : '', noteFor: id => { const p = people.get(id); return `${plural(p.guessed, 'dibujo adivinado', 'dibujos adivinados')}, ${p.points} puntos`; } });
   }
 
   return {
@@ -203,9 +204,9 @@ function create(room, io) {
       if (!p || m.phase === 'finished') return;
       people.delete(id);
       queues.forEach(q => { const i = q.indexOf(id); if (i >= 0) q.splice(i, 1); });
-      const mates = list().filter(o => o.team === p.team);
-      if (!mates.length) return m.finish(1 - p.team, { host: base(), people, scoreOf: p => p.points, noteFor: () => 'El otro equipo se ha ido' });
-      if (!queues[p.team].length) queues[p.team].push(...mates.map(o => o.id));
+      const mates = list().filter(o => !teams || o.team === p.team), mine = queues[teams ? p.team : 0];
+      if (mates.length < (teams ? 1 : 2)) return m.finish(teams ? 1 - p.team : null, { teams, host: base(), people, scoreOf: p => p.points, noteFor: () => 'Los demás se han ido' });
+      if (!mine.length) mine.push(...mates.map(o => o.id));
       if (id === drawer) reveal(); else checkAll();
     },
     stop: m.stop,

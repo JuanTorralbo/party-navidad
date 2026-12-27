@@ -1,20 +1,22 @@
-// KARTS DE NAVIDAD: carrera de 3 vueltas en la que cada móvil es un volante. Al girarlo, gira el kart.
+// KARTS DE NAVIDAD: carrera en la que cada móvil es un volante. Al girarlo, gira el kart.
 // El servidor lleva la física a 60 pasos por segundo y manda una foto a la tele cada 33 ms; la tele
 // sigue desde esa foto con la misma física (kart-track.js) hasta la hora exacta a la que dibuja. En el
 // móvil, además, usa su propio volante: el kart responde al momento aunque la conexión vaya lenta.
 // Quien no tiene el volante listo, o pierde la conexión, sigue en piloto automático hasta que vuelve.
-const { now, clamp, pick, shuffle, coalesce, roster, createMatch, plural } = require('./util');
+const { now, clamp, pick, shuffle, coalesce, roster, createMatch, plural, byTeams } = require('./util');
 const { TRACKS, buildTrack, wrap, step: physics, DT, VMAX } = require('../public/js/kart-track');
 
-const LAPS = 3, TICK = 1000 / 60, SNAP_EVERY = 2;
+const TICK = 1000 / 60, SNAP_EVERY = 2;
 const SETUP_MS = 120000, REST_MS = 30000, GO_MS = 5000;  // preparar volantes; con la mitad lista, se espera poco más
-const CAP_MS = 180000, TAIL_MS = 25000;                  // duración máxima; margen tras llegar el primero
+const TAIL_MS = 25000;                  // duración máxima; margen tras llegar el primero
 const RADIUS = 1.25, SILENT_MS = 1200;                   // tamaño del kart; sin noticias del móvil = automático
 const ROLL_MS = 700, ROLL_TICKS = 45, QUIET_MS = 350;     // hasta cuándo se corrige un giro que llega tarde; silencio antes de soltar el volante
+const PRIZE = [15, 12, 10, 8, 7, 6, 5, 4, 3, 2, 1, 1];      // puntos por puesto: con ellos se decide por equipos
 const ITEMS = { turbo: 1700, nieve: 0, carbon: 0, estrella: 5000 };
 
 const meta = {
-  id: 'karts', name: 'Karts de Navidad', emoji: '🏎️', minPlayers: 2, maxPlayers: 12, free: true,
+  id: 'karts', name: 'Karts de Navidad', emoji: '🏎️', minPlayers: 2, maxPlayers: 12, free: true, dots: true, mode: 'solo',
+  time: { label: 'Tiempo máximo', def: 0, list: [[0, 'Sin prisa'], [2, '2 min'], [3, '3 min'], [5, '5 min']], short: 'Como mucho' }, rounds: { label: '¿Cuántas vueltas?', def: 3, list: [1, 2, 3, 5, 7, 10], short: 'Vueltas' },
   description: 'Carrera de karts: tu móvil es el volante. ¡Gíralo para conducir!',
   choiceLabel: 'Circuito',
   choices: [{ id: 'sorpresa', name: '🎲 Sorpresa' }, ...Object.entries(TRACKS).map(([id, t]) => ({ id, name: t.name }))],
@@ -23,11 +25,12 @@ const meta = {
     '⚡ El kart acelera solo. Frena en las curvas cerradas con el botón izquierdo.',
     '🎁 Pasa por los regalos para coger un objeto y lánzalo con el botón derecho.',
     '❄️ La bola de nieve persigue al de delante, el carbón se queda detrás y la estrella te hace invencible.',
-    '🏁 Son 3 vueltas. Gana quien cruce primero la meta.',
+    '🏁 Gana quien cruce primero la meta.',
   ],
 };
 
 function create(room, io, opts = {}) {
+  const LAPS = opts.rounds || 3, CAP_MS = opts.time ? opts.time * 60000 : 60000 * LAPS + 30000, teams = byTeams(room, opts);
   const m = createMatch(io);
   const trackId = TRACKS[opts.choice] ? opts.choice : pick(Object.keys(TRACKS));
   const T = buildTrack(trackId);
@@ -269,8 +272,8 @@ function create(room, io, opts = {}) {
     if (m.phase === 'finished') return;
     push2.cancel();
     const order = rank(), n = order.length, win = order[0];
-    m.finish(null, {
-      free: true, people: new Map(order.map(p => [p.id, p])), host: { ...hostState(), plainNote: true }, scoreOf: p => n - p.place + 1,
+    m.finish(undefined, {
+      teams, ptsOf: p => PRIZE[p.place - 1] || 1, people: new Map(order.map(p => [p.id, p])), host: { ...hostState(), plainNote: true }, scoreOf: p => (teams ? PRIZE[p.place - 1] || 1 : n - p.place + 1),
       note: win.time ? `${win.name} gana en ${clock(win.time)}` : '',
       noteFor: id => { const p = people.get(id); return `${p.time ? `Tiempo: ${clock(p.time)}` : `Vuelta ${p.lap} de ${LAPS}`}${p.best ? ` · Mejor vuelta: ${clock(p.best)}` : ''}${p.hits ? ` · ${plural(p.hits, 'golpe dado', 'golpes dados')}` : ''}`; },
     });

@@ -5,10 +5,10 @@ class WinterPanel { // fondo común de las vistas con panel
   frame(x, dt) { x.drawImage(this.back, 0, 0, this.W, this.H); this.flakes.frame(x, dt, this.W, this.H); this.confetti.frame(x, dt, this.H); }
   later(at, fn) { this.timers.push(setTimeout(fn, Math.max(0, at - viewNow()))); }
   close() { this.timers.forEach(clearTimeout); this.timers = []; }
-  over(s) { this.close(); if (s.winner !== null) this.confetti.rain(this.W, this.H, 0, 220); }
+  over(s) { this.close(); if (s.winner !== null || s.free) this.confetti.rain(this.W, this.H, 0, 220); }
   // Barra de tiempo: la anima el navegador sola, sin gastar nada en cada fotograma.
   bar(el, from, to) { const now = viewNow(), total = to - from, k = clamp((to - now) / total); el.animate([{ transform: `scaleX(${k})` }, { transform: 'scaleX(0)' }], { duration: Math.max(1, to - now), fill: 'forwards' }); }
-  teams(scores) { return [0, 1].map(t => `<span class="tp t${t}">${TEAM[t].name} <b>${scores[t]}</b></span>`).join(''); }
+  teams(scores) { return !scores ? '' : [0, 1].map(t => `<span class="tp t${t}">${TEAM[t].name} <b>${scores[t]}</b></span>`).join(''); }
 }
 
 class QuizView extends WinterPanel {
@@ -19,7 +19,7 @@ class QuizView extends WinterPanel {
     if (s.phase === 'question') this.ask(s); else if (s.phase === 'reveal') this.reveal(s);
     else if (s.phase === 'countdown') this.box.innerHTML = `<div class="q-wait">${this.faces(s)}</div>`;
   }
-  faces(s, extra = () => '') { return s.people.map(p => `<div class="face t${p.team}" data-id="${p.id}">${avatarImg(p)}<span>${esc(p.name)}</span>${extra(p)}</div>`).join(''); }
+  faces(s, extra = () => '') { return s.people.map(p => `<div class="face ${s.scores ? 't' + p.team : 'solo'}" data-id="${p.id}">${avatarImg(p)}<span>${esc(p.name)}</span>${extra(p)}</div>`).join(''); }
   head(s) { return `<header><span class="topic">${esc(s.topic)}</span><span class="num">Pregunta ${s.round + 1} de ${s.total}${s.double ? '<span class="double-pill">⭐ ¡VALE DOBLE!</span>' : ''}</span><span class="tps">${this.teams(s.scores)}</span></header>`; }
   body(s) { return `<div class="q ${s.text.length > 70 ? 'long' : ''}">${s.big ? `<div class="emo">${s.big}</div>` : ''}<h1>${esc(s.text)}</h1><p class="fact"></p></div>`; }
   ask(s) {
@@ -41,7 +41,7 @@ class QuizView extends WinterPanel {
     this.box.querySelector('.fact').textContent = s.fact;
     this.box.querySelector('.tps').innerHTML = this.teams(s.scores);
     const order = [...s.people].sort((a, b) => b.points - a.points);
-    this.box.querySelector('footer').innerHTML = order.map((p, i) => `<div class="face t${p.team} ${p.gained ? 'won' : ''}">${avatarImg(p)}<span>${i + 1}. ${esc(p.name)}</span>${p.streak >= 2 ? `<span class="streak">🔥${p.streak}</span>` : ''}<small>${p.points}${p.gained ? ` <b>+${p.gained}</b>` : ''}</small></div>`).join('');
+    this.box.querySelector('footer').innerHTML = order.map((p, i) => `<div class="face ${s.scores ? 't' + p.team : 'solo'} ${p.gained ? 'won' : ''}">${avatarImg(p)}<span>${i + 1}. ${esc(p.name)}</span>${p.streak >= 2 ? `<span class="streak">🔥${p.streak}</span>` : ''}<small>${p.points}${p.gained ? ` <b>+${p.gained}</b>` : ''}</small></div>`).join('');
     const maxStreak = Math.max(0, ...s.people.filter(p => p.gained).map(p => p.streak || 0));
     if (maxStreak >= 3) Sound.streak(maxStreak);
     else s.votes[s.correct].length ? Sound.good() : Sound.wrong();

@@ -152,8 +152,8 @@ Object.assign(PADS, {
   // ---------- ¿Quién es quién? ----------
   'quien': {
     panel: true,
-    start(d) { this.s = d.current; this.board = d.board; this.tab = 'q'; this.key = ''; this.mates = new Map(); },
-    mount(box) { this.box = box; box.className = 'p-who t' + me.team; this.key = ''; this.s ? this.render() : this.msg('Mira la tele', 'Ahí está vuestro tablero'); },
+    start(d) { this.solo = d.mode !== 'equipos'; this.s = d.current; this.board = d.board; this.tab = 'q'; this.key = ''; this.mates = new Map(); },
+    mount(box) { this.box = box; box.className = 'p-who ' + (this.solo ? 'free' : 't' + me.team); this.key = ''; this.s ? this.render() : this.msg('Mira la tele', this.solo ? 'Ahí están las 24 caras' : 'Ahí está vuestro tablero'); },
     msg(a, b = '', cls = '', extra = '') { this.box.innerHTML = `<div class="msg ${cls}"><h1>${a}</h1><p>${b}</p>${extra}</div>`; },
     event(e) {
       if (e.type === 'mate') { this.mates.set(e.name, e.text); if (this.box && live) this.tags(); }
@@ -165,17 +165,17 @@ Object.assign(PADS, {
       this.key = key; this.until = s.until;
       if (s.phase === 'reveal') {
         const l = s.last; buzz(l?.yes ? [20, 30, 20] : 60);
-        return l?.text ? this.msg(l.win ? '¡Es esa persona!' : l.yes ? 'SÍ' : 'NO', esc(l.text), l.yes ? 'good' : 'bad', l.win ? '' : `<p>${s.left.length === 1 ? 'Queda 1 cara' : `Quedan ${s.left.length} caras`}</p>${s.skip ? '<p>Os saltáis la próxima pregunta</p>' : ''}`) : this.msg(l?.skipped ? 'Ya podéis volver a preguntar' : 'No habéis preguntado', 'Votad antes de que se acabe el tiempo');
+        return l?.text ? this.msg(l.win ? '¡Es esa persona!' : l.yes ? 'SÍ' : 'NO', esc(l.text), l.yes ? 'good' : 'bad', l.win ? '' : `<p>${s.left.length === 1 ? 'Queda 1 cara' : `Quedan ${s.left.length} caras`}</p>${s.skip ? `<p>${this.solo ? 'Te saltas' : 'Os saltáis'} la próxima pregunta</p>` : ''}`) : this.solo ? this.msg(l?.skipped ? 'Ya puedes volver a preguntar' : 'No has preguntado', 'Elige antes de que se acabe el tiempo') : this.msg(l?.skipped ? 'Ya podéis volver a preguntar' : 'No habéis preguntado', 'Votad antes de que se acabe el tiempo');
       }
-      if (s.skip) return this.msg('Esta ronda no preguntáis', 'Habéis fallado con el nombre');
+      if (s.skip) return this.solo ? this.msg('Esta ronda no preguntas', 'Has fallado con el nombre') : this.msg('Esta ronda no preguntáis', 'Habéis fallado con el nombre');
       if (s.left.length === 1) this.tab = 'n';
       this.mine = s.vote; buzz([30, 40, 30]); this.panel();
     },
     panel() {
       const s = this.s, left = s.left.length, groups = [...new Set(s.questions.map(q => q.group))];
       this.box.innerHTML = `<div class="tabs"><button data-t="q">Preguntar</button><button data-t="n">Arriesgar</button></div><div class="time"><i></i></div><p class="n"></p><div class="scroll">${this.tab === 'q' ? groups.map(g => `<h3>${g}</h3><div class="qs">${s.questions.filter(q => q.group === g).map(q => `<button data-q="${q.id}"><span>${esc(q.text)}</span><em></em></button>`).join('')}</div>`).join('') : `<div class="faces">${s.left.map(i => `<button data-n="${i}"><img src="${faceUrl(this.board[i])}" alt=""><b>${esc(this.board[i].name)}</b><em></em></button>`).join('')}</div>`}</div>`;
-      this.box.querySelector('.n').textContent = this.tab === 'n' ? 'Si falláis, perdéis la ronda siguiente' : left === 1 ? 'Solo queda una cara: arriesgad' : `Quedan ${left} caras. Vota una pregunta`;
-      runBar(this.box.querySelector('.time i'), s.until, 25000);
+      this.box.querySelector('.n').textContent = this.tab === 'n' ? (this.solo ? 'Si fallas, pierdes la ronda siguiente' : 'Si falláis, perdéis la ronda siguiente') : left === 1 ? (this.solo ? 'Solo queda una cara: arriesga' : 'Solo queda una cara: arriesgad') : `Quedan ${left} caras. ${this.solo ? 'Elige' : 'Vota'} una pregunta`;
+      runBar(this.box.querySelector('.time i'), s.until, s.until - s.from);
       this.box.querySelectorAll('.tabs button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.t === this.tab); b.onclick = () => { this.tab = b.dataset.t; this.panel(); }; });
       this.box.querySelectorAll('.scroll button').forEach(b => { b.onclick = () => { this.mine = b.dataset.q ? { q: b.dataset.q } : { name: +b.dataset.n }; send({ type: 'vote', ...this.mine }); buzz(10); this.tags(); }; });
       this.tags();

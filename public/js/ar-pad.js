@@ -124,6 +124,7 @@ PADS.duendes = {
   },
   load(d) { Object.assign(this, { phase: d.phase === 'setup' ? 'setup' : 'go', startAt: d.startAt, endAt: d.endAt, secure: d.secure, points: d.points }); this.elves = new Map(d.elves.map(e => [e.n, e])); },
   // Un corte de conexión no debe apagar la cámara ni obligar a empezar otra vez.
+  keep() { this.endAt = 0; }, // partida acabada, pero viene otra: no se apaga nada
   resume(d) { this.load(d); if (this.ready) send({ type: 'ready', how: this.mode }); },
 
   mount(box) {

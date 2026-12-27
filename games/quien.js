@@ -1,9 +1,9 @@
 // ¿QUIÉN ES QUIÉN?: cada equipo busca a un personaje secreto distinto en el mismo tablero de 24. En cada
 // ronda los dos equipos votan a la vez una pregunta de sí o no (o se arriesgan con un nombre) y el
 // tablero baja solo las caras que ya no pueden ser. El tablero se inventa en cada partida.
-const { now, pick, shuffle, roster, createMatch, createAway, plural } = require('./util');
+const { now, pick, shuffle, roster, createMatch, createAway, plural, byTeams } = require('./util');
 
-const SIZE = 24, VOTE_MS = 25000, REVEAL_MS = 6000, MAX_ROUNDS = 14;
+const SIZE = 24, REVEAL_MS = 6000, MAX_ROUNDS = 14;
 const NAMES = 'Alma Bruno Carla Dani Elsa Fabio Greta Hugo Irene Jaime Kira Leo Marta Nico Olga Pablo Quima Rocío Saúl Tania Unai Vera Walter Xenia Yago Zoe Abel Berta Ciro Diana Emma Félix Gala Iker Julia Lola Mario Noa Óscar Rita Sonia Tomás'.split(' ');
 const HAIR = ['negro', 'castaño', 'rubio', 'pelirrojo', 'blanco'];
 
@@ -27,7 +27,8 @@ const QUESTIONS = [
 ];
 
 const meta = {
-  id: 'quien', name: '¿Quién es quién?', emoji: '🧐', minPlayers: 2, patient: true,
+  id: 'quien', name: '¿Quién es quién?', emoji: '🧐', minPlayers: 2, patient: true, mode: 'equipos',
+  time: { label: 'Tiempo para preguntar', def: 25, list: [[15, '15 s'], [25, '25 s'], [40, '40 s'], [60, '1 min']], short: 'Cada pregunta' }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'Descubrid al personaje secreto a base de preguntas de sí o no.',
   instructions: [
     '🧐 Cada equipo busca a su personaje secreto entre los 24 del tablero.',
@@ -36,6 +37,13 @@ const meta = {
     '🎯 Si creéis saberlo, arriesgaos con un nombre. Si falláis, perdéis la ronda siguiente.',
     '🏆 Gana quien lo encuentre antes. Si lo encontráis a la vez, hay empate.',
   ],
+  rules: { solo: [
+    '🧐 Cada cual busca a su propio personaje secreto entre los mismos 24.',
+    '🗳️ En cada ronda, elige una pregunta en tu móvil. La respuesta te sale a ti.',
+    '🙅 Las caras que ya no pueden ser desaparecen solas.',
+    '🎯 Si crees saberlo, arriésgate con un nombre. Si fallas, pierdes la ronda siguiente.',
+    '🏆 Gana quien lo encuentre antes. En la tele se ve cuántas caras le quedan a cada uno.',
+  ] },
 };
 
 // Un tablero equilibrado: cada rasgo lo tienen entre 4 y 12 personas y no hay dos caras iguales. Nadie
@@ -53,13 +61,13 @@ function makeBoard() {
   }
 }
 
-function create(room, io) {
-  const m = createMatch(io), away = createAway(room), board = makeBoard();
-  const people = new Map(roster(room).map(p => [p.id, { ...p, points: 0, good: 0 }]));
+function create(room, io, opts = {}) {
+  const m = createMatch(io), away = createAway(room), board = makeBoard(), teams = byTeams(room, opts), VOTE_MS = (opts.time || 25) * 1000;
+  const people = new Map(roster(room).map((p, i) => [p.id, { ...p, side: teams ? p.team : i, points: 0, good: 0, found: 0 }])); // side: su equipo o, si va por su cuenta, solo esa persona
   const list = () => [...people.values()];
-  const [s0, s1] = shuffle([...Array(SIZE).keys()]), secrets = [s0, s1];
-  const sides = [0, 1].map(() => ({ left: new Set(board.keys()), asked: new Set(), skip: false, last: null, history: [] }));
-  let round = -1, until = 0, votes = new Map(), timer = null;
+  const ALL = [...Array(teams ? 2 : people.size).keys()], mixed = shuffle([...Array(SIZE).keys()]), secrets = ALL.map(t => mixed[t % SIZE]);
+  const sides = ALL.map(() => ({ left: new Set(board.keys()), asked: new Set(), skip: false, last: null, history: [] }));
+  let round = -1, until = 0, from = 0, votes = new Map(), timer = null;
 
   // Solo las preguntas que aún descartan al menos una cara de las que siguen en pie (sin usar el secreto).
   const open = t => {
@@ -71,15 +79,15 @@ function create(room, io) {
       return yes > 0 && yes < left.length;
     });
   };
-  const voters = t => { const team = list().filter(p => p.team === t), humans = team.filter(p => !p.bot && !away.is(p)); return humans.length ? humans : team; };
+  const voters = t => { const team = list().filter(p => p.side === t), humans = team.filter(p => !p.bot && !away.is(p)); return humans.length ? humans : team; };
   const hostState = () => ({
-    id: meta.id, startAt: m.startAt, phase: m.phase, round, until, board, voted: [...votes.keys()],
-    people: list().map(({ id, name, look, color, team }) => ({ id, name, look, color, team })),
+    id: meta.id, startAt: m.startAt, phase: m.phase, round, until, from, teams, board, voted: [...votes.keys()],
+    people: list().map(({ id, name, look, color, team, side }) => ({ id, name, look, color, team, side })),
     sides: sides.map((s, t) => ({ left: [...s.left], skip: s.skip, last: s.last, secret: m.phase === 'finished' || s.last?.win ? secrets[t] : null })),
   });
   const forPlayer = p => {
-    const s = sides[p.team];
-    return { type: 'state', phase: m.phase, round, until, left: [...s.left], skip: s.skip, last: s.last, vote: votes.get(p.id) || null, questions: open(p.team).map(q => ({ id: q.id, group: q.group, text: q.text })), mates: voters(p.team).length };
+    const s = sides[p.side];
+    return { type: 'state', phase: m.phase, round, until, from, solo: !teams, left: [...s.left], skip: s.skip, last: s.last, vote: votes.get(p.id) || null, questions: open(p.side).map(q => ({ id: q.id, group: q.group, text: q.text })), mates: voters(p.side).length };
   };
   const sync = () => { io.toHost('game:state', hostState()); for (const p of list()) io.toPlayer(p.id, 'game:event', forPlayer(p)); };
 
@@ -87,54 +95,56 @@ function create(room, io) {
   io.toPlayers('game:start', { id: meta.id, startAt: m.startAt, instructions: meta.instructions, board });
   m.after(m.startAt - now(), next);
 
+  const active = () => ALL.filter(t => list().some(p => p.side === t));
   // Cómo de buena es una pregunta: 1 si parte las caras por la mitad, 0 si no descarta nada.
   const quality = (t, q) => { const left = [...sides[t].left], yes = left.filter(i => q.test(board[i])).length; return 4 * yes * (left.length - yes) / left.length ** 2; };
 
   function next() {
     if (++round >= MAX_ROUNDS) {
-      const [a, b] = [sides[0].left.size, sides[1].left.size];
-      return finish(a === b ? null : a < b ? 0 : 1);
+      const left = ALL.map(t => sides[t].left.size);
+      return finish(!teams || left[0] === left[1] ? null : left[0] < left[1] ? 0 : 1);
     }
-    m.phase = 'vote'; votes = new Map(); until = now() + VOTE_MS;
+    m.phase = 'vote'; votes = new Map(); from = now(); until = from + VOTE_MS;
     sync(); timer = m.after(VOTE_MS, settle);
-    for (const t of [0, 1]) for (const p of list()) if (p.bot && p.team === t && !sides[t].skip) m.after(2500 + Math.random() * 7000, () => {
+    for (const t of ALL) for (const p of list()) if (p.bot && p.side === t && !sides[t].skip) m.after(2500 + Math.random() * 7000, () => {
       const left = [...sides[t].left], qs = open(t);
       if (left.length <= 1 || !qs.length || (left.length === 2 && Math.random() < 0.5)) return vote(p, { name: pick(left) });
       const ranked = qs.sort((a, b) => quality(t, b) - quality(t, a)); vote(p, { q: pick(ranked.slice(0, 6)).id });
     });
-    if (sides[0].skip && sides[1].skip) { m.cancel(timer); timer = m.after(1500, settle); }
+    if (active().every(t => sides[t].skip)) { m.cancel(timer); timer = m.after(1500, settle); }
   }
   function vote(p, v) {
-    if (m.phase !== 'vote' || sides[p.team].skip) return;
-    const ok = typeof v.q === 'string' && open(p.team).some(q => q.id === v.q) ? { q: v.q } : Number.isInteger(v.name) && sides[p.team].left.has(v.name) ? { name: v.name } : null;
+    if (m.phase !== 'vote' || sides[p.side].skip) return;
+    const ok = typeof v.q === 'string' && open(p.side).some(q => q.id === v.q) ? { q: v.q } : Number.isInteger(v.name) && sides[p.side].left.has(v.name) ? { name: v.name } : null;
     if (!ok) return;
     votes.delete(p.id); votes.set(p.id, ok);
     io.toHost('game:state', hostState());
-    for (const o of list()) if (o.team === p.team && o !== p) io.toPlayer(o.id, 'game:event', { type: 'mate', name: p.name, text: ok.q ? QUESTIONS.find(q => q.id === ok.q).text : `¿Es ${board[ok.name].name}?` });
+    for (const o of list()) if (o.side === p.side && o !== p) io.toPlayer(o.id, 'game:event', { type: 'mate', name: p.name, text: ok.q ? QUESTIONS.find(q => q.id === ok.q).text : `¿Es ${board[ok.name].name}?` });
     checkAll();
   }
   function checkAll() { // con todos los votos quedan 2 s para cambiar de idea
-    const waiting = [0, 1].some(t => !sides[t].skip && voters(t).some(p => !votes.has(p.id)));
-    if (m.phase === 'vote' && !waiting && until - now() > 2000) { m.cancel(timer); until = now() + 2000; timer = m.after(2000, settle); sync(); }
+    const waiting = active().some(t => !sides[t].skip && voters(t).some(p => !votes.has(p.id)));
+    if (m.phase === 'vote' && !waiting && until - now() > 2000) { m.cancel(timer); from = now(); until = from + 2000; timer = m.after(2000, settle); sync(); }
   }
 
   // Gana la opción más votada; si empatan, la que se votó antes. Los bots solo cuentan si nadie más vota.
   function decide(t) {
-    const all = list().filter(p => p.team === t && votes.has(p.id)), human = all.filter(p => !p.bot), count = new Map();
+    const all = list().filter(p => p.side === t && votes.has(p.id)), human = all.filter(p => !p.bot), count = new Map();
     for (const [id, v] of votes) { if (!(human.length ? human : all).some(p => p.id === id)) continue; const k = JSON.stringify(v); count.set(k, (count.get(k) || 0) + 1); }
     const best = [...count].sort((a, b) => b[1] - a[1])[0];
     return best && { ...JSON.parse(best[0]), count: best[1], of: (human.length ? human : all).length };
   }
   function settle() {
     if (m.phase !== 'vote') return;
-    for (const p of list()) if (!sides[p.team].skip && !votes.has(p.id)) away.mark(p); // no ha votado: a la próxima no se le espera
-    m.cancel(timer); m.phase = 'reveal'; until = now() + REVEAL_MS;
-    const wins = [0, 1].map(t => {
+    for (const p of list()) if (!sides[p.side].skip && !votes.has(p.id)) away.mark(p); // no ha votado: a la próxima no se le espera
+    m.cancel(timer); m.phase = 'reveal'; from = now(); until = from + REVEAL_MS;
+    const wins = ALL.map(t => {
       const s = sides[t], secret = board[secrets[t]];
       if (s.skip) { s.skip = false; s.last = { skipped: true, down: [] }; return false; }
       const d = decide(t), before = [...s.left];
       if (!d) { s.last = { none: true, down: [] }; return false; }
-      for (const p of list()) { const v = p.team === t && votes.get(p.id); if (v?.q) { const g = quality(t, QUESTIONS.find(q => q.id === v.q)); p.points += Math.round(g * 100); if (g > 0.8) p.good++; } else if (v && v.name === secrets[t]) p.points += 250; }
+      for (const p of list()) { const v = p.side === t && votes.get(p.id); if (v?.q) { const g = quality(t, QUESTIONS.find(q => q.id === v.q)); p.points += Math.round(g * 100); if (g > 0.8) p.good++; } else if (v && v.name === secrets[t]) p.points += 250; }
+      if (d.name === secrets[t]) for (const p of list()) if (p.side === t) p.found = 1;
       if (d.q) {
         const q = QUESTIONS.find(o => o.id === d.q), yes = !!q.test(secret);
         s.asked.add(q.id); before.forEach(i => { if (!!q.test(board[i]) !== yes) s.left.delete(i); });
@@ -147,7 +157,7 @@ function create(room, io) {
       return win;
     });
     sync();
-    if (wins[0] || wins[1]) return void m.after(3200, () => finish(wins[0] && wins[1] ? null : wins[0] ? 0 : 1));
+    if (wins.some(Boolean)) return void m.after(3200, () => finish(!teams || (wins[0] && wins[1]) ? null : wins[0] ? 0 : 1));
     m.after(REVEAL_MS, next);
   }
 
@@ -156,7 +166,8 @@ function create(room, io) {
     m.phase = 'finished';
     const best = list().sort((a, b) => b.points - a.points)[0], end = hostState();
     m.phase = 'done';
-    m.finish(winner, { people, scoreOf: p => p.points, host: end, note: best?.points ? `${best.name}, por sus preguntas` : '', noteFor: id => { const p = people.get(id); return `Buscabais a ${board[secrets[p.team]].name}. ${plural(p.good, 'pregunta muy buena', 'preguntas muy buenas')}`; } });
+    const near = t => Math.round((SIZE - sides[t].left.size) / (SIZE - 1) * 100); // quien lo encuentra gana, y cuantas menos caras le queden a uno, mejor
+    m.finish(winner, { teams, sides: teams && [near(0), near(1)], unit: ' %', people, scoreOf: p => p.found * 2000 + p.points + (teams ? 0 : near(p.side)), host: end, note: best?.points ? `${best.name}, por sus preguntas` : '', noteFor: id => { const p = people.get(id); return `${teams ? 'Buscabais' : 'Buscabas'} a ${board[secrets[p.side]].name}. ${plural(p.good, 'pregunta muy buena', 'preguntas muy buenas')}`; } });
   }
 
   return {
@@ -168,7 +179,7 @@ function create(room, io) {
       const p = people.get(id);
       if (!p || ['finished', 'done'].includes(m.phase)) return;
       people.delete(id); votes.delete(id);
-      if (!list().some(o => o.team === p.team)) return finish(1 - p.team);
+      if (teams ? !list().some(o => o.team === p.team) : people.size < 2) return finish(teams ? 1 - p.team : null);
       checkAll();
     },
     stop: m.stop,

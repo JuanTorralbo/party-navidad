@@ -3,10 +3,9 @@
 // jugar: solo se quitan de encima colándolas a escondidas. La chinche guardiana vigila la tele, donde
 // se ve caer la carta, y acusa. Gana quien se queda sin cartas o con las menos malas.
 // Aquí manda el servidor: cada móvil solo recibe su mano y la tele, cuántas cartas tiene cada cual.
-const { now, pick, shuffle, stampOf, graceOf, roster, createMatch, createAway, plural } = require('./util');
+const { now, pick, shuffle, stampOf, graceOf, roster, createMatch, createAway, plural, byTeams } = require('./util');
 
 const SEVEN = 7;                    // a partir de aquí: dos montones, dos turnos y dos chinches
-const LIMIT_MS = 270000;
 const TURN_MS = 12000, TURN_FAST_MS = 9000;
 const SLIP_MS = 2600;               // lo que tarda en caer una carta colada: es cuando se puede pillar
 const SLIP_GAP_MS = 2500;           // entre una trampa (o amago) y la siguiente
@@ -16,7 +15,8 @@ const PENALTY = { num: 1, hormiga: 5, cucaracha: 5, mosquito: 5, arana: 5, polil
 const DECK = { num: 8, hormiga: 1, cucaracha: 1, mosquito: 1, arana: 1, polilla: 1.6 }; // copias de cada número
 
 const meta = {
-  id: 'polilla', name: 'La polilla tramposa', emoji: '🦋', minPlayers: 3, patient: true, maxPlayers: 16, free: true,
+  id: 'polilla', name: 'La polilla tramposa', emoji: '🦋', minPlayers: 3, patient: true, maxPlayers: 16, free: true, dots: true, mode: 'solo',
+  time: { label: 'Duración máxima', def: 5, list: [[3, '3 min'], [5, '5 min'], [8, '8 min'], [12, '12 min']], short: 'Como mucho' }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'Cartas para 3 a 16 tramposos: quédate sin ellas sin que te pillen.',
   instructions: [
     '🃏 En tu turno, juega una carta con un número más o uno menos que la del montón. Del 5 se pasa al 1.',
@@ -37,7 +37,8 @@ function makeDeck(players) {
   return shuffle(deck);
 }
 
-function create(room, io) {
+function create(room, io, opts = {}) {
+  const LIMIT_MS = (opts.time || 5) * 60000, teams = byTeams(room, opts);
   const m = createMatch(io), seats = shuffle(roster(room)), big = seats.length >= SEVEN;
   const handSize = seats.length <= 8 ? 8 : 7, turnMs = big ? TURN_FAST_MS : TURN_MS;
   const people = new Map(seats.map(p => [p.id, { ...p, hand: [], guard: false, slip: null, readyAt: 0, blockedUntil: 0, cheats: 0, caught: 0, catches: 0, misses: 0 }]));
@@ -273,8 +274,8 @@ function create(room, io) {
     for (const p of list()) if (p.slip && !p.slip.fake) used.push(p.slip.card); // lo que estaba cayendo, caído está
     const order = list().sort((a, b) => scoreOf(b) - scoreOf(a)), best = order[0], sly = list().sort((a, b) => b.cheats - a.cheats)[0];
     const hands = Object.fromEntries(list().map(p => [p.id, p.hand.map(face)]));
-    m.finish(null, {
-      free: true, people, scoreOf, host: { ...hostState(), phase: 'finished', hands, penalties: Object.fromEntries(list().map(p => [p.id, penalty(p)])) },
+    m.finish(undefined, {
+      teams, people, scoreOf, host: { ...hostState(), phase: 'finished', hands, penalties: Object.fromEntries(list().map(p => [p.id, penalty(p)])) },
       note: sly?.cheats ? `${sly.name} ha colado ${plural(sly.cheats, 'carta', 'cartas')}` : best.hand.length ? '' : `${best.name} se ha quedado sin cartas`,
       noteFor: id => { const p = people.get(id); return `${p.hand.length ? `Te quedan ${plural(p.hand.length, 'carta', 'cartas')}: ${penalty(p)} puntos en contra` : 'Te has quedado sin cartas'}. ${p.cheats ? `Has colado ${p.cheats}.` : ''}`; },
     });

@@ -1,29 +1,27 @@
 // QUIZ: preguntas en la tele, respuestas en el móvil. Puntúa acertar y hacerlo rápido, contando la
 // hora a la que se pulsó (no la de llegada). La nota del equipo es la MEDIA de sus jugadores.
-const { now, pick, shuffle, stampOf, graceOf, roster, createMatch, mean, leader, plural } = require('./util');
+const { now, pick, shuffle, stampOf, graceOf, roster, createMatch, mean, leader, plural, byTeams } = require('./util');
 const PACKS = require('./quiz-preguntas');
 
-const ROUNDS = 8;
-const ANSWER_MS = 14000, ANSWER_VF_MS = 9000;
 const REVEAL_MS = 5500;
 
 const meta = {
-  id: 'quiz', name: 'Quiz', emoji: '🎓', minPlayers: 2, patient: true,
-  description: 'Ocho preguntas contrarreloj. Elige tema y demostrad quién sabe más.',
+  id: 'quiz', name: 'Quiz', emoji: '🎓', minPlayers: 2, patient: true, mode: 'equipos',
+  time: { label: 'Tiempo para contestar', def: 14, list: [[8, '8 s'], [14, '14 s'], [20, '20 s'], [30, '30 s']], short: 'Cada pregunta' }, rounds: { label: '¿Cuántas preguntas?', def: 8, list: [4, 8, 12, 16, 20, 30], short: 'Preguntas' },
+  description: 'Preguntas contrarreloj. Elige tema y demostrad quién sabe más.',
   instructions: [
     '📺 La pregunta sale en la tele y las respuestas, en tu móvil.',
     '⚡ Acertar da puntos, y cuanto antes respondas, más.',
     '🔥 Si encadenas aciertos, te llevas puntos extra.',
     '✂️ Tienes un comodín 50:50 por partida: quita dos respuestas malas.',
     '✌️ La última pregunta vale el doble.',
-    '⚖️ La nota de cada equipo es la media de sus jugadores.',
   ],
   choiceLabel: 'Elige tema',
   choices: [{ id: 'mezcla', name: 'Mezcla de todo' }, ...Object.entries(PACKS).map(([id, p]) => ({ id, name: p.name }))],
 };
 
 // Elige preguntas que no hayan salido ya en esta sala mientras queden nuevas.
-function choose(room, packId) {
+function choose(room, packId, ROUNDS) {
   const used = (room.usedQuestions ||= new Set());
   const ids = packId === 'mezcla' ? Object.keys(PACKS) : [packId];
   const all = ids.flatMap(p => PACKS[p].items.map(item => ({ pack: p, item })));
@@ -40,14 +38,15 @@ function choose(room, packId) {
   });
 }
 
-function create(room, io, opts) {
+function create(room, io, opts = {}) {
+  const teams = byTeams(room, opts), ANSWER_MS = (opts.time || 14) * 1000, ANSWER_VF_MS = ANSWER_MS * 0.65;
   const m = createMatch(io);
-  const questions = choose(room, PACKS[opts?.choice] ? opts.choice : 'mezcla');
+  const questions = choose(room, PACKS[opts?.choice] ? opts.choice : 'mezcla', opts.rounds || 8);
   const people = new Map(roster(room).map(p => [p.id, { ...p, points: 0, streak: 0, right: 0, answer: null, gained: 0, half: true, hide: [] }]));
   let round = -1, openAt = 0, closeAt = 0, revealTimer = null;
 
   const list = () => [...people.values()];
-  const scores = () => [0, 1].map(t => Math.round(mean(list().filter(p => p.team === t).map(p => p.points))));
+  const scores = () => teams && [0, 1].map(t => Math.round(mean(list().filter(p => p.team === t).map(p => p.points))));
   const base = () => ({ id: meta.id, startAt: m.startAt, phase: m.phase, total: questions.length, scores: scores() });
 
   function hostState() {
@@ -120,7 +119,7 @@ function create(room, io, opts) {
   function end() {
     const best = list().sort((a, b) => b.points - a.points)[0];
     m.phase = 'done'; push();
-    m.finish(leader(scores()), { host: base(), people, scoreOf: p => p.points, note: best?.points ? `${best.name}, ${plural(best.right, 'acierto', 'aciertos')} y ${best.points} puntos` : '', noteFor: id => { const p = people.get(id); return `${plural(p.right, 'acierto', 'aciertos')}, ${p.points} puntos`; } });
+    m.finish(teams ? leader(scores()) : null, { teams, sides: scores(), host: base(), people, scoreOf: p => p.points, note: best?.points ? `${best.name}, ${plural(best.right, 'acierto', 'aciertos')} y ${best.points} puntos` : '', noteFor: id => { const p = people.get(id); return `${plural(p.right, 'acierto', 'aciertos')}, ${p.points} puntos`; } });
   }
 
   return {
@@ -137,7 +136,7 @@ function create(room, io, opts) {
       const p = people.get(id);
       if (!p || m.phase === 'finished') return;
       people.delete(id);
-      if (!list().some(o => o.team === p.team)) return m.finish(1 - p.team, { host: base(), people, scoreOf: p => p.points, noteFor: () => 'El otro equipo se ha ido' });
+      if (teams ? !list().some(o => o.team === p.team) : people.size < 2) return m.finish(teams ? 1 - p.team : null, { teams, host: base(), people, scoreOf: p => p.points, noteFor: () => 'Los demás se han ido' });
       checkAll();
     },
     stop: m.stop,

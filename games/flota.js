@@ -3,15 +3,16 @@
 //  · Cada cual para sí: todos los barcos están escondidos en el mismo mar.
 //  · Por equipos: un mar para cada equipo y cada equipo dispara al del otro. Los dos disparan lo mismo
 //    por ronda: si a un equipo le falta gente, algunos tienen dos disparos.
-const { now, shuffle, pick, roster, createMatch, createAway, coalesce, leader, plural, MODES, byTeams } = require('./util');
+const { now, shuffle, pick, roster, createMatch, createAway, coalesce, leader, plural, byTeams } = require('./util');
 
-const PLACE_MS = 16000, AIM_MS = 15000, MAX_ROUNDS = 14;
+const PLACE_MS = 16000, MAX_FLEET = 8;
 const FLY_MS = 700, SETTLE_MS = 1500, SUNK_MS = 1300; // tiempos de la animación en la tele
 const HIT = 10, SINK = 20, AFLOAT = 40;
 const FLEETS = [0, 0, 0, [4, 3, 2], [4, 3, 3, 2], [4, 3, 3, 2, 2], [4, 4, 3, 3, 2, 2], [4, 4, 3, 3, 3, 2, 2], [4, 4, 3, 3, 3, 2, 2, 2]];
 
 const meta = {
-  id: 'flota', name: 'Hundir la flota', emoji: '🚢', minPlayers: 2, patient: true, maxPlayers: 16, free: true, ...MODES,
+  id: 'flota', name: 'Hundir la flota', emoji: '🚢', minPlayers: 2, patient: true, maxPlayers: 16, free: true, mode: 'solo',
+  time: { label: 'Tiempo para apuntar', def: 15, list: [[8, '8 s'], [15, '15 s'], [25, '25 s'], [40, '40 s']], short: 'Apuntar' }, rounds: { label: 'Rondas de disparos (como mucho)', def: 14, list: [5, 8, 10, 14, 20], short: 'Rondas' },
   description: 'Esconde tu barco y dispara a los demás. Todos a la vez.',
   instructions: [
     '🚢 Tienes tu barco escondido. Solo lo ves tú, en el móvil.',
@@ -23,7 +24,7 @@ const meta = {
 };
 
 function create(room, io, opts = {}) {
-  const m = createMatch(io), away = createAway(room), teams = byTeams(room, opts);
+  const m = createMatch(io), away = createAway(room), teams = byTeams(room, opts), AIM_MS = (opts.time || 15) * 1000, MAX_ROUNDS = opts.rounds || 14;
   const people = new Map(shuffle(roster(room)).map((p, i) => [p.id, { ...p, i, points: 0, hits: 0, sinks: 0, aim: [], locked: false, ready: false }]));
   const list = () => [...people.values()], n0 = people.size, side = t => list().filter(p => p.team === t);
   let step = 'countdown', round = 0, until = 0, timer = null, last = null;
@@ -39,7 +40,7 @@ function create(room, io, opts = {}) {
   }
   const add = (sea, owner, len) => { const s = { owner: owner.id, who: { name: owner.name, look: owner.look, color: owner.color, team: owner.team }, len, cells: [], hits: new Set(), sunk: false }; sea.ships.push(s); place(sea, s); };
   if (teams) {
-    const big = Math.min(8, Math.max(3, side(0).length, side(1).length));
+    const big = Math.min(MAX_FLEET, Math.max(3, side(0).length, side(1).length));
     [0, 1].forEach(t => { const sea = newSea(big <= 3 ? 7 : big <= 6 ? 8 : 9, t), crew = side(t); FLEETS[big].forEach((len, i) => add(sea, crew[i % crew.length], len)); });
   } else {
     const sea = newSea(n0 <= 3 ? 7 : n0 <= 6 ? 8 : n0 <= 9 ? 9 : n0 <= 12 ? 10 : 11, null);
@@ -133,7 +134,7 @@ function create(room, io, opts = {}) {
     const winner = !teams ? null : leader([left(0), left(1)]) ?? leader([0, 1].map(t => side(t).reduce((a, p) => a + p.points, 0)));
     m.phase = 'finished'; const host = hostState(); m.phase = 'playing'; host.phase = 'finished';
     m.finish(winner, {
-      free: !teams, host, people, scoreOf: p => p.points,
+      free: !teams, host, people, scoreOf: p => p.points, sides: teams && [left(0), left(1)], unit: ' a flote',
       note: best?.points ? `${best.name}, con ${plural(best.hits, 'impacto', 'impactos')} y ${plural(best.sinks, 'barco hundido', 'barcos hundidos')}` : '',
       noteFor: id => { const p = people.get(id); return `${p.points} puntos · ${plural(p.hits, 'impacto', 'impactos')} · ${afloat(p) ? 'acabas a flote' : 'te hundieron'}`; },
     });

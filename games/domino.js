@@ -1,12 +1,12 @@
 // DOMINÓ (2 a 16 jugadores, cada cual para sí): clásico dominó español doble 6.
 // 7 fichas por jugador, el resto al pozo. Empieza el doble más alto. Si no puedes poner, robas del pozo
 // (o pasas si está vacío). Gana quien se quede sin fichas o, si se cierra, quien menos puntos tenga.
-const { now, clamp, shuffle, roster, createMatch, createAway, plural } = require('./util');
+const { now, clamp, shuffle, roster, createMatch, createAway, plural, byTeams } = require('./util');
 
-const TURN_MS = 22000;
 
 const meta = {
-  id: 'domino', name: 'Dominó', emoji: '🀫', minPlayers: 2, patient: true, maxPlayers: 16, free: true,
+  id: 'domino', name: 'Dominó', emoji: '🀫', minPlayers: 2, patient: true, maxPlayers: 16, free: true, dots: true, mode: 'solo',
+  time: { label: 'Tiempo por turno', def: 22, list: [[10, '10 s'], [15, '15 s'], [22, '22 s'], [40, '40 s'], [60, '1 min']], short: 'Turno' }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'El clásico dominó doble 6 (hasta 16 jugadores): encaja tus fichas antes que nadie.',
   instructions: [
     '🀫 Hasta 4 jugadores: 7 fichas con 1 juego doble 6. De 5 a 16 jugadores: 5 fichas con juegos combinados.',
@@ -26,8 +26,8 @@ function makeSet(copies = 1) {
 }
 const pips = hand => hand.reduce((s, t) => s + t.a + t.b, 0);
 
-function create(room, io) {
-  const m = createMatch(io), away = createAway(room);
+function create(room, io, opts = {}) {
+  const m = createMatch(io), away = createAway(room), teams = byTeams(room, opts), TURN_MS = (opts.time || 22) * 1000;
   const order = shuffle(roster(room)).slice(0, 16);
   const pace = clamp(7 / order.length, 0.62, 1); // con mucha gente, los bots piensan menos
   const handSize = order.length <= 4 ? 7 : 5;
@@ -61,7 +61,7 @@ function create(room, io) {
   const hostState = () => ({
     id: meta.id, phase: m.phase, startAt: m.startAt,
     board, ends: ends(), boneyard: boneyard.length,
-    turn: current()?.id || null, turnUntil, lastMsg,
+    turn: current()?.id || null, turnUntil, turnMs: TURN_MS, lastMsg,
     people: list().map(p => ({ id: p.id, name: p.name, look: p.look, color: p.color, team: p.team, count: p.hand.length, away: away.is(p), pips: m.phase === 'finished' ? pips(p.hand) : null })),
   });
   const forPlayer = p => ({
@@ -192,8 +192,8 @@ function create(room, io) {
   function finish(note = '') {
     if (m.phase === 'finished') return;
     if (turnTimer) m.cancel(turnTimer);
-    m.finish(null, {
-      free: true,
+    m.finish(undefined, {
+      teams,
       host: { ...hostState(), plainNote: true },
       people,
       scoreOf: p => (p.wins ? 200 : Math.max(1, 150 - pips(p.hand))),

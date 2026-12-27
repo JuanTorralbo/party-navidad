@@ -196,7 +196,7 @@ class DominoView {
     x.drawImage(this.back, 0, 0, W, H);
     if (!s) return;
     const cur = s.people.find(p => p.id === s.turn);
-    const prog = s.turnUntil ? clamp((s.turnUntil - viewNow()) / 22000, 0, 1) : null;
+    const prog = s.turnUntil ? clamp((s.turnUntil - viewNow()) / (s.turnMs || 22000), 0, 1) : null;
     drawBannerBar(x, W, u, cur ? `Turno de ${cur.name}` : 'Dominó', s.lastMsg || `Pozo: ${s.boneyard} fichas`, prog);
 
     // Tablero de fichas en serpiente horizontal (hasta 4 filas de 7 fichas)
@@ -317,7 +317,7 @@ class OcaView {
     x.drawImage(this.back, 0, 0, W, H);
     if (!s) return;
     const cur = s.people.find(p => p.id === s.turn);
-    const prog = s.turnUntil ? clamp((s.turnUntil - viewNow()) / 14000, 0, 1) : null;
+    const prog = s.turnUntil ? clamp((s.turnUntil - viewNow()) / (s.turnMs || 14000), 0, 1) : null;
     drawBannerBar(x, W, u, s.banner || 'La Oca', cur ? `Turno de ${cur.name}` : '', prog);
 
     // Fichas con interpolación suave
@@ -498,7 +498,7 @@ class ParchisView {
     x.drawImage(this.back, 0, 0, W, H);
     if (!s) return;
     const cur = s.people.find(p => p.active || p.id === s.turn);
-    const prog = s.turnUntil ? clamp((s.turnUntil - viewNow()) / 16000, 0, 1) : null;
+    const prog = s.turnUntil ? clamp((s.turnUntil - viewNow()) / (s.turnMs || 16000), 0, 1) : null;
     drawBannerBar(x, W, u, s.banner || 'Parchís', cur ? `Turno de ${s.turnName || cur.name} (${cur.seatName})` : '', prog);
 
     // Agrupar fichas en la misma posición para separarlas visualmente
@@ -600,7 +600,7 @@ class HangmanView {
     x.drawImage(this.back, 0, 0, W, H);
     if (!s) return;
     const cur = s.people.find(p => p.id === s.turn);
-    const prog = s.turnUntil && s.roundState === 'playing' ? clamp((s.turnUntil - viewNow()) / 11000, 0, 1) : null;
+    const prog = s.turnUntil && s.roundState === 'playing' ? clamp((s.turnUntil - viewNow()) / (s.turnMs || 11000), 0, 1) : null;
     drawBannerBar(x, W, u, s.banner || 'El Ahorcado', cur ? `Turno de ${cur.name} · Ronda ${s.round}/${s.total}` : `Ronda ${s.round}/${s.total}`, prog);
 
     // Horca a la izquierda

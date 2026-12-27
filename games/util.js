@@ -26,7 +26,8 @@ function coalesce(fn, ms) {
 }
 
 const COUNTDOWN_MS = 5000; // tiempo para leer las instrucciones antes de empezar
-const RESULTS_MS = 9000;   // tiempo que se ve el resultado antes de volver a la sala
+const RESULTS_MS = 11000;  // tiempo que se ve el resultado antes de volver a la sala
+const NEXT_MS = 7500;      // y el de cada partida, cuando se juegan varias seguidas
 
 // ---------- Compensación de retraso, a medida de cada móvil ----------
 // `lag` = lo que tardan en llegar sus mensajes: sube de golpe con un pico y baja poco a poco.
@@ -50,20 +51,43 @@ function stampOf(player, t) {
 const roster = room => [...room.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, look: p.look, color: p.color, bot: !!p.bot }));
 
 // Da el resultado a la tele y a los móviles y reparte los puntos del ranking.
-// winner: 0, 1 o null (empate). people: Map id -> jugador. noteFor(id) -> texto para su móvil.
-// scoreOf(p) -> cuánto ha hecho esa persona (decide su puesto). En los juegos sin equipos, free: true,
-// y gana quien tenga más puntos (o quienes, si empatan).
-function announce(io, winner, { host = {}, note = '', people, noteFor, scoreOf = () => 0, free = false }) {
-  const scored = [...people].map(([id, p]) => ({ id, name: p.name, look: p.look, color: p.color, team: p.team, bot: !!p.bot, score: scoreOf(p) }));
-  const top = Math.max(0, ...scored.map(p => p.score)), wins = p => (free ? top > 0 && p.score === top : winner !== null && p.team === winner);
-  const { podium, counts } = io.award(scored.map(p => ({ ...p, won: wins(p) })), !free), champs = podium.filter(p => p.won);
-  io.toHost('game:over', { ...host, winner, note, free, podium, counts });
-  for (const p of podium) {
-    const won = free ? (podium.length > 1 && champs.length === podium.length ? null : p.won) : winner === null ? null : p.won;
-    const title = !free || won === null ? '' : p.won ? (champs.length > 1 ? '¡Empate en cabeza!' : '¡Has ganado!') : champs.length === 1 ? `Gana ${champs[0].name}` : 'Esta vez no';
-    io.toPlayer(p.id, 'game:over', { won, title, note: noteFor(p.id), place: p.place, of: podium.length, points: counts ? p.points : 0, general: p.general || 0 });
+// winner: 0, 1 o null (empate) si se juega por equipos; undefined = lo deciden los puntos de cada equipo.
+// people: Map id -> jugador. noteFor(id) -> texto para su móvil. scoreOf(p) -> cuánto ha hecho (decide su puesto).
+// ptsOf(p) -> los puntos que se enseñan (si no son los mismos). sides/unit -> marcador de equipos propio del juego.
+// Todo el mundo ve siempre las dos cosas: lo suyo y lo de los equipos, se juegue como se juegue.
+function announce(io, winner, { host = {}, note = '', people, noteFor, scoreOf = () => 0, ptsOf = scoreOf, sides = null, unit = '', free = false, teams = !free }) {
+  const S = io.series, T = S?.tally, last = !S || S.last, raw = p => Math.max(0, scoreOf(p) || 0);
+  const all = [...people].map(([id, p]) => ({ id, name: p.name, look: p.look, color: p.color, team: p.home ?? p.team, bot: !!p.bot, score: raw(p), pts: Math.max(0, Math.round(ptsOf(p)) || 0) }));
+  const both = [0, 1].every(t => all.some(p => p.team === t)), byPts = both ? teamTotals(all, p => p.pts) : null;
+  if (!teams || !sides) { sides = byPts; unit = ''; }
+  if (!teams) winner = null; else if (winner === undefined) winner = both ? leader(teamTotals(all, p => p.score)) : null;
+  if (T) {
+    for (const p of all) { const o = T.sum.get(p.id) || { pts: 0 }; o.pts += p.pts; T.sum.set(p.id, o); }
+    if (winner === 0 || winner === 1) T.wins[winner]++;
+    if (byPts) byPts.forEach((v, t) => { T.sides[t] += v; });
   }
+  const notes = new Map(all.map(p => [p.id, noteFor(p.id)]));
+
+  // final: el resultado de la noche (o de la serie entera); si no, cómo va la serie tras esta partida.
+  function publish(final) {
+    const list = all.map(p => { const o = T?.sum.get(p.id); return o && final ? { ...p, score: o.pts, pts: o.pts, total: o.pts } : { ...p, total: o ? o.pts : p.pts }; }); // la serie se gana con la suma de lo que se ha ido viendo
+    const champ = T && final ? (teams ? leader(T.wins) ?? leader(T.sides) : null) : winner;
+    const top = Math.max(0, ...list.map(p => p.score)), wins = p => (teams ? champ !== null && p.team === champ : top > 0 && p.score === top);
+    const { podium, counts } = (final ? io.award : io.rate)(list.map(p => ({ ...p, won: wins(p) })), teams), champs = podium.filter(p => p.won);
+    const common = { winner: champ, byTeams: teams, sides: T && final && !teams ? (both ? T.sides : null) : sides, unit, wins: T && teams ? [...T.wins] : null, match: S ? { n: S.n, total: S.total } : null, partial: !final };
+    io.toHost('game:over', { ...host, note, free: !teams, podium, counts, ...common });
+    for (const p of podium) {
+      const won = teams ? (champ === null ? null : p.won) : podium.length > 1 && champs.length === podium.length ? null : p.won;
+      const title = teams || won === null ? '' : p.won ? (champs.length > 1 ? '¡Empate en cabeza!' : '¡Has ganado!') : champs.length === 1 ? `Gana ${champs[0].name}` : 'Esta vez no';
+      io.toPlayer(p.id, 'game:over', { won, title, note: T && final ? '' : notes.get(p.id), place: p.place, of: podium.length, points: counts ? p.points : 0, general: p.general || 0, pts: p.pts, total: p.total, team: p.team, ...common });
+    }
+    if (S && final) S.closed = true;
+    return champ;
+  }
+  if (S) S.close = () => publish(true);
+  return publish(last);
 }
+const resultsMs = io => (io.series && !io.series.closed ? NEXT_MS : RESULTS_MS);
 
 function createMatch(io) {
   const timers = new Set();
@@ -76,8 +100,8 @@ function createMatch(io) {
     finish(winner, result) {
       if (m.phase === 'finished') return;
       m.phase = 'finished'; clear();
-      announce(io, winner, result);
-      m.after(RESULTS_MS, () => io.end(winner));
+      const champ = announce(io, winner, result);
+      m.after(resultsMs(io), () => io.end(champ));
     },
     stop() { m.phase = 'finished'; clear(); },
   };
@@ -99,10 +123,13 @@ function createAway(room) {
   };
 }
 
-// ---------- Juegos que valen para las dos cosas: cada cual para sí o por equipos ----------
-const MODES = { choiceLabel: '¿Cómo jugáis?', choices: [{ id: 'solo', name: '👤 Cada cual para sí' }, { id: 'equipos', name: '👥 Por equipos' }], modes: true };
+// ---------- Cada cual para sí o por equipos ----------
 // Por equipos solo si lo han pedido y hay gente en los dos.
-const byTeams = (room, opts) => opts.choice === 'equipos' && [0, 1].every(t => [...room.players.values()].some(p => p.team === t));
+const teamsHere = room => [0, 1].every(t => [...room.players.values()].some(p => p.team === t));
+const byTeams = (room, opts) => opts?.mode === 'equipos' && teamsHere(room);
+// Dos bandos parejos para los juegos que se juegan uno contra otro aunque cada cual vaya para sí.
+// `home` guarda el equipo de verdad.
+const evenSides = people => shuffle(people).map((p, i) => ({ ...p, home: p.team, team: i % 2 }));
 // Puntos de cada equipo. Si uno tiene menos gente, los suyos cuentan más: si no, siempre ganaría el grande.
 function teamTotals(list, scoreOf) {
   const side = [0, 1].map(t => list.filter(p => p.team === t)), big = Math.max(1, ...side.map(s => s.length));
@@ -113,4 +140,4 @@ const mean = list => (list.length ? list.reduce((a, b) => a + b, 0) / list.lengt
 const leader = ([a, b], margin = 0) => (Math.abs(a - b) <= margin ? null : a > b ? 0 : 1);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-module.exports = { now, clamp, pick, shuffle, coalesce, noteLag, graceOf, stampOf, roster, announce, createMatch, createAway, mean, leader, plural, MODES, byTeams, teamTotals, COUNTDOWN_MS, RESULTS_MS };
+module.exports = { now, clamp, pick, shuffle, coalesce, noteLag, graceOf, stampOf, roster, announce, resultsMs, createMatch, createAway, mean, leader, plural, teamsHere, byTeams, evenSides, teamTotals, COUNTDOWN_MS };

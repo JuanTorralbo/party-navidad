@@ -57,6 +57,7 @@ class RaceView {
 
   state(s) {
     this.phase = s.phase;
+    if (s.points) this.points = s.points;
     s.teams.forEach((t, i) => {
       const me = this.teams[i], shown = me.pos;
       me.d = t.d; me.v = t.v; me.t = s.t; me.magic = t.m || 0; me.turbo = t.u || 0;
@@ -75,7 +76,7 @@ class RaceView {
     if (e.type === 'clear') { r.flashAt = performance.now(); r.perfect = e.perfect; if (e.perfect) this.sparkle(r); Sound.clear(e.perfect); }
     if (e.type === 'hit') { r.trippedAt = performance.now(); r.takeoff = -1e9; this.bumps[r.team].set(e.index, performance.now()); this.burst(r, 22, 5); Sound.crash(); }
   }
-  over(s) { this.state(s); this.phase = 'finished'; this.coast = true; this.winner = s.winner; this.confetti(s.winner); }
+  over(s) { this.state(s); this.phase = 'finished'; this.coast = true; this.winner = s.sled ?? s.winner; this.confetti(this.winner); }
 
   runnerX(r) { return this.leadX - r.slot * this.s.gap * this.m; }
   burst(r, n, power) {
@@ -193,7 +194,7 @@ class RaceView {
     if (!this.hudBase) this.hudBase = layer(w, h, this.k, c => {
       c.fillStyle = 'rgba(12,10,28,.72)'; c.beginPath(); c.roundRect(0, 0, w, h, 26 * u); c.fill();
       c.font = `800 ${24 * u}px ui-rounded,system-ui,sans-serif`; c.textBaseline = 'middle';
-      [0, 1].forEach(i => { const y = h * (0.3 + 0.4 * i); c.fillStyle = TEAM[i].light; c.fillText(TEAM[i].name, 30 * u, y); c.strokeStyle = 'rgba(255,255,255,.2)'; c.lineCap = 'round'; c.lineWidth = 10 * u; c.beginPath(); c.moveTo(x0 - px, y); c.lineTo(x1 - px, y); c.stroke(); });
+      [0, 1].forEach(i => { const y = h * (0.3 + 0.4 * i); c.fillStyle = TEAM[i].light; c.fillText(this.s.teamed === false ? `Trineo ${i + 1}` : TEAM[i].name, 30 * u, y); c.strokeStyle = 'rgba(255,255,255,.2)'; c.lineCap = 'round'; c.lineWidth = 10 * u; c.beginPath(); c.moveTo(x0 - px, y); c.lineTo(x1 - px, y); c.stroke(); });
       const q = 9 * u, fx = x1 - px + 16 * u; for (let a = 0; a < 3; a++) for (let b = 0; b < 8; b++) { c.fillStyle = (a + b) % 2 ? '#fff' : '#1a1630'; c.fillRect(fx + a * q, h / 2 + (b - 4) * q, q, q); }
     });
     x.drawImage(this.hudBase, px, py, w, h);
@@ -203,6 +204,7 @@ class RaceView {
       x.strokeStyle = TEAM[i].main; x.lineWidth = 10 * u; x.beginPath(); x.moveTo(x0, y); x.lineTo(ex, y); x.stroke();
       const iw = 62 * u; x.drawImage(this.sleighs[i], ex - iw / 2, y - iw * 0.52, iw, iw * 0.75);
     });
+    if (this.points && this.phase === 'playing') rankRow(x, this.W, this.H / 1080, this.points.map(([id, points]) => ({ ...this.runners.get(id), points })).filter(p => p.name), 10, 4);
   }
 }
 

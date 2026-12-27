@@ -25,7 +25,7 @@ class SnowballView {
       drawCabin(x, W / 2, gy - H * 0.005, H * 0.12);
       const g = x.createLinearGradient(0, gy - H * 0.02, 0, H); g.addColorStop(0, '#f3f6ff'); g.addColorStop(1, '#9fb0dd');
       x.fillStyle = g; x.beginPath(); x.moveTo(0, H); for (let i = 0; i <= W; i += 8) x.lineTo(i, gy - H * 0.004 + Math.sin(i / W * 16) * H * 0.005); x.lineTo(W, H); x.fill();
-      [0, 1].forEach(t => { const f = x.createLinearGradient(t ? W : 0, 0, W / 2, 0); f.addColorStop(0, TEAM[t].main); f.addColorStop(1, 'rgba(0,0,0,0)'); x.globalAlpha = 0.2; x.fillStyle = f; x.fillRect(t ? W / 2 : 0, gy, W / 2, H - gy); x.globalAlpha = 1; });
+      if (this.s.scores) [0, 1].forEach(t => { const f = x.createLinearGradient(t ? W : 0, 0, W / 2, 0); f.addColorStop(0, TEAM[t].main); f.addColorStop(1, 'rgba(0,0,0,0)'); x.globalAlpha = 0.2; x.fillStyle = f; x.fillRect(t ? W / 2 : 0, gy, W / 2, H - gy); x.globalAlpha = 1; });
     });
     const f = this.s.fort, fw = f.back + f.front, pad = 0.35;
     this.forts = [0, 1].map(t => layer((fw + pad * 2) * m, (f.h + 0.7) * m, k, x => {
@@ -38,14 +38,14 @@ class SnowballView {
         x.beginPath(); x.roundRect(a, -y - f.h / 3, b - a, f.h / 3, 0.07); x.fill(); x.stroke();
       }
       x.fillStyle = '#fff'; x.beginPath(); x.ellipse(fw / 2, -f.h, fw / 2 + 0.06, 0.1, 0, 0, TAU); x.fill(); x.beginPath(); x.ellipse(fw / 2, 0.02, fw / 2 + 0.25, 0.14, 0, 0, TAU); x.fill();
-      x.fillStyle = TEAM[t].main; x.beginPath(); x.moveTo(0.12, -f.h - 0.04); x.lineTo(0.12, -f.h + 0.34); x.lineTo(0.27, -f.h + 0.24); x.lineTo(0.42, -f.h + 0.34); x.lineTo(0.42, -f.h - 0.04); x.fill();
+      x.fillStyle = this.s.scores ? TEAM[t].main : '#ffc52e'; x.beginPath(); x.moveTo(0.12, -f.h - 0.04); x.lineTo(0.12, -f.h + 0.34); x.lineTo(0.27, -f.h + 0.24); x.lineTo(0.42, -f.h + 0.34); x.lineTo(0.42, -f.h - 0.04); x.fill();
     }));
     const gold = { main: '#ffc52e', dark: '#a86a08', light: '#fff3bf' };
     this.goldSprite = layer(9 * m, 4.4 * m, k, x => { x.scale(m, m); x.translate(2.6, 3.8); drawSleigh(x, gold); x.strokeStyle = '#8f1f2e'; x.lineWidth = 0.05; x.beginPath(); x.moveTo(1.2, -1.5); x.quadraticCurveTo(2.6, -0.8, 4.2, -1.4); x.stroke(); x.translate(4.2, 0); drawReindeer(x, { color: '#ffd166', red: true, air: 0.4 }); });
     const fs = clamp(m * 0.36, 12, 24); for (const p of this.people.values()) p.tag = nameTag(p.name, runnerColor(p.color), fs, k);
   }
   aims(a) { for (const [id, [up, ang, pw]] of Object.entries(a)) { const p = this.people.get(id); if (p) { p.up = !!up; p.a = ang; p.pw = pw; } } }
-  state(s) { this.phase = s.phase; this.scores = s.scores; this.endAt = s.endAt; this.sudden = s.sudden; this.aims(s.aims); }
+  state(s) { this.phase = s.phase; this.scores = s.scores; this.endAt = s.endAt; this.sudden = s.sudden; this.aims(s.aims); for (const [id, n] of s.points || []) { const p = this.people.get(id); if (p) p.points = n; } }
   event(e) {
     const p = this.people.get(e.id);
     if (e.type === 'throw') { this.balls.set(e.ball.n, e.ball); const o = this.people.get(e.ball.owner); if (o) { o.kick = 1; o.giant = false; } Sound.toss(); }
@@ -64,7 +64,7 @@ class SnowballView {
     if (hit) { Sound.freeze(); const v = this.people.get(e.victim); if (v) this.notes.push({ text: '¡Zas!', x: v.x, y: 4, life: 1, color: '#a9dcff', size: 0.8 }); } else Sound.splat();
     if (e.how === 'sleigh') { this.sleighs[e.pass].gone = true; this.shake = 1; }
   }
-  over(s) { this.state(s); this.phase = 'finished'; if (s.winner !== null) this.confetti.rain(this.W / 2, this.H, s.winner * this.W / 2, 170); }
+  over(s) { this.state(s); this.phase = 'finished'; if (s.free) this.confetti.rain(this.W, this.H); else if (s.winner !== null) this.confetti.rain(this.W / 2, this.H, s.winner * this.W / 2, 170); }
 
   frame(x, dt) {
     const { m, W, H } = this, sec = dt / 1000, t = viewNow();
@@ -100,6 +100,7 @@ class SnowballView {
     this.confetti.frame(x, dt, H);
     const left = this.phase === 'countdown' ? this.s.endAt - this.s.startAt : this.endAt - Clock.now();
     if (!this.bare) scoreBar(x, W, H / 1080, this.scores, left, this.sudden && this.phase === 'playing' ? '¡Punto de oro!' : '');
+    if (!this.bare && !this.scores && this.phase === 'playing') rankRow(x, W, H / 1080, [...this.people.values()].map(p => ({ name: p.name, color: p.color, points: p.points || 0 })));
   }
   person(x, p, t, dt, cheer) {
     const { m } = this, frozen = t < p.frozenUntil, up = p.up || frozen || cheer;

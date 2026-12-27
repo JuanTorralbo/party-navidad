@@ -1,10 +1,10 @@
-// EL AHORCADO (2 a 16 jugadores, cada cual para sí): 5 rondas adivinando palabras en español.
+// EL AHORCADO (2 a 16 jugadores, individual o por equipos): varias rondas adivinando palabras en español.
 // Las letras se piden por turnos, pero la palabra entera la puede intentar cualquiera en cualquier
 // momento desde su móvil: así nadie se queda mirando. Seis letras falladas acaban la ronda.
-const { now, clamp, shuffle, roster, createMatch, createAway, plural } = require('./util');
+const { now, clamp, shuffle, roster, createMatch, createAway, plural, byTeams } = require('./util');
 const PACKS = require('./ahorcado-palabras');
 
-const ROUNDS = 5, TURN_MS = 11000, REVEAL_MS = 3800, MAX_MISSES = 6;
+const REVEAL_MS = 3800, MAX_MISSES = 6;
 const WRONG_MS = 7000, WRONG_COST = 100; // resolver mal: puntos que se pierden y rato sin poder volver a intentarlo
 const LETTERS = 'ABCDEFGHIJKLMNÑOPQRSTUVWXYZ'.split('');
 const BOT_FREQ = 'EAOSRNLIDCTUMPBGVYQHFZJÑXKW'.split('');
@@ -15,7 +15,8 @@ const plain = s => String(s || '').toUpperCase()
 const norm = s => plain(s).replace(/[^A-ZÑ ]/g, '').replace(/\s+/g, ' ').trim();
 
 const meta = {
-  id: 'ahorcado', name: 'El Ahorcado', emoji: '🪢', minPlayers: 2, patient: true, maxPlayers: 16, free: true,
+  id: 'ahorcado', name: 'El Ahorcado', emoji: '🪢', minPlayers: 2, patient: true, maxPlayers: 16, free: true, dots: true, mode: 'solo',
+  time: { label: 'Tiempo por turno', def: 11, list: [[7, '7 s'], [11, '11 s'], [20, '20 s'], [30, '30 s']], short: 'Turno' }, rounds: { label: '¿Cuántas palabras?', def: 5, list: [1, 3, 5, 8, 12, 20], short: 'Palabras' },
   description: 'Adivina la palabra letra a letra, o resuélvela antes que nadie.',
   choiceLabel: 'Temática',
   choices: [{ id: 'mezcla', name: '🎲 Mezcla' }, ...Object.entries(PACKS).map(([id, p]) => ({ id, name: p.name }))],
@@ -24,12 +25,12 @@ const meta = {
     '💡 ¿Ya sabes la palabra? Escríbela en «Resolver» cuando quieras, aunque no sea tu turno.',
     '🪢 Cada letra fallada dibuja una parte del ahorcado: con 6 fallos se acaba la ronda.',
     '⚠️ Si resuelves mal pierdes 100 puntos y tienes que esperar 7 segundos.',
-    '🏆 Se juegan 5 rondas. Gana quien más puntos sume al final.',
+    '🏆 Gana quien más puntos sume al acabar todas las palabras.',
   ],
 };
 
 function create(room, io, opts = {}) {
-  const m = createMatch(io), away = createAway(room);
+  const m = createMatch(io), away = createAway(room), teams = byTeams(room, opts), ROUNDS = opts.rounds || 5, TURN_MS = (opts.time || 11) * 1000;
   const order = shuffle(roster(room)).slice(0, 16);
   const people = new Map(order.map(p => [p.id, { ...p, points: 0, solved: 0, hits: 0, blockedUntil: 0 }]));
   const list = () => [...people.values()];
@@ -47,7 +48,7 @@ function create(room, io, opts = {}) {
   const common = () => ({
     id: meta.id, phase: m.phase, startAt: m.startAt, round, total: ROUNDS, roundState, category,
     masked: masked(), guessed: [...guessed], wrong: [...guessed].filter(ch => !word.includes(ch)), misses, maxMisses: MAX_MISSES,
-    turn: roundState === 'playing' ? (current()?.id || null) : null, turnUntil, banner,
+    turn: roundState === 'playing' ? (current()?.id || null) : null, turnUntil, turnMs: TURN_MS, banner,
   });
   const hostState = () => ({ ...common(), people: list().map(p => ({ id: p.id, name: p.name, look: p.look, color: p.color, team: p.team, points: p.points, solved: p.solved, away: away.is(p) })) });
   const forPlayer = p => ({ ...common(), instructions: meta.instructions, turnName: current()?.name || '', points: p.points, blockedUntil: p.blockedUntil, away: away.is(p) });
@@ -154,8 +155,8 @@ function create(room, io, opts = {}) {
     if (m.phase === 'finished') return;
     if (timer) m.cancel(timer);
     const top = list().sort((a, b) => b.points - a.points)[0];
-    m.finish(null, {
-      free: true, host: hostState(), people, scoreOf: p => p.points,
+    m.finish(undefined, {
+      teams, host: hostState(), people, scoreOf: p => p.points,
       note: top?.points ? `${top.name}, con ${top.points} puntos` : '',
       noteFor: id => { const p = people.get(id); return `${p.points} puntos · ${plural(p.solved, 'palabra resuelta', 'palabras resueltas')}`; },
     });

@@ -51,12 +51,19 @@ function outlined(x, text, px, py, size, fill, alpha = 1) {
   x.lineWidth = size * 0.2; x.strokeStyle = 'rgba(16,10,30,.85)'; x.strokeText(text, px, py); x.fillStyle = fill; x.fillText(text, px, py); x.globalAlpha = 1;
 }
 // Marcador superior: puntos de cada equipo y tiempo en medio.
-function scoreBar(x, W, u, values, left, label = '') {
-  const w = 620 * u, h = 92 * u, px = (W - w) / 2, py = 18 * u, secs = Math.max(0, Math.ceil(left / 1000)), hot = left < 10000 && left > 0;
+function scoreBar(x, W, u, values, left, label = '') { // sin `values` (cada cual para sí), solo el reloj
+  const w = (values ? 620 : label ? 340 : 210) * u, h = 92 * u, px = (W - w) / 2, py = 18 * u, secs = Math.max(0, Math.ceil(left / 1000)), hot = left < 10000 && left > 0;
   x.fillStyle = 'rgba(10,12,32,.78)'; x.beginPath(); x.roundRect(px, py, w, h, 28 * u); x.fill();
-  [0, 1].forEach(i => { x.fillStyle = TEAM[i].main; x.beginPath(); x.roundRect(i ? px + w - 206 * u : px + 8 * u, py + 8 * u, 198 * u, h - 16 * u, 22 * u); x.fill(); x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `900 ${50 * u}px ${FONT}`; x.fillText(values[i], i ? px + w - 107 * u : px + 107 * u, py + h * 0.53); });
-  x.fillStyle = label ? '#ffd166' : hot ? '#ff9a8f' : '#fff'; x.font = `900 ${(label ? 30 : 48) * u}px ${FONT}`;
+  if (values) [0, 1].forEach(i => { x.fillStyle = TEAM[i].main; x.beginPath(); x.roundRect(i ? px + w - 206 * u : px + 8 * u, py + 8 * u, 198 * u, h - 16 * u, 22 * u); x.fill(); x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `900 ${50 * u}px ${FONT}`; x.fillText(values[i], i ? px + w - 107 * u : px + 107 * u, py + h * 0.53); });
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = label ? '#ffd166' : hot ? '#ff9a8f' : '#fff'; x.font = `900 ${(label ? 30 : 48) * u}px ${FONT}`;
   x.fillText(label || `${secs / 60 | 0}:${String(secs % 60).padStart(2, '0')}`, W / 2, py + h * 0.54);
+}
+// Cada cual para sí: quién va en cabeza, en una fila bajo el reloj. list: [{ name, color, points }]
+function rankRow(x, W, u, list, y = 122, max = 5) {
+  x.save(); const top = [...list].sort((a, b) => b.points - a.points).slice(0, max), fs = 30 * u, gap = 14 * u; x.font = `900 ${fs}px ${FONT}`; x.textBaseline = 'middle';
+  const parts = top.map((p, i) => ({ p, text: `${i + 1}. ${p.name}  ${p.points}` })).map(o => ({ ...o, w: x.measureText(o.text).width + 34 * u })), all = parts.reduce((a, o) => a + o.w + gap, -gap);
+  let px = (W - all) / 2; for (const o of parts) { x.fillStyle = runnerColor(o.p.color); x.beginPath(); x.roundRect(px, y * u, o.w, 48 * u, 24 * u); x.fill(); x.fillStyle = '#20131c'; x.textAlign = 'left'; x.fillText(o.text, px + 17 * u, (y + 25) * u); px += o.w + gap; }
+  x.restore();
 }
 // Confeti y nieve que cae, para cualquier vista.
 class Confetti {

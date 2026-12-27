@@ -16,7 +16,7 @@ class DrawView extends WinterPanel {
     this.box.innerHTML = `<aside><header><span class="num">${s.round >= 0 ? `Dibujo ${s.round + 1} de ${s.total}` : 'Dibuja y adivina'}</span><span class="tps">${this.teams(s.scores)}</span></header>
       ${who ? `<div class="who">${avatarImg(who)}<span><b>${esc(who.name)}</b> ${reveal ? 'ha dibujado' : 'dibuja'}</span></div>` : ''}
       <div class="hint ${reveal ? 'ok' : ''}">${reveal ? esc(s.word) : esc(s.hint).replace(/ /g, '&nbsp;')}</div><div class="time"><i></i></div>
-      <div class="list">${order.map(p => `<div class="face t${p.team} ${p.ok || (reveal && p.gained) ? 'in' : ''}" data-id="${p.id}">${avatarImg(p)}<span>${esc(p.name)}${p.id === s.drawer ? ' ✏️' : ''}</span><small>${p.points}${reveal && p.gained ? ` <b>+${p.gained}</b>` : ''}</small></div>`).join('')}</div>
+      <div class="list">${order.map(p => `<div class="face ${s.scores ? 't' + p.team : 'solo'} ${p.ok || (reveal && p.gained) ? 'in' : ''}" data-id="${p.id}">${avatarImg(p)}<span>${esc(p.name)}${p.id === s.drawer ? ' ✏️' : ''}</span><small>${p.points}${reveal && p.gained ? ` <b>+${p.gained}</b>` : ''}</small></div>`).join('')}</div>
       <div class="feed"></div></aside>`;
     s.feed.forEach(e => this.say(e, true));
     if (s.phase === 'draw') {

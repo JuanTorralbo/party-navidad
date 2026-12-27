@@ -1,13 +1,14 @@
 // LA OCA (2 a 16 jugadores, cada cual para sí): clásico tablero español de 63 casillas en espiral.
 // Ocas (5,9,14,18,23,27,32,36,41,45,50,54,59), Puentes (6↔12), Posada (19), Dados (26↔53),
 // Pozo (31), Laberinto (42→30), Cárcel (56), Calavera (58→1) y Jardín de la Oca (63 exacto).
-const { now, clamp, shuffle, roster, createMatch, createAway } = require('./util');
+const { now, clamp, shuffle, roster, createMatch, createAway, byTeams } = require('./util');
 
-const TURN_MS = 14000, LIMIT_MS = 6 * 60000; // pasado el límite gana quien vaya más adelante
+const TURN_MS = 14000; // pasado el límite gana quien vaya más adelante
 const OCAS = [5, 9, 14, 18, 23, 27, 32, 36, 41, 45, 50, 54, 59];
 
 const meta = {
-  id: 'oca', name: 'La Oca', emoji: '🪿', minPlayers: 2, patient: true, maxPlayers: 16, free: true,
+  id: 'oca', name: 'La Oca', emoji: '🪿', minPlayers: 2, patient: true, maxPlayers: 16, free: true, dots: true, mode: 'solo',
+  time: { label: 'Duración máxima', def: 6, list: [[3, '3 min'], [6, '6 min'], [10, '10 min'], [15, '15 min']], short: 'Como mucho' }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'El tablero clásico de 63 casillas: de oca a oca y tiro porque me toca.',
   instructions: [
     '🎲 En tu turno, pulsa en tu móvil para tirar el dado y avanzar por la espiral.',
@@ -17,8 +18,8 @@ const meta = {
   ],
 };
 
-function create(room, io) {
-  const m = createMatch(io), away = createAway(room);
+function create(room, io, opts = {}) {
+  const m = createMatch(io), away = createAway(room), teams = byTeams(room, opts), LIMIT_MS = (opts.time || 6) * 60000;
   const order = shuffle(roster(room)).slice(0, 16);
   const pace = clamp(7 / order.length, 0.62, 1); // con mucha gente, las pausas se acortan
   const people = new Map(order.map(p => [p.id, { ...p, pos: 0, skip: 0, well: false, rolls: 0 }]));
@@ -153,8 +154,8 @@ function create(room, io) {
   function finish(note = '') {
     if (m.phase === 'finished') return;
     if (turnTimer) m.cancel(turnTimer);
-    m.finish(null, {
-      free: true,
+    m.finish(undefined, {
+      teams,
       host: { ...hostState(), plainNote: true },
       people,
       scoreOf: p => p.pos,

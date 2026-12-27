@@ -2,9 +2,9 @@
 // con la cámara del móvil. Todos comparten los mismos: se los lleva quien antes los toque. La tele hace
 // de radar. El cero de cada móvil es la tele: al empezar se apunta a ella para que el mapa coincida.
 // Cada duende viaja con su recorrido completo, y móviles y tele lo dibujan con el reloj común.
-const { now, clamp, pick, stampOf, graceOf, coalesce, roster, createMatch, mean, leader, plural } = require('./util');
+const { now, clamp, pick, stampOf, graceOf, coalesce, roster, createMatch, mean, leader, plural, byTeams } = require('./util');
 
-const PLAY_MS = 75000, SETUP_MS = 150000, GO_MS = 4000;
+const SETUP_MS = 150000, GO_MS = 4000;
 const REST_MS = 40000; // con la mitad ya lista, a los demás se les espera esto como mucho
 const RUN_MS = 4000, RUN_FROM = 3, RUN_BONUS = 5; // racha: del tercero seguido en adelante, puntos extra
 const THROW_MS = 280;             // entre un lanzamiento y otro
@@ -15,7 +15,8 @@ const KINDS = {
 };
 
 const meta = {
-  id: 'duendes', name: 'Duendes en el salón', emoji: '📸', minPlayers: 2,
+  id: 'duendes', name: 'Duendes en el salón', emoji: '📸', minPlayers: 2, mode: 'equipos',
+  time: { label: 'Duración', def: 75, list: [[45, '45 s'], [75, '1 min y cuarto'], [120, '2 min'], [180, '3 min'], [300, '5 min']] }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'Realidad aumentada: caza con la cámara los duendes escondidos en tu salón.',
   instructions: [
     '📸 Ponte de pie y mira alrededor con el móvil: hay duendes escondidos por toda la habitación.',
@@ -27,15 +28,17 @@ const meta = {
   ],
 };
 
-function create(room, io) {
-  const m = createMatch(io);
+function create(room, io, opts = {}) {
+  const m = createMatch(io), teams = byTeams(room, opts), PLAY_MS = (opts.time || 75) * 1000, GOLDS = Math.ceil(PLAY_MS / 12000);
   const people = new Map(roster(room).map(p => [p.id, { ...p, points: 0, caught: 0, coal: 0, run: 0, lastAt: 0, ready: p.bot ? 'bot' : '', yaw: 0, pitch: 0, throwAt: 0, lookAt: 0 }]));
   const list = () => [...people.values()];
+  // De la segunda partida en adelante los móviles ya están preparados: se empieza sin más.
+  const again = io.series?.n > 1, kept = (room.elfReady ||= new Map()); if (!again) kept.clear(); else for (const [id, p] of people) if (!p.bot) p.ready = kept.get(id) || '';
   const elves = new Map();
   let serial = 0, endAt = 0, golds = 0, rest = null;
   m.phase = 'setup'; m.startAt = now() + SETUP_MS;
 
-  const scores = () => [0, 1].map(t => Math.round(mean(list().filter(p => p.team === t).map(p => p.points))));
+  const scores = () => teams && [0, 1].map(t => Math.round(mean(list().filter(p => p.team === t).map(p => p.points))));
   const hostState = () => ({
     id: meta.id, phase: m.phase, startAt: m.startAt, endAt, scores: scores(), elves: [...elves.values()], secure: !!io.secureUrl(),
     people: list().map(({ id, name, look, color, team, points, ready, yaw, pitch }) => ({ id, name, look, color, team, points, ready, yaw, pitch })),
@@ -47,12 +50,12 @@ function create(room, io) {
   io.toHost('game:start', hostState());
   for (const p of list()) io.toPlayer(p.id, 'game:start', forPlayer(p));
   m.after(SETUP_MS, begin);
-  if (list().every(p => p.bot)) m.after(1500, begin);
+  if (list().every(p => p.ready)) m.after(again ? 400 : 1500, begin);
 
   // ---------- Preparación: cada cual abre su cámara y apunta a la tele ----------
   function ready(p, how) {
     if (!['camara', 'vision', 'dedo'].includes(how)) return;
-    p.ready = how; push(); checkReady();
+    p.ready = how; kept.set(p.id, how); push(); checkReady();
   }
   function checkReady() {
     if (m.phase !== 'setup') return;
@@ -84,7 +87,7 @@ function create(room, io) {
     const alive = [...elves.values()], want = clamp(Math.round(3 + list().length * 1.1), 4, 14);
     if (alive.filter(e => e.kind === 'duende').length < want) spawn('duende');
     if (alive.filter(e => e.kind === 'carbon').length < Math.ceil(want / 5)) spawn('carbon');
-    if (golds < 6 && !alive.some(e => e.kind === 'dorado') && t > m.startAt + 8000 + golds * 11000) { golds++; spawn('dorado'); }
+    if (golds < GOLDS && !alive.some(e => e.kind === 'dorado') && t > m.startAt + 8000 + golds * 11000) { golds++; spawn('dorado'); }
   }
 
   const push2 = coalesce(push, 120);
@@ -110,11 +113,11 @@ function create(room, io) {
     });
   }
 
-  function finish(winner = leader(scores())) {
+  function finish(winner = teams ? leader(scores()) : null) {
     if (m.phase === 'finished') return;
     push2.cancel(); elves.clear();
     const best = list().sort((a, b) => b.points - a.points)[0];
-    m.finish(winner, { host: hostState(), people, scoreOf: p => p.points, note: best?.caught ? `${best.name}, con ${plural(best.caught, 'duende cazado', 'duendes cazados')}` : '', noteFor: id => { const p = people.get(id); return `${plural(p.caught, 'duende cazado', 'duendes cazados')}, ${p.points} puntos`; } });
+    m.finish(winner, { teams, sides: scores(), host: hostState(), people, scoreOf: p => p.points, note: best?.caught ? `${best.name}, con ${plural(best.caught, 'duende cazado', 'duendes cazados')}` : '', noteFor: id => { const p = people.get(id); return `${plural(p.caught, 'duende cazado', 'duendes cazados')}, ${p.points} puntos`; } });
   }
 
   return {
@@ -138,7 +141,7 @@ function create(room, io) {
       const p = people.get(id);
       if (!p || m.phase === 'finished') return;
       people.delete(id);
-      if (!list().some(o => o.team === p.team)) return finish(1 - p.team);
+      if (teams ? !list().some(o => o.team === p.team) : people.size < 2) return finish(teams ? 1 - p.team : null);
       push(); checkReady();
     },
     stop() { push2.cancel(); m.stop(); },

@@ -1,8 +1,8 @@
 // BINGO de 90 bolas (2 a 16 jugadores), cada cual para sí o por equipos. Cada persona tiene su cartón en
 // el móvil, tacha los números que salen y canta. Hay tres premios: línea, doble línea y bingo.
-const { now, shuffle, roster, createMatch, coalesce, leader, plural, MODES, byTeams, teamTotals } = require('./util');
+const { now, shuffle, roster, createMatch, coalesce, leader, plural, byTeams, teamTotals } = require('./util');
 
-const BALL_MS = 3100, FAST_MS = 2250, FAST_FROM = 12; // las primeras bolas salen más despacio
+const FAST_FROM = 12; // las primeras bolas salen más despacio
 const ROLL_MS = 700;    // lo que rueda la bola en la tele antes de enseñar el número (a la vez en todos)
 const CLAIM_MS = 900;   // si dos cantan casi a la vez, el premio es de los dos: que no decida la WiFi
 const SHOW_MS = 3600;   // pausa para celebrar cada premio
@@ -10,7 +10,8 @@ const LAST_MS = 12000;  // con las 90 fuera, lo que se espera a que alguien cant
 const PRIZES = [{ id: 'linea', name: 'Línea', rows: 1, points: 20 }, { id: 'doble', name: 'Doble línea', rows: 2, points: 30 }, { id: 'bingo', name: 'Bingo', rows: 3, points: 100 }];
 
 const meta = {
-  id: 'bingo', name: 'Bingo', emoji: '🎱', minPlayers: 2, patient: true, maxPlayers: 16, free: true, ...MODES,
+  id: 'bingo', name: 'Bingo', emoji: '🎱', minPlayers: 2, patient: true, maxPlayers: 16, free: true, mode: 'solo',
+  time: { label: 'Tiempo entre bola y bola', def: 3, list: [[2, '2 s'], [3, '3 s'], [4, '4 s'], [6, '6 s']], short: 'Cada bola' }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'Cada uno con su cartón en el móvil. ¡Línea y bingo!',
   instructions: [
     '🎟️ Tienes un cartón de 15 números en tu móvil.',
@@ -37,7 +38,7 @@ function newCard() {
 }
 
 function create(room, io, opts = {}) {
-  const m = createMatch(io), teams = byTeams(room, opts);
+  const m = createMatch(io), teams = byTeams(room, opts), BALL_MS = (opts.time || 3) * 1000, FAST_MS = Math.max(1700, BALL_MS * 0.75);
   const people = new Map(roster(room).map(p => [p.id, { ...p, card: newCard(), marks: new Set(), points: 0, won: [] }]));
   const list = () => [...people.values()];
   const order = shuffle(Array.from({ length: 90 }, (_, i) => i + 1)), balls = [], out = new Set();
@@ -96,7 +97,7 @@ function create(room, io, opts = {}) {
   function finish() {
     const best = [...list()].sort((a, b) => b.points - a.points || b.marks.size - a.marks.size)[0];
     m.finish(teams ? leader(scores()) : null, {
-      free: !teams, host: hostState(), people, scoreOf: p => p.points * 10 + p.marks.size,
+      free: !teams, host: hostState(), people, scoreOf: p => p.points * 10 + p.marks.size, ptsOf: p => p.points,
       note: best?.points ? `${best.name}: ${best.won.join(', ').toLowerCase()}` : '',
       noteFor: id => { const p = people.get(id); return p.won.length ? `Has cantado: ${p.won.join(', ').toLowerCase()}` : `Tachaste ${plural(p.marks.size, 'número', 'números')} de 15`; },
     });

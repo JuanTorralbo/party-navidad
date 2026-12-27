@@ -1,4 +1,4 @@
-# 🎄 Party Navidad (v0.10.1)
+# 🎄 Party Navidad (v0.11.0)
 
 Juegos de fiesta estilo **AirConsole**: un ordenador/tele hace de pantalla y los **móviles de los jugadores son los mandos** (sin instalar nada, solo escanear un QR).
 
@@ -63,14 +63,26 @@ Los móviles solo dejan usar la cámara y el sensor de giro en páginas HTTPS, a
 ## Si alguien suelta el móvil
 Nadie bloquea la partida: a quien se despista una vez se le espera el turno entero, y desde entonces el juego mueve por esa persona (💤) hasta que vuelve a tocar su móvil. En los karts, piloto automático.
 
-## Juegos
-### 🏎️ Karts de Navidad (2 a 12 personas, cada cual para sí)
-Carrera de 3 vueltas en la que **el móvil es el volante**: se coge tumbado con las dos manos y se gira. El kart acelera solo; a la izquierda está el freno y a la derecha el objeto. La tele se parte en una ventana por persona. Tres circuitos: Aldea de Papá Noel, Lago helado (resbala) y Monte Aurora. Los regalos dan 🚀 turbo, ❄️ bola de nieve que persigue al de delante, 🪨 carbón que se queda en la pista y ⭐ estrella; a quien va detrás le tocan mejores. Antes de salir, cada cual prueba su volante y lo ve girar en la tele. Al llegar el primero quedan 25 s. Una carrera dura unos 2 minutos.
+## Opciones de cada juego y favoritos
+Al elegir un juego (en la tele o en el móvil de quien manda) se puede cambiar:
+- **Individual o por equipos**, en los 19 juegos. Los equipos son el Rojo y el Verde de la sala; si solo hay gente en uno, se juega en individual.
+- **Tiempo** (el de escribir, el de cada turno, el de la partida… según el juego).
+- **Rondas**: letras, palabras, preguntas, vueltas… y, en los juegos sin rondas propias, cuántas **partidas seguidas**. Entre una y otra sale el resultado parcial y al final se suma todo.
 
-### 🦋 La polilla tramposa (3 a 16 personas, cada cual para sí)
+La elección se recuerda hasta que se cierra la pestaña. El modo fiesta tiene su propio modo (lo habitual, individual, por equipos o alternando) y partidas cortas, normales o largas.
+
+**Al acabar**, la tele y cada móvil enseñan los puntos de cada persona **y** los de cada equipo, se juegue como se juegue. En los juegos de equipo con una sola nota (fuego, renos, quién es quién…) la del equipo es un porcentaje o una distancia.
+
+**Favoritos**: la estrella ★ de cada juego, en la tele o en el móvil de quien manda, lo pone el primero de la lista. Se guardan en `data/favoritos.json`; de serie: Stop, El Ahorcado, Duendes y Apaga la llama.
+
+## Juegos
+### 🏎️ Karts de Navidad (2 a 12 personas)
+Carrera en la que **el móvil es el volante**: se coge tumbado con las dos manos y se gira. El kart acelera solo; a la izquierda está el freno y a la derecha el objeto. La tele se parte en una ventana por persona. Tres circuitos: Aldea de Papá Noel, Lago helado (resbala) y Monte Aurora. Los regalos dan 🚀 turbo, ❄️ bola de nieve que persigue al de delante, 🪨 carbón que se queda en la pista y ⭐ estrella; a quien va detrás le tocan mejores. Antes de salir, cada cual prueba su volante y lo ve girar en la tele. Al llegar el primero quedan 25 s. Una carrera dura unos 2 minutos.
+
+### 🦋 La polilla tramposa (3 a 16 personas)
 En tu turno echas una carta un número mayor o menor que la del montón (del 5 se pasa al 1). Las polillas no se pueden jugar: hay que **colarlas** deslizándolas hacia abajo en el móvil, y entonces se ve caer una carta en la tele. La chinche vigila la tele y acusa desde su móvil; si acierta, el tramposo ocupa su lugar. También se puede **amagar** para que se equivoque. Hormiga: todos roban. Araña: regalas una carta. Mosquito: el último en dar la palmada roba dos. Cucaracha: quien tenga ese número lo suelta ya. Con 7 o más personas hay dos montones, dos turnos a la vez y dos chinches. Gana quien se queda sin cartas o con las menos malas.
 
-### 🕵️ El impostor (3 a 16 personas, cada cual para sí)
+### 🕵️ El impostor (3 a 16 personas)
 Todos ven la misma palabra en el móvil menos el impostor, que solo sabe la categoría (~156 palabras en 8 categorías). Se dan pistas (el servidor bloquea pistas que contengan la palabra secreta), se debate y se vota. Si lo pillan, aún puede adivinar la palabra. Tres rondas; con 7 o más personas hay dos impostores.
 
 ### 🧐 ¿Quién es quién?
@@ -83,11 +95,11 @@ Desde el tercer duende seguido (menos de 4 s entre uno y otro), cada uno da 5 pu
 ### 🎲 Juegos de mesa (2 a 16 personas)
 - **Parchís**: rápido (2 fichas, 7 minutos como máximo) o clásico (4 fichas, 14 como máximo). Con más de 4 personas se reparten los cuatro colores. Si se acaba el tiempo gana el color más adelantado.
 - **La Oca**: 63 casillas con todas las trampas y tirada exacta para llegar. Como mucho, 6 minutos.
-- **Dominó**: doble 6, cada cual para sí. Con 5 o más personas se juntan varios juegos de fichas.
+- **Dominó**: doble 6. Con 5 o más personas se juntan varios juegos de fichas.
 - **El Ahorcado**: 5 rondas y 438 palabras y frases en 6 categorías. Se puede resolver en cualquier momento, aunque no sea tu turno; fallar cuesta 100 puntos y 7 segundos.
 
-### 👤👥 Clásicos individuales o por equipos (2 a 16 personas)
-Antes de empezar se elige **cada cual para sí** o **por equipos**. Con equipos desiguales, los puntos del pequeño valen más.
+### 👤👥 Clásicos (2 a 16 personas)
+Con equipos desiguales, los puntos del pequeño valen más.
 - **Bingo**: 90 bolas y cartón de 15 números. Línea 20, doble línea 30 y bingo 100 puntos. Hay que tachar y cantar en el móvil (o activar «Se tacha solo»). Si varias personas cantan casi a la vez, todas cobran. La tele canta los números en voz alta.
 - **Serpientes**: 90 segundos. Se gira con las flechas o deslizando el dedo. Chocar hace perder el cuerpo y un par de segundos; hacer chocar a alguien da puntos.
 - **Hundir la flota**: todas las personas apuntan a la vez y los disparos caen uno detrás de otro en la tele. Tocar da 10 puntos y hundir, 20 más. Quien se queda sin barco sigue disparando.
@@ -99,7 +111,7 @@ Ocho preguntas (~216 en total). La pregunta sale en la tele y se responde en el 
 ### ❄️ Guerra de bolas de nieve
 El móvil es un tirachinas: arrastra hacia atrás y suelta. Al apuntar asomas por encima del muro y te pueden dar (2 s congelado, con cuenta atrás en el móvil). Dura 60 s; el trineo dorado vale triple. Con equipos desiguales, los aciertos del pequeño valen más. Cada cuatro bolazos, dados o recibidos, toca una **bola gigante** que atraviesa los muros. Si hay empate, el siguiente acierto gana.
 
-### 🎅 Un, dos, tres… ¡Papá Noel!
+### 🎅 Gallinita ciega
 Mantén pulsado para andar y suelta cuando se gire. Si te pilla, retrocedes un 20 % y quedas aturdido un instante. A veces **amaga** y sigue contando. Gana el equipo que antes reúne a todos en el árbol, o el que más haya avanzado a los 90 s.
 
 ### ✏️ Dibuja y adivina
@@ -115,11 +127,12 @@ Cada jugador es un reno del trineo de su equipo y toca para saltar obstáculos. 
 - **Node + Express + Socket.IO**. El servidor es la autoridad (cuenta toques, juzga saltos, guarda secretos, decide ganador).
 - `server.js` → salas (máximo 24 jugadores), QR, equipos, `host:move`/`host:kick`, `player:handoff`, recuperación de huecos desconectados, `/api/status`, marcador, reconexión y reenvío de inputs al juego activo.
 - `games/index.js` → registro de juegos (lo que aparece en el selector). `games/util.js` → reloj monotónico (`performance.now`), envío agrupado, compensación de retraso (`stampOf`, `graceOf`), ciclo de partida (`createMatch`) y ausentes (`createAway`: a quién no hay que esperar).
+- `games/options.js` → modo, tiempo y rondas de cualquier juego, y partidas seguidas con su suma. `favorites.js` → juegos favoritos. `public/js/options.js` → sus selectores y el resultado por equipos, iguales en la tele y en el móvil.
 - `ranking.js` → puntos por puesto y archivo del ranking (`data/ranking.json`). `secure.js` → certificado multi-SAN de 365 días para la cámara (`data/https-cert.pem` y `data/https-key.pem`).
 - `games/quiz-preguntas.js`, `games/dibuja-palabras.js`, `games/impostor-palabras.js`, `games/ahorcado-palabras.js` y `games/stop-palabras.js` (lo que escriben los bots) → **preguntas y palabras: para añadir más basta con editar estos archivos.**
 - `games/<id>.js` → lógica de cada juego. Exporta:
   - `meta: { id, name, emoji, description, minPlayers, instructions: [...] }`
-    **Obligatorio:** `instructions` (frases cortas con emoji, para gente que nunca ha jugado). Opcional: `choices` (opciones antes de empezar, como los temas del quiz), `free: true` (sin equipos: gana quien más puntos tenga), `maxPlayers`, `solo` y `hidden`. Para que valga individual y por equipos: `...MODES` en `meta`, `byTeams(room, opts)` y `teamTotals(gente, puntosDe)` de `util.js`.
+    **Obligatorio:** `instructions` (frases cortas con emoji, para gente que nunca ha jugado). También `mode` (`'solo'` o `'equipos'`: lo habitual), `time: { label, list, value }` y `rounds: { label, list, value }` (con `series: true`, son partidas seguidas y las encadena `games/options.js`). Opcional: `choices` (como los temas del quiz), `rules: { solo, equipos }` (instrucciones propias de un modo), `dots: true` (bola de color en los nombres si se juega por equipos), `maxPlayers` y `hidden`. En el juego, `byTeams(room, opts)` dice si es por equipos.
   - `create(room, io, opts)` → devuelve `{ input(id, data), hostState(), playerState(id), leave(id), stop() }` y, si la tele tiene botones propios, `hostInput(data)`.
     - Al acabar, `m.finish(ganador, { people, scoreOf, noteFor, note, host, free })` (o `announce`) manda el resultado y reparte los puntos del ranking. **`scoreOf(persona)`** decide el orden del podio.
     - `hostState()` / `playerState(id)`: lo mismo que se manda en `game:start`; permite recargar a media partida (`null` si ese jugador no participa).
@@ -163,7 +176,8 @@ Hay una ayuda suave que acompaña las curvas y se nota menos cuanto más se gira
 |---|---|---|
 | `clock` | cliente→srv (ack) | hora estimada, última ida y vuelta → hora del servidor |
 | `host:create` | host→srv (ack) | `{token?}` → `{code,token,url,qr,lobby,ranking}` |
-| `host:start` | host→srv | `gameId`, `{choice?}` |
+| `host:start` | host→srv | `gameId`, `{choice?,mode?,time?,rounds?}` |
+| `host:fav` | host→srv | `gameId`: pone o quita el favorito |
 | `host:stop` / `host:shuffle` / `host:bots` / `host:clearbots` / `host:reset` | host→srv | — |
 | `host:move` / `host:kick` | host→srv | `(playerId, team?)` / `playerId` (gestionar sala desde la tele) |
 | `host:input` | host→srv | según juego (`{type:'begin'}` en los duendes y los karts) |
@@ -185,7 +199,7 @@ Hay una ayuda suave que acompaña las curvas y se nota menos cuanto más se gira
 | `lobby` | srv→todos | `{code,players,games,playing,score,secure}` |
 | `game:start` | srv→host/móviles | incluye `startAt`; cada pantalla hace su cuenta atrás |
 | `game:state` / `game:event` | srv→host (y `event` al móvil afectado) | según juego |
-| `game:over` | srv→host/móviles | host `{winner,note,free,podium,counts,…}`, móvil `{won,title,note,place,of,points,general}` (`null` = empate) |
+| `game:over` | srv→host/móviles | los dos `{winner,byTeams,sides,unit,match,partial}`; host además `{note,free,podium,counts,…}`, móvil `{won,title,note,place,of,pts,total,points,general}` (`null` = empate) |
 | `room:closed` | srv→móviles | — |
 | `host:panel` / `panel` | host→srv→móvil que manda | lo que se puede hacer ahora: `{view:'lobby'｜'next'｜'game',…}` |
 | `boss:panel` (ack) / `boss:do` / `remote` | móvil que manda→srv→host | pide el panel / `{do:'play'｜'party'｜'go'｜'pause'｜'skip'｜'stop',…}` |

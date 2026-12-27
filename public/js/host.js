@@ -35,7 +35,7 @@ function watch() {
   socket.emit('mini:watch', MINI, was, res => { if (res.lobby) renderLobby(res.lobby); });
 }
 socket.on('mini:host', d => { // le toca hacer de tele: sigue la fiesta por donde iba
-  panelSent = ''; try { const s = JSON.parse(d.party); if (s) { partyMode = s.mode || 'solo'; party = { queue: s.queue, total: s.total, points: new Map(s.points), flip: s.flip, now: '' }; } } catch {}
+  panelSent = ''; try { const s = JSON.parse(d.party); if (s) { partyMode = s.mode || 'auto'; partySize = s.size || 'normal'; party = { queue: s.queue, total: s.total, points: new Map(s.points), flip: s.flip, now: '' }; } } catch {}
   renderLobby(d.lobby);
 });
 socket.on('lobby', renderLobby);
@@ -62,8 +62,8 @@ function renderLobby(l) {
     box.querySelectorAll('.chip').forEach(el => { el.onclick = e => { if (e.target.closest('.kick')) return; socket.emit('host:move', el.dataset.id); }; });
     box.querySelectorAll('.kick').forEach(btn => { btn.onclick = e => { e.stopPropagation(); socket.emit('host:kick', btn.dataset.kick); }; });
   });
+  if (l.favs) favs = l.favs;
   showPings(); buildGames(l.games);
-  const both = [0, 1].every(t => l.players.some(p => p.team === t));
   $('party').disabled = l.players.length < 2; $('tune').disabled = !l.players.some(p => !p.bot); $('reset').hidden = !(l.score[0] || l.score[1]);
   for (const g of l.games) {
     const el = document.querySelector(`.game[data-id="${g.id}"]`), no = missing(g);
@@ -75,9 +75,23 @@ function renderLobby(l) {
 
 // Por qué no se puede jugar ahora a un juego ('' = sí se puede).
 function missing(g) {
-  const n = lobby.players.length, both = [0, 1].every(t => lobby.players.some(p => p.team === t));
-  return n < g.minPlayers ? `Faltan jugadores: mínimo ${g.minPlayers}` : g.maxPlayers && n > g.maxPlayers ? `Máximo ${g.maxPlayers} jugadores` : !g.free && !both ? 'Hace falta alguien en cada equipo' : '';
+  const n = lobby.players.length;
+  return n < g.minPlayers ? `Faltan jugadores: mínimo ${g.minPlayers}` : g.maxPlayers && n > g.maxPlayers ? `Máximo ${g.maxPlayers} jugadores` : '';
 }
+const bothTeams = () => [0, 1].every(t => lobby.players.some(p => p.team === t));
+
+// ---------- Favoritos: salen los primeros, en la tele y en el móvil ----------
+let favs = [];
+function sortGames() {
+  const box = $('games'), focus = document.activeElement;
+  byFavorite(games, favs).forEach((g, i) => {
+    const el = box.querySelector(`.gcard[data-id="${g.id}"]`), on = favs.includes(g.id), star = el.querySelector('.fav');
+    if (box.children[i] !== el) box.insertBefore(el, box.children[i]);
+    star.setAttribute('aria-pressed', on); star.title = star.ariaLabel = on ? `Quitar ${g.name} de favoritos` : `Poner ${g.name} en favoritos`; star.textContent = on ? '★' : '☆';
+  });
+  if (box.contains(focus)) focus.focus();
+}
+socket.on('favs', list => { favs = list; if (drawn) sortGames(); sendPanel(); });
 
 // ---------- Ranking ----------
 let rank = { tonight: [], general: [] }, rankTab = 'general', sure = 0;
@@ -110,16 +124,17 @@ socket.on('pings', list => { pings = list; showPings(); });
 
 function buildGames(games) { // una sola vez: las miniaturas salen del propio juego
   const key = games.map(g => g.id).join();
-  if (key === drawn) return;
+  if (key === drawn) return sortGames();
   drawn = key;
   $('games').innerHTML = games.map(g => {
-    const mode = g.id === 'duendes' ? '<b class="tag ar">📸 AR</b>' : g.modes ? '<b class="tag two">👤 o 👥</b>' : g.free ? '<b class="tag">🎭 Todos</b>' : '<b class="tag">👥 Equipos</b>';
+    const mode = g.id === 'duendes' ? '<b class="tag ar">📸 AR</b>' : '';
     const range = `<b class="tag">${g.minPlayers}${g.maxPlayers ? '–' + g.maxPlayers : '+'} jug.</b>`;
-    return `<button class="game" data-id="${g.id}"><canvas></canvas><img class="cover" src="/img/cover-${g.id}.jpg" alt="" onload="this.classList.add('on');this.previousElementSibling.style.display='none'" onerror="this.remove()"><div class="tags">${mode}${range}</div><span><b>${esc(g.name)}</b><i>${esc(g.description)}</i><em></em></span></button>`;
+    return `<div class="gcard" data-id="${g.id}"><button class="game" data-id="${g.id}"><canvas></canvas><img class="cover" src="/img/cover-${g.id}.jpg" alt="" onload="this.classList.add('on');this.previousElementSibling.style.display='none'" onerror="this.remove()"><div class="tags">${mode}${range}</div><span><b>${esc(g.name)}</b><i>${esc(g.description)}</i><em></em></span></button><button class="fav" type="button"></button></div>`;
   }).join('');
+  sortGames();
   games.forEach(g => {
     const el = document.querySelector(`.game[data-id="${g.id}"]`);
-    el.onclick = () => showHelp(g);
+    el.onclick = () => showHelp(g); el.parentNode.querySelector('.fav').onclick = () => socket.emit('host:fav', g.id);
     drawThumb(g.id, el.querySelector('canvas'));
   });
 }
@@ -249,23 +264,23 @@ addEventListener('keydown', e => {
 
 function showHelp(g) {
   $('helpTitle').textContent = g.name;
-  $('helpList').innerHTML = (g.instructions || [g.description]).map(t => `<li>${esc(t)}</li>`).join('');
-  $('choices').innerHTML = g.choices ? `<h2>${esc(g.choiceLabel)}</h2><div>${g.choices.map(c => `<button data-c="${c.id}">${esc(c.name)}</button>`).join('')}</div>` : '';
-  let choice = g.choices && (g.choices.find(c => c.id === lastChoice[g.id]) || g.choices[0]).id;
-  const mark = () => $('choices').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.c === choice); b.onclick = () => { choice = b.dataset.c; mark(); }; });
-  mark();
-  $('help').style.display = 'flex';
-  $('helpGo').onclick = () => { lastChoice[g.id] = choice; closeHelp(); socket.emit('host:start', g.id, { choice }); };
-  $('helpGo').focus();
+  const now = optionsOf(g, lastOpts[g.id], bothTeams());
+  drawOptions($('choices'), g, now, bothTeams(), o => { $('helpList').innerHTML = gameRules(g, o.mode).map(t => `<li>${esc(t)}</li>`).join(''); });
+  $('help').style.display = 'flex'; $('help').firstElementChild.scrollTop = 0;
+  $('helpGo').onclick = () => { remember(g.id, now); closeHelp(); socket.emit('host:start', g.id, now); };
+  $('helpGo').focus({ preventScroll: true });
 }
-const lastChoice = {};
+// Lo elegido en cada juego se recuerda para la próxima vez.
+const lastOpts = store.get('opts') || {};
+const remember = (id, o) => { lastOpts[id] = { ...o }; store.set('opts', lastOpts); };
 function closeHelp() { $('help').style.display = $('tuneBox').style.display = $('rankBox').style.display = 'none'; }
 $('helpBack').onclick = $('tuneBack').onclick = $('rankBack').onclick = closeHelp;
 
 // ---------- Modo fiesta: varios juegos seguidos. Gana quien más puntos de ranking junte ----------
 let party = null, partyTimer = 0;
 const PARTY_WAIT = 12, partyOff = new Set(); // segundos entre juegos; juegos descartados
-let partyMode = 'solo'; // juegos que valen de las dos maneras: 'solo', 'equipos' o 'mix' (un juego de cada)
+let partyMode = 'auto', partySize = 'normal'; // cómo se juega: 'auto' (lo habitual de cada juego), 'solo', 'equipos' o 'mix' (un juego de cada); y partidas más cortas o más largas
+const PARTY_MODES = { auto: '🎁 Lo habitual', solo: MODE_NAMES.solo, equipos: MODE_NAMES.equipos, mix: '🔀 Alternando' }, PARTY_SIZES = { corta: '⚡ Cortas', normal: '🎄 Normales', larga: '⏳ Largas' };
 const CLASSICS = ['bingo', 'serpientes', 'flota', 'stop', 'domino', 'oca', 'parchis', 'ahorcado'];
 const board = points => {
   const list = [...points.values()].sort((a, b) => b.points - a.points), top = list[0]?.points || 0;
@@ -280,27 +295,27 @@ const partyStage = points => {
 // La fiesta se guarda en la pestaña: si la tele se recarga, sigue por donde iba.
 let partyRoom = '';
 function saveParty() {
-  if (MINI) return void socket.emit('host:party', party && JSON.stringify({ ...party, points: [...party.points], mode: partyMode }));
-  store.set('party', party && { ...party, points: [...party.points], room: partyRoom, mode: partyMode });
+  if (MINI) return void socket.emit('host:party', party && JSON.stringify({ ...party, points: [...party.points], mode: partyMode, size: partySize }));
+  store.set('party', party && { ...party, points: [...party.points], room: partyRoom, mode: partyMode, size: partySize });
 }
 function restoreParty(room) {
   partyRoom = room; const s = store.get('party');
   if (!s || s.room !== room || !Array.isArray(s.queue)) return;
-  partyMode = s.mode || 'solo'; party = { queue: s.queue, total: s.total, points: new Map(s.points), flip: s.flip, now: '' };
+  partyMode = s.mode || 'auto'; partySize = s.size || 'normal'; party = { queue: s.queue, total: s.total, points: new Map(s.points), flip: s.flip, now: '' };
 }
-function startParty(ids, mode) {
-  if (mode) partyMode = mode;
+function startParty(ids, mode, size) {
+  if (mode) partyMode = mode; if (size) partySize = size;
   const queue = [...ids].sort(() => Math.random() - 0.5);
   party = { queue, total: queue.length, points: new Map(), flip: Math.random() < 0.5, now: '' }; nextInParty();
 }
 const PRESETS = {
   3: can => [...can].sort(() => Math.random() - 0.5).slice(0, 3), 5: can => [...can].sort(() => Math.random() - 0.5).slice(0, 5),
-  classic: can => can.filter(g => CLASSICS.includes(g.id)), nocam: can => can.filter(g => g.id !== 'duendes'), all: can => can,
+  fav: can => can.filter(g => favs.includes(g.id)), classic: can => can.filter(g => CLASSICS.includes(g.id)), nocam: can => can.filter(g => g.id !== 'duendes'), all: can => can,
 };
 $('party').onclick = () => {
-  const can = games.filter(g => !missing(g)), chosen = () => can.filter(g => !partyOff.has(g.id));
+  const can = byFavorite(games, favs).filter(g => !missing(g)), chosen = () => can.filter(g => !partyOff.has(g.id));
   $('partyBox').style.display = 'flex';
-  $('partyCard').innerHTML = `<h1>Modo fiesta</h1><p>Se juegan seguidos, en orden aleatorio. Gana quien más puntos junte. Quitad los que no os apetezcan.</p><div class="pmode" id="pMode"><span>Bingo, Serpientes, Flota y Stop:</span><button type="button" data-m="solo">👤 Cada cual para sí</button><button type="button" data-m="equipos">👥 Por equipos</button><button type="button" data-m="mix">🔀 Alternando</button></div><div class="presets"><button type="button" data-pre="3">⚡ Rápida (3)</button><button type="button" data-pre="5">🎄 Normal (5)</button><button type="button" data-pre="classic">🎲 Clásicos</button><button type="button" data-pre="nocam">📱 Sin cámara</button><button type="button" data-pre="all">✨ Todos</button></div><div id="partyPick">${can.map(g => `<button data-g="${g.id}">${esc(g.name)}</button>`).join('')}</div><div class="actions"><button class="btn big" id="pBegin"></button><button class="btn big ghost" id="pBack">Volver</button></div>`;
+  $('partyCard').innerHTML = `<h1>Modo fiesta</h1><p>Se juegan seguidos, en orden aleatorio. Gana quien más puntos junte. Quitad los que no os apetezcan.</p><div class="pmode" id="pMode"><span>Modo:</span>${Object.entries(PARTY_MODES).map(([k, n]) => `<button type="button" data-m="${k}">${n}</button>`).join('')}</div><div class="pmode" id="pSize"><span>Partidas:</span>${Object.entries(PARTY_SIZES).map(([k, n]) => `<button type="button" data-m="${k}">${n}</button>`).join('')}</div><div class="presets"><button type="button" data-pre="fav">⭐ Favoritos</button><button type="button" data-pre="3">⚡ Rápida (3)</button><button type="button" data-pre="5">🎄 Normal (5)</button><button type="button" data-pre="classic">🎲 Clásicos</button><button type="button" data-pre="nocam">📱 Sin cámara</button><button type="button" data-pre="all">✨ Todos</button></div><div id="partyPick">${can.map(g => `<button data-g="${g.id}">${esc(g.name)}</button>`).join('')}</div><div class="actions"><button class="btn big" id="pBegin"></button><button class="btn big ghost" id="pBack">Volver</button></div>`;
   const mark = () => { $('partyPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', !partyOff.has(b.dataset.g))); const n = chosen().length; $('pBegin').disabled = !n; $('pBegin').textContent = `Empezar con ${n} ${n === 1 ? 'juego' : 'juegos'}`; };
   $('partyCard').querySelectorAll('.presets button').forEach(b => {
     b.onclick = () => {
@@ -310,8 +325,9 @@ $('party').onclick = () => {
     };
   });
   $('partyPick').querySelectorAll('button').forEach(b => { b.onclick = () => { partyOff.has(b.dataset.g) ? partyOff.delete(b.dataset.g) : partyOff.add(b.dataset.g); mark(); }; }); mark();
-  const modeNow = () => $('pMode').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === partyMode)); modeNow(); $('pMode').hidden = !can.some(g => g.modes);
+  const modeNow = () => [['pMode', partyMode], ['pSize', partySize]].forEach(([id, v]) => $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === v))); modeNow();
   $('pMode').querySelectorAll('button').forEach(b => { b.onclick = () => { partyMode = b.dataset.m; modeNow(); }; });
+  $('pSize').querySelectorAll('button').forEach(b => { b.onclick = () => { partySize = b.dataset.m; modeNow(); }; });
   $('pBack').onclick = () => { $('partyBox').style.display = 'none'; };
   $('pBegin').onclick = () => startParty(chosen().map(g => g.id));
   $('pBegin').focus();
@@ -335,11 +351,11 @@ function nextInParty() {
     partyEnd = { best: best.map(e => e.name), list: all.sort((a, b) => b.points - a.points).slice(0, 12).map(e => [e.name, e.points]) };
     Sound.partyWin(); party = null; saveParty(); if (MINI) $('partyBox').style.display = 'none'; $('pEnd').onclick = () => { $('partyBox').style.display = 'none'; sendPanel(); }; $('pEnd').focus(); sendPanel(); return;
   }
-  const choice = !g.modes ? undefined : partyMode === 'mix' ? (party.flip ? 'solo' : 'equipos') : partyMode;
+  const mode = !bothTeams() ? 'solo' : partyMode === 'mix' ? (party.flip ? 'solo' : 'equipos') : partyMode === 'auto' ? g.mode : partyMode;
   let left = PARTY_WAIT, paused = false; party.now = g.id; saveParty();
-  $('partyCard').innerHTML = `<p class="pnum">Modo fiesta · Juego ${n} de ${party.total}</p><h1>${esc(g.name)}${choice ? `<small class="pm">${choice === 'equipos' ? '👥 Por equipos' : '👤 Cada cual para sí'}</small>` : ''}</h1>${table}<ul>${g.instructions.map(t => `<li>${esc(t)}</li>`).join('')}</ul><div class="actions"><button class="btn big" id="pGo"></button><button class="btn big ghost" id="pPause">Pausar</button><button class="btn big ghost" id="pSkip">Saltar</button><button class="btn big ghost" id="pStop">Terminar</button></div>`;
+  $('partyCard').innerHTML = `<p class="pnum">Modo fiesta · Juego ${n} de ${party.total}</p><h1>${esc(g.name)}<small class="pm">${MODE_NAMES[mode]}</small></h1>${table}<ul>${gameRules(g, mode).map(t => `<li>${esc(t)}</li>`).join('')}</ul><div class="actions"><button class="btn big" id="pGo"></button><button class="btn big ghost" id="pPause">Pausar</button><button class="btn big ghost" id="pSkip">Saltar</button><button class="btn big ghost" id="pStop">Terminar</button></div>`;
   const label = () => { $('pGo').textContent = paused ? 'Empezar ahora' : `Empezar (${left})`; $('pPause').textContent = paused ? 'Seguir cuenta' : 'Pausar'; }; label();
-  const go = () => { clearInterval(partyTimer); $('partyBox').style.display = 'none'; party.queue.shift(); party.now = ''; party.startedAt = Date.now(); if (choice) party.flip = !party.flip; saveParty(); socket.emit('host:start', g.id, choice ? { choice } : undefined); };
+  const go = () => { clearInterval(partyTimer); $('partyBox').style.display = 'none'; party.queue.shift(); party.now = ''; party.startedAt = Date.now(); party.flip = !party.flip; saveParty(); socket.emit('host:start', g.id, partyOptions(g, mode, partySize)); };
   $('pGo').onclick = go;
   $('pPause').onclick = () => { paused = !paused; party.paused = paused; label(); sendPanel(); };
   party.paused = false; sendPanel();
@@ -355,7 +371,7 @@ function sendPanel() {
   const g = party && games.find(q => q.id === party.now);
   const panel = lobby.playing || Stage.view ? { view: 'game', party: !!party }
     : g ? { view: 'next', name: g.name, n: party.total - party.queue.length + 1, total: party.total, paused: !!party.paused }
-    : { view: 'lobby', end: partyEnd, bots: lobby.players.filter(p => p.bot).length, noTv: !!lobby.noTv, party: lobby.players.length > 1, games: games.map(q => ({ id: q.id, name: q.name, why: missing(q), label: q.choiceLabel, choices: q.choices, last: lastChoice[q.id] })) };
+    : { view: 'lobby', end: partyEnd, bots: lobby.players.filter(p => p.bot).length, noTv: !!lobby.noTv, party: lobby.players.length > 1, both: bothTeams(), favs, games: byFavorite(games, favs).map(q => ({ id: q.id, name: q.name, why: missing(q), choiceLabel: q.choiceLabel, choices: q.choices, mode: q.mode, time: q.time, rounds: q.rounds, last: lastOpts[q.id] })) };
   const text = JSON.stringify(panel); if (text === panelSent) return;
   panelSent = text; socket.emit('host:panel', panel);
 }
@@ -364,15 +380,16 @@ socket.on('remote', d => {
   if (d.do === 'quit' && lobby?.noTv) return void socket.emit('host:stop');
   if (!lobby || lobby.playing) return;
   if (party) { const b = { go: 'pGo', pause: 'pPause', skip: 'pSkip', stop: 'pStop' }[d.do]; if (b && party.now) $(b).click(); return; }
+  if (d.do === 'fav') return void socket.emit('host:fav', d.game);
   if (d.do === 'play') {
     const g = games.find(q => q.id === d.game); if (!g || missing(g)) return;
-    const choice = g.choices && (g.choices.find(c => c.id === d.choice) || g.choices[0]).id;
-    lastChoice[g.id] = choice; closeHelp(); $('partyBox').style.display = 'none'; socket.emit('host:start', g.id, { choice });
+    const o = optionsOf(g, d.opts || {}, bothTeams()); remember(g.id, o);
+    closeHelp(); $('partyBox').style.display = 'none'; socket.emit('host:start', g.id, o);
   } else if (d.do === 'bots') socket.emit('host:bots');
   else if (d.do === 'nobots') socket.emit('host:clearbots');
   else if (d.do === 'party' && Object.hasOwn(PRESETS, d.size)) {
     const list = PRESETS[d.size](games.filter(q => !missing(q))); if (!list.length) return;
-    closeHelp(); startParty(list.map(q => q.id), ['solo', 'equipos', 'mix'].includes(d.mode) ? d.mode : 'solo');
+    closeHelp(); startParty(list.map(q => q.id), Object.hasOwn(PARTY_MODES, d.mode) ? d.mode : 'auto', Object.hasOwn(PARTY_SIZES, d.len) ? d.len : 'normal');
   }
 });
 
@@ -410,13 +427,13 @@ socket.on('game:over', s => {
   if (!Stage.view) return;
   Stage.view.over(s); Sound.music(false);
   if ('lag' in s) return; // ajuste de la tele: lleva su propio cartel
-  if (party) for (const e of s.podium) { const o = party.points.get(e.id) || { points: 0 }; party.points.set(e.id, { name: e.name, look: e.look, color: e.color, points: o.points + e.points }); saveParty(); }
+  if (party && !s.partial) for (const e of s.podium) { const o = party.points.get(e.id) || { points: 0 }; party.points.set(e.id, { name: e.name, look: e.look, color: e.color, points: o.points + e.points }); saveParty(); }
   clearTimeout(overTimer);
   overTimer = setTimeout(() => {
     Sound.win();
-    const champs = s.podium.filter(e => e.won), names = champs.map(e => esc(e.name)).join(' y '), all = s.podium.length > 1 && champs.length === s.podium.length;
+    const champs = s.podium.filter(e => (s.free ? e.won : false)), names = champs.map(e => esc(e.name)).join(' y '), all = s.podium.length > 1 && champs.length === s.podium.length;
     const title = s.free ? (champs.length && !all ? (champs.length > 1 ? `¡Empate: ${names}!` : `¡Gana ${names}!`) : '¡Empate!') : s.winner === null ? '¡Empate!' : `¡Gana el equipo ${TEAM[s.winner].name}!`;
-    overlay(`<div class="result pop" style="--c:${s.winner === null ? 'var(--gold)' : TEAM[s.winner].main}"><h1 class="${title.length > 26 ? 'long' : ''}">${title}</h1>${s.note ? `<p>${s.plainNote ? '' : 'Lo mejor: '}${esc(s.note)}</p>` : ''}<div class="podium">${s.podium.slice(0, 12).map(e => `<span>${medal(e.place)}${avatarImg(e)}${esc(e.name)}<b>+${e.points}</b></span>`).join('')}</div><small>${s.counts ? 'Puntos para el ranking general' : 'No suma al ranking general: hacen falta dos personas'}</small></div>`);
+    overlay(`<div class="result pop" style="--c:${s.winner === null ? 'var(--gold)' : TEAM[s.winner].main}"><h1 class="${title.length > 26 ? 'long' : ''}">${title}</h1>${matchText(s) ? `<p class="match">${matchText(s)}</p>` : ''}${s.note && !(s.match && !s.partial) ? `<p>${s.plainNote ? '' : 'Lo mejor: '}${esc(s.note)}</p>` : ''}${sidesHtml(s)}<div class="podium ${s.podium.length > 8 ? 'many' : ''}">${s.podium.slice(0, 16).map(e => `<span class="${e.team === undefined ? '' : 'in' + e.team}">${medal(e.place)}${avatarImg(e)}<i>${esc(e.name)}</i><b>${s.partial ? e.total : e.pts}</b>${s.partial ? (e.pts && e.pts !== e.total ? `<small>+${e.pts}</small>` : '') : s.counts ? `<small>+${e.points} 🏅</small>` : ''}</span>`).join('')}</div><small>${s.partial ? 'Puntos de cada persona hasta ahora. Enseguida, la siguiente.' : s.counts ? 'Puntos de cada persona en este juego. Con 🏅, lo que suma al ranking general.' : 'Puntos de cada persona. No suman al ranking general: hacen falta dos personas.'}</small></div>`);
   }, 1100);
 });
 $('exit').onclick = askQuit;

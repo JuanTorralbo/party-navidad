@@ -85,7 +85,7 @@ class Fireplace {
     this.heat = ease(this.heat, this.out ? 0 : 1, dt, this.out ? 3500 : 300);
     const L = Math.max(0, this.shown), power = (0.28 + 0.72 * L) * (1 - 0.35 * this.kick);
     if (!this.out) {
-      this.debt += s * (70 + 130 * L);
+      this.debt += s * (70 + 130 * L) * (this.rich ?? 1);
       for (; this.debt >= 1; this.debt--) {
         const u = (Math.random() + Math.random() - 1), w = ow * (0.12 + 0.24 * L);
         this.fire.push({ x: cx + u * w, y: baseY + oh * 0.03, vy: -oh * (0.7 + Math.random() * 0.75) * power * (1 - 0.55 * Math.abs(u)), r: ow * (0.075 + Math.random() * 0.06) * (0.45 + 0.6 * L), life: 1, decay: 1.15 + Math.random() * 0.8, p: Math.random() * TAU });
@@ -272,26 +272,26 @@ class Fireplace {
 }
 
 class FlameView {
-  constructor() { this.fires = [new Fireplace(0), new Fireplace(1)]; this.taps = [0, 0]; this.bar = [1, 1]; }
-  resize(W, H, k) {
-    this.W = W; this.H = H; this.k = k;
-    this.fires.forEach(f => f.resize(W / 2, H, k));
+  resize(W, H, k) { this.W = W; this.H = H; this.k = k; if (this.fires) this.build(); }
+  // Una chimenea por equipo o, si cada cual va para sí, una por persona en cuadrícula.
+  build() {
+    const { W, H, k } = this, n = this.fires.length, cols = n <= 3 ? n : n <= 8 ? Math.ceil(n / 2) : Math.ceil(n / 3), rows = Math.ceil(n / cols), w = W / cols, h = H / rows;
+    this.cells = this.fires.map((f, i) => { const row = i / cols | 0, inRow = Math.min(cols, n - row * cols); return { x: (W - inRow * w) / 2 + (i % cols) * w, y: row * h }; }); this.cw = w; this.ch = h;
+    this.fires.forEach(f => { f.rich = n > 4 ? 0.45 : 1; f.resize(w, h, k); });
     // Gradientes del HUD en caché (evita crear 4 gradientes en cada fotograma)
-    const w = W / 2, u = H / 1080, bw = w * 0.66, bh = 34 * u;
-    this.hudShade = layer(w, 210 * u, k, x => {
-      const g = x.createLinearGradient(0, 0, 0, 210 * u); g.addColorStop(0, 'rgba(8,4,6,.75)'); g.addColorStop(1, 'rgba(8,4,6,0)');
-      x.fillStyle = g; x.fillRect(0, 0, w, 210 * u);
-    });
-    this.barFill = layer(bw, bh, k, x => {
-      const fill = x.createLinearGradient(0, 0, bw, 0); fill.addColorStop(0, '#ff5a1f'); fill.addColorStop(1, '#ffd34d');
-      x.fillStyle = fill; x.fillRect(0, 0, bw, bh);
-    });
+    const u = this.u = Math.min(h / 1080 * (rows === 1 ? 1 : rows === 2 ? 1.5 : 1.9), w / (n > 2 ? 620 : 900)), bw = this.bw = w * (n > 2 ? 0.8 : 0.66), bh = 34 * u;
+    this.hudShade = layer(w, 210 * u, k, x => { const g = x.createLinearGradient(0, 0, 0, 210 * u); g.addColorStop(0, 'rgba(8,4,6,.75)'); g.addColorStop(1, 'rgba(8,4,6,0)'); x.fillStyle = g; x.fillRect(0, 0, w, 210 * u); });
+    this.barFill = layer(bw, bh, k, x => { const fill = x.createLinearGradient(0, 0, bw, 0); fill.addColorStop(0, '#ff5a1f'); fill.addColorStop(1, '#ffd34d'); x.fillStyle = fill; x.fillRect(0, 0, bw, bh); });
   }
-  start(s) { this.gusts = s.gusts || []; this.gustOn = null; this.done = false; this.fires.forEach(f => f.reset()); this.taps = s.teams.map(t => t.taps); this.state(s); }
+  start(s) {
+    this.gusts = s.gusts || []; this.gustOn = null; this.done = false; this.owners = s.owners;
+    this.fires = s.teams.map((_, i) => new Fireplace(s.owners ? s.owners.find(o => o.fire === i)?.team ?? i % 2 : i)); if (this.W) this.build();
+    this.taps = s.teams.map(t => t.taps); this.state(s);
+  }
   state(s) {
     s.teams.forEach((t, i) => {
       const n = t.taps - this.taps[i]; this.taps[i] = t.taps;
-      if (n > 0) { this.fires[i].hit(n); Sound.hiss(); }
+      if (n > 0) { this.fires[i].hit(n); if (this.fires.length <= 4 || Math.random() < 0.3) Sound.hiss(); }
       if (t.life <= 0 && this.fires[i].life > 0) Sound.fizzle();
       this.fires[i].setLife(t.life);
     });
@@ -299,13 +299,14 @@ class FlameView {
   event() {}
   over(s) { this.state(s); this.done = true; }
   frame(x, dt) {
-    const { W, H } = this;
+    const { W, H } = this; x.fillStyle = '#120a08'; x.fillRect(0, 0, W, H);
     this.fires.forEach((f, i) => {
       f.step(dt);
-      x.save(); x.beginPath(); x.rect(i * W / 2, 0, W / 2, H); x.clip(); x.translate(i * W / 2, 0);
+      const c = this.cells[i]; x.save(); x.beginPath(); x.rect(c.x, c.y, this.cw, this.ch); x.clip(); x.translate(c.x, c.y);
       f.draw(x); this.hud(x, f, i); x.restore();
     });
-    x.fillStyle = '#1a0e0a'; x.fillRect(W / 2 - 5, 0, 10, H); x.fillStyle = '#c99a3f'; x.fillRect(W / 2 - 1.5, 0, 3, H);
+    x.strokeStyle = '#1a0e0a'; x.lineWidth = 10; for (const c of this.cells) x.strokeRect(c.x, c.y, this.cw, this.ch);
+    x.strokeStyle = '#c99a3f'; x.lineWidth = 3; for (const c of this.cells) x.strokeRect(c.x, c.y, this.cw, this.ch);
     if (!this.done) this.gust(x);
   }
   // Agua (doble) y viento (¡quietos!): el mismo aviso a la vez en los dos lados.
@@ -328,11 +329,11 @@ class FlameView {
     outlined(x, on ? (wind ? '¡VIENTO! ¡QUIETOS!' : '¡AGUA! VALE DOBLE') : (wind ? 'Viene viento…' : 'Llega el agua…'), W / 2, H * 0.3, size, wind ? '#ffb09a' : '#a9dcff');
   }
   hud(x, f, i) {
-    const w = this.W / 2, u = this.H / 1080, bw = w * 0.66, bh = 34 * u, bx = (w - bw) / 2, by = 92 * u, life = clamp(f.shown);
+    const w = this.cw, u = this.u, bw = this.bw, top = this.fires.length > 2 && this.cells[i].y === 0 ? 46 * this.H / 1080 : 0, own = this.owners?.find(o => o.fire === i), tone = own ? runnerColor(own.color) : TEAM[i].main, bh = 34 * u, bx = (w - bw) / 2, by = 92 * u + top, life = clamp(f.shown);
     x.drawImage(this.hudShade, 0, 0, w, 210 * u);
     x.textBaseline = 'middle'; x.fillStyle = '#fff'; x.font = `800 ${44 * u}px ui-rounded,system-ui,sans-serif`;
-    x.textAlign = 'left'; x.fillText(`Equipo ${TEAM[i].name}`, bx, 54 * u);
-    x.textAlign = 'right'; x.fillStyle = f.out ? '#ffd166' : '#fff'; x.fillText(f.out ? '¡APAGADA!' : `${Math.ceil(clamp(f.life) * 100)}%`, bx + bw, 54 * u);
+    x.textAlign = 'left'; fitText(x, own ? own.name : this.owners ? '—' : `Equipo ${TEAM[i].name}`, bx, 54 * u + top, bw * 0.68, 44 * u, 800, 'left');
+    x.font = `800 ${44 * u}px ui-rounded,system-ui,sans-serif`; x.textBaseline = 'middle'; x.textAlign = 'right'; x.fillStyle = f.out ? '#ffd166' : '#fff'; x.fillText(f.out ? '¡APAGADA!' : `${Math.ceil(clamp(f.life) * 100)}%`, bx + bw, 54 * u + top);
     x.fillStyle = 'rgba(0,0,0,.6)'; x.beginPath(); x.roundRect(bx, by, bw, bh, bh / 2); x.fill();
     if (life > 0.002) {
       const len = Math.max(bh - 8 * u, (bw - 8 * u) * life);
@@ -340,6 +341,6 @@ class FlameView {
       x.drawImage(this.barFill, bx, by, bw, bh); x.restore();
       x.globalAlpha = f.kick * 0.9; stamp(x, FOAM_SPRITE, bx + 4 * u + len, by + bh / 2, bh * 0.75); x.globalAlpha = 1; // brillo en la punta con cada toque
     }
-    x.strokeStyle = f.out ? '#ffd166' : TEAM[i].main; x.lineWidth = 3 * u; x.beginPath(); x.roundRect(bx, by, bw, bh, bh / 2); x.stroke();
+    x.strokeStyle = f.out ? '#ffd166' : tone; x.lineWidth = 3 * u; x.beginPath(); x.roundRect(bx, by, bw, bh, bh / 2); x.stroke();
   }
 }

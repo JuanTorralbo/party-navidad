@@ -1,18 +1,19 @@
 // EL IMPOSTOR: todos reciben la misma palabra menos el impostor, que solo sabe la categoría. Por turnos
 // se dice una pista en voz alta (se puede escribir para que quede en la tele), se debate y se vota.
 // Si pillan al impostor, aún puede ganar puntos acertando la palabra. Cada cual juega para sí.
-const { now, pick, shuffle, roster, createMatch, plural } = require('./util');
+const { now, pick, shuffle, roster, createMatch, plural, byTeams } = require('./util');
 const { check } = require('./dibuja');
 const PACKS = require('./impostor-palabras');
 
-const ROUNDS = 3, TWO_FROM = 7;   // con 7 o más personas hay dos impostores
-const LOOK_MS = 18000, CLUE_MS = 25000, LAST_MS = 25000, REVEAL_MS = 6800, SCORE_MS = 8000;
+const TWO_FROM = 7;   // con 7 o más personas hay dos impostores
+const LOOK_MS = 18000, LAST_MS = 25000, REVEAL_MS = 6800, SCORE_MS = 8000;
 const voteTime = n => 45000 + n * 2500;
 const POINTS = { vote: 100, all: 100, escape: 300, guess: 150 };
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 
 const meta = {
-  id: 'impostor', name: 'El impostor', emoji: '🕵️', minPlayers: 3, patient: true, maxPlayers: 16, free: true,
+  id: 'impostor', name: 'El impostor', emoji: '🕵️', minPlayers: 3, patient: true, maxPlayers: 16, free: true, dots: true, mode: 'solo',
+  time: { label: 'Tiempo para cada pista', def: 25, list: [[15, '15 s'], [25, '25 s'], [40, '40 s'], [60, '1 min']], short: 'Pista' }, rounds: { label: '¿Cuántas rondas?', def: 3, list: [1, 2, 3, 5, 7, 10], short: 'Rondas' },
   description: 'Todos saben la palabra menos uno. Descubridlo por sus pistas.',
   instructions: [
     '🤫 Mira tu móvil sin que nadie lo vea: ahí está la palabra secreta. Al impostor no le sale.',
@@ -25,7 +26,8 @@ const meta = {
   choices: [{ id: 'mezcla', name: 'Mezcla de todo' }, ...Object.entries(PACKS).map(([id, p]) => ({ id, name: p.name }))],
 };
 
-function create(room, io, opts) {
+function create(room, io, opts = {}) {
+  const ROUNDS = opts.rounds || 3, CLUE_MS = (opts.time || 25) * 1000, teams = byTeams(room, opts);
   const m = createMatch(io), packs = PACKS[opts?.choice] ? [opts.choice] : Object.keys(PACKS);
   const people = new Map(shuffle(roster(room)).map(p => [p.id, { ...p, points: 0, gained: 0, spy: 0, caughtSpies: 0, fooled: 0 }]));
   const list = () => [...people.values()];
@@ -169,7 +171,7 @@ function create(room, io, opts) {
   function end() {
     const fox = list().filter(p => p.fooled).sort((a, b) => b.fooled - a.fooled)[0], nose = list().sort((a, b) => b.caughtSpies - a.caughtSpies)[0];
     m.phase = 'done';
-    m.finish(null, { free: true, people, scoreOf: p => p.points, host: hostState(), note: fox ? `${fox.name}, que engañó a todos` : nose?.caughtSpies ? `${nose.name}, con ${plural(nose.caughtSpies, 'impostor descubierto', 'impostores descubiertos')}` : '', noteFor: id => `${people.get(id).points} puntos` });
+    m.finish(undefined, { teams, people, scoreOf: p => p.points, host: hostState(), note: fox ? `${fox.name}, que engañó a todos` : nose?.caughtSpies ? `${nose.name}, con ${plural(nose.caughtSpies, 'impostor descubierto', 'impostores descubiertos')}` : '', noteFor: id => `${people.get(id).points} puntos` });
   }
 
   return {

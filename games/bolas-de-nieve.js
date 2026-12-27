@@ -1,12 +1,12 @@
 // GUERRA DE BOLAS DE NIEVE: arrastra como un tirachinas para apuntar y suelta para lanzar. Mientras
 // apuntas asomas por encima del muro y te pueden dar; agachado eres intocable.
 // Las bolas siguen una parábola exacta: la tele la dibuja sola a partir de la hora de lanzamiento.
-const { now, clamp, pick, coalesce, roster, createMatch, leader, plural } = require('./util');
+const { now, clamp, pick, coalesce, roster, createMatch, leader, plural, byTeams, evenSides } = require('./util');
 
 const W = 26;              // metros de campo
 const G = 14;              // gravedad
 const HAND = 1.9;          // altura desde la que sale la bola
-const DURATION_MS = 60000, SUDDEN_MS = 20000;
+const SUDDEN_MS = 20000;
 const RELOAD_MS = 550, EXPOSED_MS = 380, FREEZE_MS = 1900, SAFE_MS = 900;
 const REACH = 0.85;        // y lo que se adelanta la mano
 const FORT = { back: 0.7, front: 0.8, h: 1.3 }; // muro de nieve de cada jugador (front = hacia el centro)
@@ -15,7 +15,8 @@ const GIANT_AT = 4;        // entre bolazos dados y recibidos, los que dan una b
 const STEP_MS = 8, HIT = 10;
 
 const meta = {
-  id: 'bolas-de-nieve', name: 'Guerra de bolas de nieve', emoji: '❄️', minPlayers: 2,
+  id: 'bolas-de-nieve', name: 'Guerra de bolas de nieve', emoji: '❄️', minPlayers: 2, mode: 'equipos',
+  time: { label: 'Duración', def: 60, list: [[30, '30 s'], [60, '1 min'], [90, '1 min y medio'], [120, '2 min'], [180, '3 min']] }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'Apunta con el móvil como un tirachinas, lanza y agáchate a tiempo.',
   instructions: [
     '👆 Pon el dedo en el móvil y arrastra hacia atrás, como un tirachinas.',
@@ -29,18 +30,18 @@ const meta = {
 
 const speedOf = p => 8 + 14 * p;
 
-function create(room, io) {
-  const m = createMatch(io);
+function create(room, io, opts = {}) {
+  const m = createMatch(io), teams = byTeams(room, opts), DURATION_MS = (opts.time || 60) * 1000;
   const people = new Map();
   const count = [0, 0], slots = [0, 0];
-  const all = roster(room);
+  const all = teams ? roster(room) : evenSides(roster(room)); // cada cual para sí: dos trincheras parejas, pero los puntos son de cada uno
   all.forEach(p => count[p.team]++);
   for (const p of all) {
     const i = slots[p.team]++, n = count[p.team], gap = Math.min(2.7, 8.2 / Math.max(1, n)), x = 0.6 + (i + 0.5) * gap + (3 - Math.min(3, n)) * 0.7;
-    people.set(p.id, { ...p, x: p.team ? W - x : x, up: false, a: p.team ? Math.PI - 0.7 : 0.7, p: 0, reloadAt: 0, downAt: Infinity, frozenUntil: 0, safeUntil: 0, hits: 0, thrown: 0, taken: 0, charge: 0, giant: false });
+    people.set(p.id, { ...p, x: p.team ? W - x : x, up: false, a: p.team ? Math.PI - 0.7 : 0.7, p: 0, reloadAt: 0, downAt: Infinity, frozenUntil: 0, safeUntil: 0, points: 0, hits: 0, thrown: 0, taken: 0, charge: 0, giant: false });
   }
   // Con equipos desiguales, cada acierto del equipo pequeño vale más.
-  const worth = [0, 1].map(t => Math.round(HIT * Math.max(...count) / Math.max(1, count[t])));
+  const worth = [0, 1].map(t => (!teams ? HIT : Math.round(HIT * Math.max(...count) / Math.max(1, count[t]))));
   const scores = [0, 0], balls = new Map();
   let endAt = m.startAt + DURATION_MS, sudden = false, nextBall = 1;
   const sleighs = []; // pasadas del trineo: { t0, dir }
@@ -48,7 +49,7 @@ function create(room, io) {
 
   const list = () => [...people.values()];
   const aims = () => Object.fromEntries(list().map(p => [p.id, [p.up ? 1 : 0, +p.a.toFixed(3), +p.p.toFixed(3)]]));
-  const state = () => ({ phase: m.phase, scores, endAt, sudden, aims: aims() });
+  const state = () => ({ phase: m.phase, scores: teams ? scores : null, points: teams ? null : list().map(p => [p.id, p.points]), endAt, sudden, aims: aims() });
   const hostState = () => ({
     id: meta.id, startAt: m.startAt, width: W, g: G, hand: HAND, reach: REACH, fort: FORT, worth, sleigh: SLEIGH, sleighs,
     people: list().map(({ id, name, team, look, color, x, frozenUntil, giant }) => ({ id, name, team, look, color, x, frozenUntil, giant })), ...state(),
@@ -57,7 +58,7 @@ function create(room, io) {
   const toBoth = (p, ev) => { io.toHost('game:event', { ...ev, id: p.id }); io.toPlayer(p.id, 'game:event', ev); };
 
   io.toHost('game:start', hostState());
-  for (const p of list()) io.toPlayer(p.id, 'game:start', { id: meta.id, startAt: m.startAt, instructions: meta.instructions, endAt });
+  for (const p of list()) io.toPlayer(p.id, 'game:start', { id: meta.id, startAt: m.startAt, instructions: meta.instructions, endAt, side: p.team });
   m.after(m.startAt - now(), () => {
     m.phase = 'playing'; push.flush();
     m.every(STEP_MS, step);
@@ -129,23 +130,23 @@ function create(room, io) {
 
   function point(p, team, points, how) {
     scores[team] += points;
-    if (p) { p.hits++; toBoth(p, { type: 'score', points, how }); }
+    if (p) { p.hits++; p.points += points; toBoth(p, { type: 'score', points, how }); }
     push();
     if (sudden) finish();
   }
 
   function timeUp() {
-    if (scores[0] === scores[1] && !sudden) { // empate: el siguiente acierto gana
+    if (teams && scores[0] === scores[1] && !sudden) { // empate: el siguiente acierto gana
       sudden = true; endAt = now() + SUDDEN_MS; push.flush();
       io.toHost('game:event', { type: 'sudden' }); io.toPlayers('game:event', { type: 'sudden' });
       return;
     }
     finish();
   }
-  function finish(winner = leader(scores)) {
+  function finish(winner = teams ? leader(scores) : null) {
     push.cancel();
     const best = list().sort((a, b) => b.hits - a.hits || a.taken - b.taken)[0];
-    m.finish(winner, { host: state(), people, scoreOf: p => p.hits * 10 - Math.min(9, p.taken), note: best?.hits ? `${best.name}, con ${plural(best.hits, 'acierto', 'aciertos')}` : '', noteFor: id => { const p = people.get(id); return `${plural(p.hits, 'acierto', 'aciertos')} de ${plural(p.thrown, 'bola', 'bolas')}`; } });
+    m.finish(winner, { teams, sides: teams && scores, host: state(), people, scoreOf: p => p.points * 10 - Math.min(9, p.taken), ptsOf: p => p.points, note: best?.hits ? `${best.name}, con ${plural(best.hits, 'acierto', 'aciertos')}` : '', noteFor: id => { const p = people.get(id); return `${plural(p.hits, 'acierto', 'aciertos')} de ${plural(p.thrown, 'bola', 'bolas')}`; } });
   }
 
   // Bots: se agachan, asoman, apuntan con algo de error y lanzan.
@@ -173,13 +174,13 @@ function create(room, io) {
       else if (data?.type === 'duck') duck(p);
     },
     hostState,
-    playerState: id => people.has(id) && m.phase !== 'finished' ? { id: meta.id, startAt: m.startAt, instructions: meta.instructions, endAt, giant: people.get(id).giant } : null,
+    playerState: id => people.has(id) && m.phase !== 'finished' ? { id: meta.id, startAt: m.startAt, instructions: meta.instructions, endAt, side: people.get(id).team, giant: people.get(id).giant } : null,
     leave(id) {
       const p = people.get(id);
       if (!p || m.phase === 'finished') return;
       people.delete(id);
       io.toHost('game:event', { type: 'leave', id });
-      if (!list().some(o => o.team === p.team)) finish(1 - p.team);
+      if (!list().some(o => o.team === p.team)) finish(teams ? 1 - p.team : null);
     },
     stop() { push.cancel(); m.stop(); },
   };

@@ -1,11 +1,11 @@
-// UN, DOS, TRES... ¡PAPÁ NOEL!: mantén pulsado para andar hacia el árbol mientras Papá Noel está de
+// GALLINITA CIEGA (el «un, dos, tres» de siempre, con Papá Noel): mantén pulsado para andar hacia el árbol mientras Papá Noel está de
 // espaldas. Si se gira y te mueves, retrocedes. Gana el equipo que antes reúne a todos.
 // Los giros se deciden con antelación y se mandan a la tele con su hora exacta, así que se ven a
 // tiempo. Soltar cuenta a la hora en que levantas el dedo.
-const { now, clamp, coalesce, graceOf, stampOf, roster, createMatch, mean, leader, plural } = require('./util');
+const { now, clamp, coalesce, graceOf, stampOf, roster, createMatch, mean, leader, plural, byTeams } = require('./util');
 
 const WALK_MS = 12500;     // tiempo andando para llegar al árbol
-const LIMIT_MS = 90000;
+const TAIL_MS = 15000;     // cada cual para sí: tras llegar el primero, lo que se espera a los demás
 const TURN_MS = 420;       // lo que tarda en girarse: es el aviso
 const FAKE_MS = 560;       // lo que dura un amago
 const REACT_MS = 140;      // margen humano tras girarse
@@ -13,7 +13,8 @@ const PENALTY = 0.2;       // lo que retrocedes si te pillan
 const STEP_MS = 16, PUSH_MS = 100;
 
 const meta = {
-  id: 'papa-noel', name: 'Un, dos, tres… ¡Papá Noel!', emoji: '🎅', minPlayers: 2,
+  id: 'papa-noel', name: 'Gallinita ciega', emoji: '🎅', minPlayers: 2, mode: 'equipos',
+  time: { label: 'Tiempo máximo', def: 90, list: [[45, '45 s'], [60, '1 min'], [90, '1 min y medio'], [120, '2 min'], [180, '3 min']], short: 'Como mucho' }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'Avanza cuando no mira y quédate quieto cuando se gira.',
   instructions: [
     '👆 Mantén el dedo en el móvil para andar hacia el árbol.',
@@ -22,12 +23,19 @@ const meta = {
     '😏 ¡Ojo! A veces amaga y no se gira del todo.',
     '🎁 Gana el equipo que antes consiga que lleguen todos.',
   ],
+  rules: { solo: [
+    '👆 Mantén el dedo en el móvil para andar hacia el árbol.',
+    '🎅 Papá Noel está de espaldas contando: «Un, dos, tres…».',
+    '🛑 Cuando se gire, ¡suelta! Si te pilla moviéndote, retrocedes.',
+    '😏 ¡Ojo! A veces amaga y no se gira del todo.',
+    '🎁 Gana quien llegue antes. A los demás les quedan 15 segundos para llegar.',
+  ] },
 };
 
-function create(room, io) {
-  const m = createMatch(io);
+function create(room, io, opts = {}) {
+  const m = createMatch(io), teams = byTeams(room, opts), LIMIT_MS = (opts.time || 90) * 1000;
   const people = new Map(roster(room).map(p => [p.id, { ...p, pos: 0, on: false, stunUntil: 0, done: false, caught: 0 }]));
-  const endAt = m.startAt + LIMIT_MS;
+  let endAt = m.startAt + LIMIT_MS;
   let cycle = plan(m.startAt), last = 0, lastPush = 0;
 
   // { from: empieza a contar, turnAt: empieza a girarse, lookAt: ya mira, end: vuelve a darse la vuelta }
@@ -39,10 +47,10 @@ function create(room, io) {
   }
   const list = () => [...people.values()];
   const progress = () => [0, 1].map(t => mean(list().filter(p => p.team === t).map(p => p.pos)));
-  const state = () => ({ phase: m.phase, t: now(), cycle, people: list().map(p => [p.id, +p.pos.toFixed(4), p.on ? 1 : 0, p.done ? 1 : 0]) });
+  const state = () => ({ phase: m.phase, t: now(), endAt, cycle, people: list().map(p => [p.id, +p.pos.toFixed(4), p.on ? 1 : 0, p.done ? 1 : 0]) });
   const hostState = () => ({
     id: meta.id, startAt: m.startAt, endAt, walkMs: WALK_MS, turnMs: TURN_MS,
-    roster: list().map(({ id, name, team, look, color }) => ({ id, name, team, look, color })), ...state(),
+    teams, roster: list().map(({ id, name, team, look, color }) => ({ id, name, team, look, color })), ...state(),
   });
   const push = coalesce(() => { lastPush = now(); io.toHost('game:state', state()); }, 8);
 
@@ -71,7 +79,9 @@ function create(room, io) {
     if (p.done || p.pos < 1) return;
     p.done = true; p.on = false; p.doneAt = now();
     io.toHost('game:event', { type: 'arrive', id: p.id }); io.toPlayer(p.id, 'game:event', { type: 'arrive' });
-    if (list().filter(o => o.team === p.team).every(o => o.done)) finish(p.team);
+    if (teams) { if (list().filter(o => o.team === p.team).every(o => o.done)) finish(p.team); return; }
+    const left = list().filter(o => !o.done);
+    if (!left.length) finish(null); else endAt = Math.min(endAt, now() + (left.every(o => o.bot) ? 2500 : TAIL_MS));
   }
 
   function step() {
@@ -85,7 +95,7 @@ function create(room, io) {
       if (t < cycle.end && t > cycle.lookAt + REACT_MS + graceOf(room.players.get(p.id))) caught(p); else arrive(p);
       if (m.phase === 'finished') return;
     }
-    if (t >= endAt) return finish(leader(progress(), 0.005));
+    if (t >= endAt) return finish(teams ? leader(progress(), 0.005) : null);
     if (t - lastPush >= PUSH_MS) push();
   }
 
@@ -96,7 +106,7 @@ function create(room, io) {
     push.cancel();
     const best = list().filter(p => winner === null || p.team === winner).sort((a, b) => b.pos - a.pos || a.caught - b.caught)[0];
     const trips = n => (n ? `${plural(n, 'pillada', 'pilladas')}` : 'sin que le pillen');
-    m.finish(winner, { host: state(), people, scoreOf: p => (p.done ? 1000 + (endAt - p.doneAt) / 100 : p.pos * 900), note: best ? `${best.name}, ${trips(best.caught)}` : '', noteFor: id => { const p = people.get(id); return `${p.done ? 'Llegaste al árbol' : `Te quedaste al ${Math.round(p.pos * 100)} %`}. ${p.caught ? `Te han pillado ${plural(p.caught, 'vez', 'veces')}` : 'No te han pillado'}`; } });
+    m.finish(winner, { teams, sides: teams && progress().map(v => Math.round(v * 100)), unit: ' %', host: state(), people, scoreOf: p => (p.done ? 1000 + (m.startAt + LIMIT_MS - p.doneAt) / 10 : p.pos * 900), ptsOf: p => (p.done ? 100 + (m.startAt + LIMIT_MS - p.doneAt) / 1000 : p.pos * 90), note: best ? `${best.name}, ${trips(best.caught)}` : '', noteFor: id => { const p = people.get(id); return `${p.done ? 'Llegaste al árbol' : `Te quedaste al ${Math.round(p.pos * 100)} %`}. ${p.caught ? `Te han pillado ${plural(p.caught, 'vez', 'veces')}` : 'No te han pillado'}`; } });
   }
 
   return {
@@ -112,7 +122,7 @@ function create(room, io) {
       people.delete(id);
       io.toHost('game:event', { type: 'leave', id });
       const mates = list().filter(o => o.team === p.team);
-      if (!mates.length) finish(1 - p.team); else if (mates.every(o => o.done)) finish(p.team);
+      if (!teams) { if (people.size < 2) finish(null); } else if (!mates.length) finish(1 - p.team); else if (mates.every(o => o.done)) finish(p.team);
     },
     stop() { push.cancel(); m.stop(); },
   };

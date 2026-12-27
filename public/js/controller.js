@@ -129,7 +129,7 @@ function tvNote(ok) { $('lost').textContent = ok ? 'Reconectando…' : 'La tele 
 socket.on('tv', ok => { if (me) tvNote(ok); });
 
 // ---------- Elegir juego desde el móvil (solo quien lleva más tiempo en la sala) ----------
-let boss = false, panel = null, bossView = '', bossMode = 'solo';
+let boss = false, panel = null, bossView = '', bossMode = 'auto', bossLen = 'normal', bossSize = '5';
 function setBoss(on) {
   if (on === boss) return;
   boss = on; if (!on) { panel = null; return drawBoss(); }
@@ -154,19 +154,19 @@ function openBoss(view) {
   const body = $('bossBody'), top = view === bossView ? body.scrollTop : 0; bossView = view; $('boss').classList.add('on');
   const g = panel.games.find(q => q.id === view);
   if (g) {
-    let choice = g.choices && (g.choices.find(c => c.id === g.last) || g.choices[0]).id;
-    $('bossTitle').textContent = g.name;
-    body.innerHTML = `<img class="cover" src="/img/cover-${g.id}.jpg" alt="" onerror="this.remove()">${g.choices ? `<h3>${esc(g.label)}</h3><div class="bo">${g.choices.map(c => `<button data-c="${c.id}">${esc(c.name)}</button>`).join('')}</div>` : ''}<button class="btn big" id="bossGo">${room.noTv ? '¡A jugar!' : 'Empezar en la tele'}</button>`;
-    const mark = () => body.querySelectorAll('.bo button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.c === choice); b.onclick = () => { choice = b.dataset.c; mark(); }; }); mark();
-    $('bossGo').onclick = () => { act({ do: 'play', game: g.id, choice }); closeBoss(); };
+    const now = optionsOf(g, g.last, panel.both); $('bossTitle').textContent = g.name;
+    body.innerHTML = `<img class="cover" src="/img/cover-${g.id}.jpg" alt="" onerror="this.remove()"><div id="bossOpts"></div><button class="btn big" id="bossGo">${room.noTv ? '¡A jugar!' : 'Empezar en la tele'}</button>`;
+    drawOptions($('bossOpts'), g, now, panel.both);
+    $('bossGo').onclick = () => { act({ do: 'play', game: g.id, opts: now }); closeBoss(); };
   } else if (view === 'fiesta') {
-    let size = '5'; $('bossTitle').textContent = 'Modo fiesta';
-    body.innerHTML = `<h3>¿Cuántos juegos?</h3><div class="bo" id="bSize"><button data-c="3">⚡ Rápida: 3 juegos</button><button data-c="5">🎄 Normal: 5 juegos</button><button data-c="classic">🎲 Los clásicos</button><button data-c="all">✨ Todos</button></div><h3>Bingo, Serpientes, Flota y Stop</h3><div class="bo" id="bMode"><button data-c="solo">👤 Cada cual para sí</button><button data-c="equipos">👥 Por equipos</button><button data-c="mix">🔀 Alternando</button></div><button class="btn big" id="bossGo">Empezar la fiesta</button>`;
-    const mark = () => { for (const [id, now, set] of [['bSize', size, v => { size = v; }], ['bMode', bossMode, v => { bossMode = v; }]]) $(id).querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.c === now); b.onclick = () => { set(b.dataset.c); mark(); }; }); }; mark();
-    $('bossGo').onclick = () => { act({ do: 'party', size, mode: bossMode }); closeBoss(); };
+    let size = bossSize; $('bossTitle').textContent = 'Modo fiesta';
+    body.innerHTML = `<h3>¿Cuántos juegos?</h3><div class="bo" id="bSize"><button data-c="fav">⭐ Los favoritos</button><button data-c="3">⚡ Rápida: 3 juegos</button><button data-c="5">🎄 Normal: 5 juegos</button><button data-c="classic">🎲 Los clásicos</button><button data-c="all">✨ Todos</button></div><h3>¿Cómo se juega?</h3><div class="bo two" id="bMode"><button data-c="auto">🎁 Lo habitual</button><button data-c="solo">👤 Individual</button><button data-c="equipos">👥 Por equipos</button><button data-c="mix">🔀 Alternando</button></div><h3>¿Partidas cortas o largas?</h3><div class="bo three" id="bLen"><button data-c="corta">⚡ Cortas</button><button data-c="normal">🎄 Normales</button><button data-c="larga">⏳ Largas</button></div><button class="btn big" id="bossGo">Empezar la fiesta</button>`;
+    const mark = () => { for (const [id, now, set] of [['bSize', size, v => { size = bossSize = v; }], ['bMode', bossMode, v => { bossMode = v; }], ['bLen', bossLen, v => { bossLen = v; }]]) $(id).querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.c === now); b.onclick = () => { set(b.dataset.c); mark(); }; }); }; mark();
+    $('bossGo').onclick = () => { act({ do: 'party', size, mode: bossMode, len: bossLen }); closeBoss(); };
   } else {
     bossView = ''; $('bossTitle').textContent = 'Elegir juego';
-    body.innerHTML = `<button class="bg fiesta" data-g="fiesta" ${panel.party ? '' : 'disabled'}><i>🎉</i><span>Modo fiesta<small>${panel.party ? 'Varios juegos seguidos' : 'Hacen falta dos personas'}</small></span></button>${panel.games.map(q => `<button class="bg" data-g="${q.id}" ${q.why ? 'disabled' : ''}><img src="/img/cover-${q.id}.jpg" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><span>${esc(q.name)}${q.why ? `<small>${esc(q.why)}</small>` : ''}</span></button>`).join('')}`;
+    body.innerHTML = `<button class="bg fiesta" data-g="fiesta" ${panel.party ? '' : 'disabled'}><i>🎉</i><span>Modo fiesta<small>${panel.party ? 'Varios juegos seguidos' : 'Hacen falta dos personas'}</small></span></button>${panel.games.map(q => `<div class="bgr"><button class="bg" data-g="${q.id}" ${q.why ? 'disabled' : ''}><img src="/img/cover-${q.id}.jpg" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><span>${esc(q.name)}${q.why ? `<small>${esc(q.why)}</small>` : ''}</span></button><button class="fav" data-f="${q.id}" aria-pressed="${panel.favs.includes(q.id)}" aria-label="${panel.favs.includes(q.id) ? 'Quitar de' : 'Poner en'} favoritos: ${esc(q.name)}">${panel.favs.includes(q.id) ? '★' : '☆'}</button></div>`).join('')}`;
+    body.querySelectorAll('.fav').forEach(b => { b.onclick = () => act({ do: 'fav', game: b.dataset.f }); });
     body.querySelectorAll('.bg').forEach(b => { b.onclick = () => openBoss(b.dataset.g); });
     if (panel.noTv) { // sin tele no hay otro sitio donde pedir bots
       body.insertAdjacentHTML('beforeend', `<div class="botrow"><button class="btn ghost" data-do="bots">🤖 Añadir 2 bots</button>${panel.bots ? '<button class="btn ghost" data-do="nobots">Quitar bots</button>' : ''}</div>`);
@@ -190,10 +190,10 @@ const refresh = () => { if (pad?.info) $('info').textContent = pad.info(); };
 
 socket.on('game:start', d => {
   if (!me || !PADS[d.id]) return;
-  if (d.setup && pad === PADS[d.id] && pad.box) return pad.resume(d); // ha vuelto la conexión a mitad
+  if (d.setup && pad === PADS[d.id] && pad.box) { live = true; show('play'); return pad.resume(d); } // ha vuelto la conexión a mitad
   closeBoss(); stopPad(); pad = PADS[d.id]; Clock.pace(100); if (pad.turned) pad.turned = 0; if (Mini.game !== d.id) { Mini.game = d.id; Mini.hide = Mini.big = false; }
   // Primero, la cuenta atrás con las instrucciones; los paneles propios se montan al empezar.
-  $('tap').className = pad.free ? 'free' : 't' + me.team; $('tap').style.display = ''; $('icon').style.display = pad.panel ? 'none' : '';
+  $('tap').className = pad.free || d.mode !== 'equipos' ? 'free' : 't' + me.team; $('tap').style.display = ''; $('icon').style.display = pad.panel ? 'none' : '';
   $('info').textContent = '';
   $('howto').innerHTML = d.instructions.map(t => `<li>${esc(t)}</li>`).join('');
   show('play'); pad.start(d); refresh();
@@ -205,11 +205,13 @@ socket.on('game:start', d => {
 });
 socket.on('game:event', e => { if (pad?.event) { pad.event(e); refresh(); } });
 socket.on('game:over', r => {
-  document.activeElement?.blur(); stopPad(); show('over');
+  document.activeElement?.blur(); if (r.partial && pad?.keep && pad.box) { pad.keep(); live = false; } else stopPad(); show('over'); // entre partida y partida, la cámara sigue encendida
   $('overTxt').textContent = r.title || (r.won === null ? '¡Empate!' : r.won ? '¡Habéis ganado!' : 'Esta vez no');
   $('overSub').textContent = r.note; if (r.won) { buzz([40, 40, 40, 40, 120]); pulse('#ffd166', 320); }
-  $('overWho').innerHTML = avatarImg(me); $('overPlace').textContent = `Puesto ${r.place} de ${r.of}`;
-  $('overRank').innerHTML = r.points ? `<b>+${r.points}</b> para el ranking${r.general ? `. Vas en el puesto ${r.general}` : ''}` : '';
+  $('overMatch').textContent = matchText(r); $('overWho').innerHTML = avatarImg(me); $('overPlace').textContent = `Puesto ${r.place} de ${r.of}`;
+  $('overPts').innerHTML = `<small>Tu puntuación</small><b>${r.partial ? r.total : r.pts}</b>${r.partial && r.pts !== r.total ? `<small>+${r.pts} en esta partida</small>` : ''}`;
+  $('overTeams').innerHTML = r.sides ? `<small>Por equipos · vas con el ${TEAM[r.team].name}</small>${sidesHtml(r)}` : '';
+  $('overRank').innerHTML = r.partial ? 'Enseguida empieza la siguiente…' : r.points ? `<b>+${r.points}</b> para el ranking${r.general ? `. Vas en el puesto ${r.general}` : ''}` : '';
 });
 
 // El aviso sale en el mismo instante del contacto; lo visual va después.

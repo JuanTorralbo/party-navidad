@@ -4,28 +4,29 @@
 //
 // El tablero va por casillas y a golpe de reloj: en cada paso todas avanzan una casilla. La tele anima el
 // paso entero, así que la cabeza llega al centro de la casilla justo cuando toca decidir el siguiente giro.
-const { now, shuffle, roster, createMatch, stampOf, leader, plural, MODES, byTeams, teamTotals } = require('./util');
+const { now, shuffle, roster, createMatch, stampOf, leader, plural, byTeams, teamTotals } = require('./util');
 
-const GAME_MS = 90000, STEP_MS = 138, FAST_MS = 116, FAST_LAST = 30000; // el último tramo va más deprisa
+const STEP_MS = 138, FAST_MS = 116, FAST_LAST = 30000; // el último tramo va más deprisa
 const START_LEN = 4, GHOST_MS = 2000, BACK_MS = 2000;
 const LATE_MS = 100; // un giro que llega hasta esto después del paso, pero se tocó antes, todavía cuenta
 const GIFT = 0, CANDY = 1, STAR = 2, POINTS = [10, 5, 30], GROW = [1, 1, 3], MAX_LEN = 34, KILL = 20; // con tope: doce muy largas no caben
 const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1]; // 0 derecha, 1 abajo, 2 izquierda, 3 arriba
 
 const meta = {
-  id: 'serpientes', name: 'Serpientes', emoji: '🐍', minPlayers: 2, maxPlayers: 16, free: true, ...MODES,
+  id: 'serpientes', name: 'Serpientes', emoji: '🐍', minPlayers: 2, maxPlayers: 16, free: true, mode: 'solo',
+  time: { label: 'Duración', def: 90, list: [[45, '45 s'], [60, '1 min'], [90, '1 min y medio'], [120, '2 min'], [180, '3 min'], [300, '5 min']] }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'La serpiente de siempre, todos a la vez en la tele.',
   instructions: [
     '🕹️ Mueve tu serpiente con la cruceta del móvil: toca o desliza el dedo.',
     '🎁 Come regalos para crecer y sumar 10 puntos. La estrella vale 30.',
     '💥 No choques contra ningún cuerpo, ni siquiera el tuyo. Los bordes sí se atraviesan.',
     '😈 Si alguien choca contra ti, ganas 20 puntos y deja caramelos por el suelo.',
-    '🏆 90 segundos. Si te chocas, vuelves en 2 segundos y conservas tus puntos.',
+    '🏆 Si te chocas, vuelves en 2 segundos y conservas tus puntos.',
   ],
 };
 
 function create(room, io, opts = {}) {
-  const m = createMatch(io), teams = byTeams(room, opts), who = shuffle(roster(room));
+  const m = createMatch(io), teams = byTeams(room, opts), GAME_MS = (opts.time || 90) * 1000, who = shuffle(roster(room));
   const n0 = who.length, COLS = n0 <= 4 ? 34 : n0 <= 8 ? 42 : 48, ROWS = n0 <= 4 ? 18 : n0 <= 8 ? 22 : 25;
   const endAt = m.startAt + GAME_MS;
   const snakes = new Map(who.map((p, i) => [p.id, { ...p, i, body: [], dir: 0, was: 0, queue: [], grow: 0, alive: false, ghostUntil: 0, points: 0, eaten: 0, kills: 0, deaths: 0, clean: false }]));

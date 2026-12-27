@@ -17,7 +17,7 @@ class ElfView {
     const s = this.s, box = $('panel'); box.className = 'elf-setup';
     const text = { camara: 'Cámara + giro', vision: 'Cámara AR', dedo: 'Sin cámara', bot: 'Bot', '': 'Preparando…' };
     const readyCount = s.people.filter(p => p.ready).length;
-    box.innerHTML = `<div class="card"><h1>Preparad los móviles</h1><ol><li>Seguid los pasos que salen en el móvil para activar la cámara.</li><li>Poneos de pie, con sitio alrededor.</li><li>Apuntad a esta tele y tocad la pantalla. Así todos veis los duendes en el mismo sitio.</li><li>Si a alguien no le funciona la cámara, puede jugar deslizando el dedo.</li></ol>${s.secure ? '<p><b>¿Usas iPhone?</b> Al pulsar <i>Abrir con cámara</i>, Safari puede enseñar un aviso por ser red local: toca <b>Mostrar detalles → Visitar este sitio web</b> y entra solo.</p>' : '<p>En este ordenador no se ha podido preparar la conexión segura, así que se juega sin cámara.</p>'}<div class="list">${s.people.map(p => `<span class="face t${p.team} ${p.ready ? 'in' : ''}">${avatarImg(p)}<span>${esc(p.name)}</span><small>${text[p.ready]}</small></span>`).join('')}</div><button class="btn big" id="elfGo">Empezar ya (${readyCount}/${s.people.length} listos)</button></div>`;
+    box.innerHTML = `<div class="card"><h1>Preparad los móviles</h1><ol><li>Seguid los pasos que salen en el móvil para activar la cámara.</li><li>Poneos de pie, con sitio alrededor.</li><li>Apuntad a esta tele y tocad la pantalla. Así todos veis los duendes en el mismo sitio.</li><li>Si a alguien no le funciona la cámara, puede jugar deslizando el dedo.</li></ol>${s.secure ? '<p><b>¿Usas iPhone?</b> Al pulsar <i>Abrir con cámara</i>, Safari puede enseñar un aviso por ser red local: toca <b>Mostrar detalles → Visitar este sitio web</b> y entra solo.</p>' : '<p>En este ordenador no se ha podido preparar la conexión segura, así que se juega sin cámara.</p>'}<div class="list">${s.people.map(p => `<span class="face ${s.scores ? 't' + p.team : 'solo'} ${p.ready ? 'in' : ''}">${avatarImg(p)}<span>${esc(p.name)}</span><small>${text[p.ready]}</small></span>`).join('')}</div><button class="btn big" id="elfGo">Empezar ya (${readyCount}/${s.people.length} listos)</button></div>`;
     $('elfGo').onclick = () => socket.emit('host:input', { type: 'begin' });
   }
   resize(W, H, k) {
@@ -58,7 +58,7 @@ class ElfView {
       e.points > 0 ? (e.kind === 'dorado' ? Sound.gold() : Sound.clear(false)) : Sound.wrong();
     }
   }
-  over(s) { this.s = { ...this.s, ...s }; this.final = true; this.elves.clear(); if (s.winner !== null) this.confetti.rain(this.W * 0.5, this.H, s.winner * this.W * 0.5); }
+  over(s) { this.s = { ...this.s, ...s }; this.final = true; this.elves.clear(); if (s.free) this.confetti.rain(this.W, this.H); else if (s.winner !== null) this.confetti.rain(this.W * 0.5, this.H, s.winner * this.W * 0.5); }
   frame(x, dt) {
     const { W, H, u, s, cx, cy, R } = this, t = viewNow(), now = performance.now();
     x.drawImage(this.back, 0, 0, W, H); if (s.phase === 'setup') return;
@@ -79,13 +79,14 @@ class ElfView {
       x.globalAlpha = 0.35; oval(x, px, py + h * 0.42, h * 0.36 * z, h * 0.12 * z, '#000'); x.globalAlpha = 1; if (e.kind === 'dorado') stamp(x, this.glow, px, py, h * (1.1 + 0.15 * Math.sin(now / 120)));
       x.drawImage(this.img[e.kind], px - h * 0.8 * z, py + h * 0.5 - h * 1.6 * z - hop, h * 1.6 * z, h * 1.7 * z);
     }
-    for (const p of s.people) { const o = this.looks.get(p.id), r = this.hr; x.drawImage(this.heads.get(p.id), o.x - r, o.y - r, r * 2, r * 2); x.strokeStyle = TEAM[p.team].main; x.lineWidth = r * 0.16; x.beginPath(); x.arc(o.x, o.y, r, 0, TAU); x.stroke(); }
+    for (const p of s.people) { const o = this.looks.get(p.id), r = this.hr; x.drawImage(this.heads.get(p.id), o.x - r, o.y - r, r * 2, r * 2); x.strokeStyle = s.scores ? TEAM[p.team].main : '#fff'; x.lineWidth = r * 0.16; x.beginPath(); x.arc(o.x, o.y, r, 0, TAU); x.stroke(); }
     this.fx = this.fx.filter(f => now - f.at < 1100);
     for (const f of this.fx) { const q = (now - f.at) / 1100; x.globalAlpha = 1 - q; x.strokeStyle = f.color; x.lineWidth = 8 * u * (1 - q); x.beginPath(); x.arc(f.x, f.y, (20 + q * 90) * u, 0, TAU); x.stroke(); outlined(x, f.text, f.x, f.y - q * 70 * u, 46 * u, f.color, Math.min(1, (1 - q) * 2)); }
     if (this.bare) return;
     // Clasificación de cada equipo, a los lados
-    for (const team of [0, 1]) [...s.people].filter(p => p.team === team).sort((a, b) => b.points - a.points).slice(0, 8).forEach((p, i) => { const g = this.tags.get(p.id), y = H * 0.24 + i * 74 * u, bx = team ? W - 40 * u : 40 * u; x.drawImage(g.c, team ? bx - g.w : bx, y, g.w, g.h); x.fillStyle = '#fff'; x.font = `900 ${34 * u}px ${FONT}`; x.textAlign = team ? 'right' : 'left'; x.textBaseline = 'middle'; x.fillText(p.points, team ? bx - g.w - 14 * u : bx + g.w + 14 * u, y + g.h * 0.54); });
+    const order = [...s.people].sort((a, b) => b.points - a.points), half = Math.max(4, Math.ceil(order.length / 2)); // cada cual para sí: una sola lista, repartida a los dos lados
+    for (const team of [0, 1]) (s.scores ? order.filter(p => p.team === team) : order.slice(team * half, (team + 1) * half)).slice(0, 8).forEach((p, i) => { const g = this.tags.get(p.id), y = H * 0.24 + i * 74 * u, bx = team ? W - 40 * u : 40 * u; x.drawImage(g.c, team ? bx - g.w : bx, y, g.w, g.h); x.fillStyle = '#fff'; x.font = `900 ${34 * u}px ${FONT}`; x.textAlign = team ? 'right' : 'left'; x.textBaseline = 'middle'; x.fillText(p.points, team ? bx - g.w - 14 * u : bx + g.w + 14 * u, y + g.h * 0.54); });
     if (now - (this.gold || -9999) < 2200) outlined(x, '¡Duende dorado!', cx, cy - R * 0.62, 56 * u, '#ffd166', clamp((2200 - (now - this.gold)) / 400));
-    scoreBar(x, W, u, s.scores, s.phase === 'playing' ? s.endAt - t : 75000); this.confetti.frame(x, dt, H);
+    scoreBar(x, W, u, s.scores, s.phase === 'playing' ? s.endAt - t : s.endAt - s.startAt); this.confetti.frame(x, dt, H);
   }
 }

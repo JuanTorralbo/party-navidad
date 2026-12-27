@@ -1,4 +1,4 @@
-// UN, DOS, TRES... ¡PAPÁ NOEL! en la tele. El servidor manda con antelación a qué hora se gira, así
+// GALLINITA CIEGA en la tele. El servidor manda con antelación a qué hora se gira, así
 // que la pantalla lo enseña en el instante exacto.
 class SantaView {
   constructor() { this.notes = []; this.confetti = new Confetti(); this.flakes = new Flakes(60); this.word = -1; }
@@ -10,7 +10,7 @@ class SantaView {
     this.build();
   }
   state(s) {
-    this.phase = s.phase; this.at = s.t;
+    this.phase = s.phase; this.at = s.t; if (s.endAt) this.s.endAt = s.endAt;
     if (s.cycle.from !== this.cycle?.from) this.cycle = s.cycle;
     for (const [id, pos, on, done] of s.people) { const p = this.people.get(id); if (p) { p.pos = pos; p.on = !!on; p.done = !!done; } }
   }
@@ -27,7 +27,7 @@ class SantaView {
       const r = seeded(14); for (let i = 0; i < 36; i++) drawPine(x, r() * W * 0.8, hor + H * (0.005 + r() * 0.03), H * (0.1 + r() * 0.14), '#241b4a', 'rgba(240,220,245,.6)');
       drawCabin(x, W * 0.2, hor + H * 0.03, H * 0.13);
       const g = x.createLinearGradient(0, hor, 0, H); g.addColorStop(0, '#f6e9f4'); g.addColorStop(1, '#a999cf'); x.fillStyle = g; x.beginPath(); x.moveTo(0, H); for (let i = 0; i <= W; i += 8) x.lineTo(i, hor + H * 0.03 + Math.sin(i / W * 9) * H * 0.006); x.lineTo(W, H); x.fill();
-      for (const [t, a, b] of [[0, H * 0.555, mid], [1, mid, H]]) { const f = x.createLinearGradient(this.x0, 0, this.x1, 0); f.addColorStop(0, TEAM[t].main); f.addColorStop(1, 'rgba(0,0,0,0)'); x.globalAlpha = 0.22; x.fillStyle = f; x.fillRect(0, a, W * 0.7, b - a); x.globalAlpha = 1; }
+      if (this.s.teams !== false) for (const [t, a, b] of [[0, H * 0.555, mid], [1, mid, H]]) { const f = x.createLinearGradient(this.x0, 0, this.x1, 0); f.addColorStop(0, TEAM[t].main); f.addColorStop(1, 'rgba(0,0,0,0)'); x.globalAlpha = 0.22; x.fillStyle = f; x.fillRect(0, a, W * 0.7, b - a); x.globalAlpha = 1; }
       x.fillStyle = 'rgba(90,60,130,.13)'; for (const p of rows) { x.beginPath(); x.ellipse((this.x0 + this.x1) / 2, p.y, (this.x1 - this.x0) / 2, Math.max(2, p.m * 0.05), 0, 0, TAU); x.fill(); }
       const bw = W * 0.012; for (let i = 0; i < 14; i++) { x.fillStyle = i % 2 ? '#fff' : '#e23a4a'; x.fillRect(this.x1 + W * 0.02, H * 0.545 + i * H * 0.455 / 14, bw, H * 0.455 / 14); }
       stamp(x, GOLD_GLOW, W * 0.885, H * 0.4, H * 0.42); drawXmasTree(x, W * 0.885, H * 0.87, H * 0.74, 5);
@@ -50,7 +50,7 @@ class SantaView {
     if (e.type === 'leave') { this.people.delete(e.id); this.rows = this.rows.filter(o => o !== p); }
   }
   note(p, text, color) { this.notes.push({ text, color, x: this.xOf(p), y: p.y - p.m * 3.05, size: p.m * 0.46, life: 1 }); }
-  over(s) { this.state(s); this.phase = 'finished'; this.winner = s.winner; if (s.winner !== null) this.confetti.rain(this.W, this.H, 0, 200); }
+  over(s) { this.state(s); this.phase = 'finished'; this.winner = s.winner; if (s.winner !== null || s.free) this.confetti.rain(this.W, this.H, 0, 200); }
   xOf(p) { return lerp(this.x0, this.x1, p.shown) + (p.done ? this.W * 0.012 : 0); }
 
   frame(x, dt) {
@@ -71,7 +71,7 @@ class SantaView {
       if (p.on) p.run += sec * 2.1;
       const px = this.xOf(p), since = performance.now() - p.caughtAt, caught = since < 900, shake = caught ? Math.sin(since * 0.05) * p.m * 0.06 * (1 - since / 900) : 0;
       x.fillStyle = 'rgba(60,30,90,.28)'; x.beginPath(); x.ellipse(px, p.y, 0.5 * p.m, 0.12 * p.m, 0, 0, TAU); x.fill();
-      const cheer = p.done || (this.phase === 'finished' && p.team === this.winner);
+      const cheer = p.done || (this.phase === 'finished' && this.winner !== null && p.team === this.winner);
       putBuddy(x, p.m, this.k, p, px + shake, p.y, caught ? 'frozen' : cheer ? 'cheer' : 'run', p.run);
     }
     for (const p of this.rows) { const px = this.xOf(p), side = this.crowd; x.drawImage(p.tag.c, Math.max(H * 0.022, side ? px - p.m * 0.62 - p.tag.w : px - p.tag.w / 2), side ? p.y - p.tag.h : p.y - p.m * 2.28 - p.tag.h, p.tag.w, p.tag.h); } // con mucha gente, el nombre va detrás
@@ -91,7 +91,7 @@ class SantaView {
       x.lineWidth = b * 2; x.strokeRect(0, 0, W, H); x.globalAlpha = 1;
     }
     const pct = [0, 1].map(i => { const l = this.rows.filter(p => p.team === i); return Math.round(l.reduce((a, p) => a + p.shown, 0) / Math.max(1, l.length) * 100) + ' %'; });
-    if (!this.bare) scoreBar(x, W, H / 1080, pct, this.phase === 'countdown' ? this.s.endAt - this.s.startAt : this.phase === 'finished' ? 0 : this.s.endAt - Clock.now());
+    if (!this.bare) scoreBar(x, W, H / 1080, this.s.teams === false ? null : pct, this.phase === 'countdown' ? this.s.endAt - this.s.startAt : this.phase === 'finished' ? 0 : this.s.endAt - Clock.now());
   }
   bubble(x, px, py, text, alarm) {
     const fs = this.H * (alarm ? 0.062 : 0.054); x.font = `900 ${fs}px ${FONT}`; const w = x.measureText(text).width + fs * 1.1, h = fs * 1.5, bx = clamp(px - w / 2, 10, this.W - w - 30);

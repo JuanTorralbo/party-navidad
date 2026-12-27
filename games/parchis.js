@@ -1,21 +1,21 @@
 // PARCHÍS (2 a 16 jugadores): auténtico parchís español de 68 casillas.
 // De 2 a 4 jugadores: 1 jugador por color. De 5 a 16 jugadores: equipos de color (Amarillo, Azul,
 // Rojo, Verde) que se turnan para tirar el dado y mover las fichas de su color.
-const { now, shuffle, roster, createMatch, createAway, plural } = require('./util');
+const { now, shuffle, roster, createMatch, createAway, plural, byTeams, leader } = require('./util');
 
 const TURN_MS = 16000;
-const LIMIT_MS = { 2: 7 * 60000, 4: 14 * 60000 }; // al agotarse gana el color más adelantado
 const START = [5, 22, 39, 56]; // Amarillo, Azul, Rojo, Verde
 const SEAT_NAMES = ['Amarillo', 'Azul', 'Rojo', 'Verde'];
 const SEGUROS = new Set([5, 12, 17, 22, 29, 34, 39, 46, 51, 56, 63, 68]);
 
 const meta = {
-  id: 'parchis', name: 'Parchís', emoji: '🎯', minPlayers: 2, patient: true, maxPlayers: 16, free: true,
+  id: 'parchis', name: 'Parchís', emoji: '🎯', minPlayers: 2, patient: true, maxPlayers: 16, free: true, dots: true, mode: 'solo',
+  time: { label: 'Duración máxima', def: 10, list: [[5, '5 min'], [7, '7 min'], [10, '10 min'], [14, '14 min'], [25, '25 min']], short: 'Como mucho' }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'Parchís español de 2 a 16 jugadores (en equipos de color si sois más de 4).',
   choiceLabel: 'Fichas por color',
   choices: [
-    { id: '2', name: '⚡ Rápido (2 fichas, 7 min máx.)' },
-    { id: '4', name: '👑 Clásico (4 fichas, 14 min máx.)' },
+    { id: '2', name: '⚡ Rápido (2 fichas)' },
+    { id: '4', name: '👑 Clásico (4 fichas)' },
   ],
   instructions: [
     '🎲 Empiezas con 1 ficha en la salida y el resto en casa (con un 5 sale otra, y es obligatorio).',
@@ -28,10 +28,12 @@ const meta = {
 const sqOf = (seat, prog) => (prog >= 0 && prog <= 63 ? ((START[seat] - 1 + prog) % 68) + 1 : null);
 
 function create(room, io, opts = {}) {
-  const m = createMatch(io), away = createAway(room);
+  const m = createMatch(io), away = createAway(room), teams = byTeams(room, opts);
   const perPlayer = opts.choice === '4' ? 4 : 2;
   const order = shuffle(roster(room)).slice(0, 16);
-  const seatCount = order.length === 2 ? 2 : order.length === 3 ? 3 : 4;
+  // Por equipos, el rojo del menú lleva los colores 1 y 3 y el verde, los 2 y 4: juegan alternados.
+  const small = teams && [0, 1].some(t => order.filter(p => p.team === t).length < 2);
+  const seatCount = order.length === 2 || small ? 2 : order.length === 3 ? 3 : 4;
   const activeSeats = seatCount === 2 ? [0, 2] : seatCount === 3 ? [0, 1, 2] : [0, 1, 2, 3];
 
   // Cada color (seat) tiene sus fichas y una cola de jugadores que se turnan para tirar por ese color.
@@ -42,8 +44,9 @@ function create(room, io, opts = {}) {
     members: [], rr: 0,
   }));
   const people = new Map();
+  const dealt = [0, 0];
   order.forEach((p, i) => {
-    const side = sides[i % sides.length];
+    const side = sides[teams ? (p.team + 2 * dealt[p.team]++) % sides.length : i % sides.length];
     const rec = { ...p, seat: side.seat };
     people.set(p.id, rec);
     side.members.push(p.id);
@@ -52,11 +55,11 @@ function create(room, io, opts = {}) {
   const liveSides = () => sides.filter(s => s.members.length > 0);
   const sideOf = seat => sides.find(s => s.seat === seat);
 
-  const endAt = m.startAt + LIMIT_MS[perPlayer];
+  const endAt = m.startAt + (opts.time || 10) * 60000;
   let side0 = sides[0], turnPlayerId = null, turnUntil = 0, turnTimer = null;
   let stage = 'roll'; // 'roll' | 'move'
   let die = 0, pendingSteps = 0, sixes = 0, extraTurn = false, moves = [];
-  let banner = order.length > 4 ? '¡Parchís por equipos de color!' : '¡Empieza el Parchís!';
+  let banner = teams ? '¡Parchís por equipos!' : order.length > 4 ? '¡Parchís por equipos de color!' : '¡Empieza el Parchís!';
 
   const currentSide = () => side0;
   // El siguiente color con gente, en el orden del tablero (aunque alguno se haya ido).
@@ -310,8 +313,10 @@ function create(room, io, opts = {}) {
     if (m.phase === 'finished') return;
     if (turnTimer) m.cancel(turnTimer);
     const sideScore = s => s.tokens.reduce((acc, v) => acc + (v < 0 ? 0 : v + 1), 0) + s.eats * 12;
-    m.finish(null, {
-      free: true,
+    // Por equipos manda el color que más cerca esté de meterlo todo: quien termina, gana.
+    const near = s => s.tokens.reduce((a, v) => a + Math.max(0, v), 0) / (perPlayer * 71), best = [0, 1].map(t => Math.max(0, ...sides.filter(s => s.members.some(id => people.get(id)?.team === t)).map(near)));
+    m.finish(teams ? leader(best) : null, {
+      teams, sides: teams && best.map(v => Math.round(v * 100)), unit: ' %',
       host: { ...hostState(), plainNote: true },
       people,
       scoreOf: p => { const s = sideOf(p.seat); return s ? sideScore(s) : 0; },
