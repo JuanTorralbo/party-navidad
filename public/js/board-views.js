@@ -28,13 +28,18 @@ function drawDie(x, cx, cy, size, val, accent = '#ffd166', spin = 0) {
   for (const [px, py] of PIP_POS[val] || []) { dot(x, px * spread, py * spread, pr, '#1b2038'); dot(x, px * spread - pr * 0.25, py * spread + pr * 0.3, pr * 0.45, 'rgba(120,130,170,.45)'); }
   x.restore();
 }
-// El dado rueda un momento antes de enseñar el número.
+// El dado rueda un momento antes de enseñar el número, con rebote elástico al aterrizar.
 const DIE_ROLL_MS = 480;
 function drawRollingDie(x, cx, cy, size, val, rolledAt, accent) {
-  const t = performance.now() - (rolledAt ?? -1e9);
-  if (t > DIE_ROLL_MS) return drawDie(x, cx, cy, size, val, accent);
+  const t = viewNow() - (rolledAt ?? -1e9);
+  if (t > DIE_ROLL_MS + 260) return drawDie(x, cx, cy, size, val, accent);
+  if (t > DIE_ROLL_MS) {
+    const a = t - DIE_ROLL_MS;
+    const pop = 1 + 0.22 * Math.exp(-a / 95) * Math.cos(a / 26);
+    return drawDie(x, cx, cy, size * pop, val, accent);
+  }
   const k = 1 - t / DIE_ROLL_MS;
-  drawDie(x, cx, cy - Math.abs(Math.sin(k * 9)) * size * 0.35 * k, size, 1 + (Math.floor(t / 55) * 5 + val) % 6, accent, k * 5);
+  drawDie(x, cx, cy - Math.abs(Math.sin(k * 9)) * size * 0.35 * k, size * (1 + k * 0.08), 1 + (Math.floor(t / 55) * 5 + val) % 6, accent, k * 5);
 }
 
 // Mesa de madera con luz cálida y ramas de abeto en las esquinas. Se dibuja una sola vez.
@@ -86,7 +91,15 @@ function drawChip(x, px, py, r, color, k, active) {
       c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = r * 0.07; c.beginPath(); c.arc(0, 0, r * 0.8, 0, TAU); c.stroke();
     }));
   }
-  if (active) { const q = 1.12 + 0.07 * Math.sin(performance.now() / 160); x.strokeStyle = '#fff3c4'; x.lineWidth = r * 0.17; x.beginPath(); x.arc(px, py, r * q, 0, TAU); x.stroke(); }
+  if (active) {
+    const t = performance.now(), q = 1.12 + 0.08 * Math.sin(t / 150), wave = (t % 900) / 900;
+    x.save();
+    x.globalAlpha = (1 - wave) * 0.55; x.strokeStyle = '#ffd166'; x.lineWidth = r * 0.14;
+    x.beginPath(); x.arc(px, py, r * (1.1 + wave * 0.75), 0, TAU); x.stroke();
+    x.globalAlpha = 1; x.strokeStyle = '#fff3c4'; x.lineWidth = r * 0.17;
+    x.beginPath(); x.arc(px, py, r * q, 0, TAU); x.stroke();
+    x.restore();
+  }
   x.drawImage(chipCache.get(key), px - r * 1.3, py - r * 1.3, r * 2.6, r * 2.8);
 }
 // Reloj de la partida, para los juegos con límite de tiempo.
@@ -112,8 +125,10 @@ function playerCard(x, px, py, w, h, p, u, { active, value, tile = false }) {
   x.beginPath(); x.roundRect(px, py, w, h, Math.min(18 * u, h * 0.3)); x.fill(); x.stroke();
   const two = h >= 90 * u, r = Math.min(h * 0.27, 25 * u), cx = px + r * 1.35 + 10 * u, fs = two ? 29 * u : Math.min(29 * u, h * 0.46);
   x.save(); x.translate(cx, py + h / 2); x.scale(r, r); dot(x, 0, 0, 1.35, runnerColor(p.color)); drawHead(x, p.look); x.restore();
-  const tx = cx + r * 1.35 + 10 * u, right = px + w - 14 * u, v = fitName(value, w * 0.5, fs), tw = tile ? fs * 0.78 : 0, vw = v.w + tw;
-  const name = fitName((p.away ? '💤 ' : '') + p.name, two ? right - tx : right - tx - vw - 12 * u, fs);
+  const tx = cx + r * 1.35 + 10 * u, right = px + w - 14 * u, tw = tile ? fs * 0.78 : 0;
+  const vMax = two ? right - tx - tw : Math.max(36 * u, Math.min(w * 0.45, right - tx - 52 * u - tw));
+  const v = fitName(value, vMax, fs), vw = v.w + tw;
+  const name = fitName((p.away ? '💤 ' : '') + p.name, two ? right - tx : Math.max(40 * u, right - tx - vw - 12 * u), fs);
   x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillStyle = '#fff'; x.font = `900 ${name.f}px ${FONT}`; x.fillText(name.t, tx, py + h * (two ? 0.32 : 0.52));
   const vx = two ? tx : right - vw, vy = py + h * (two ? 0.71 : 0.52);
   if (tile) { const a = fs * 0.46, b = fs * 0.9, ty = vy - b / 2; x.fillStyle = '#fdf9ef'; x.beginPath(); x.roundRect(vx, ty, a, b, a * 0.2); x.fill(); x.fillStyle = '#2a1d10'; x.fillRect(vx + a * 0.14, vy - 0.8 * u, a * 0.72, 1.6 * u); dot(x, vx + a / 2, vy - b * 0.25, a * 0.14, '#2a1d10'); dot(x, vx + a / 2, vy + b * 0.25, a * 0.14, '#2a1d10'); }
@@ -149,7 +164,7 @@ function drawDominoTile(x, a, b, cx, cy, w, h, vertical = false, glow = false) {
 }
 
 function drawBannerBar(x, W, u, text, sub = '', progress = null) {
-  const bw = Math.min(W * 0.78, 1280 * u), bh = 68 * u, bx = (W - bw) / 2, by = 18 * u;
+  const bw = Math.min(W - (MINI ? 40 : 380), W * 0.78, 1220 * u), bh = 68 * u, bx = (W - bw) / 2, by = 18 * u;
   x.fillStyle = 'rgba(8,14,36,.84)';
   x.strokeStyle = 'rgba(255,209,102,.35)';
   x.lineWidth = 2 * u;
@@ -165,7 +180,7 @@ function drawBannerBar(x, W, u, text, sub = '', progress = null) {
   if (sub) {
     x.fillStyle = '#ffd166';
     x.font = `800 ${19 * u}px ${FONT}`;
-    x.fillText(sub, W / 2, by + 51 * u);
+    x.fillText(sub, W / 2, by + 51 * u, bw - 40 * u);
   }
 }
 
@@ -177,7 +192,13 @@ class DominoView {
   start(s) { $('panel').innerHTML = ''; this.s = s; }
   state(s) { this.s = s; }
   event(e) {
-    if (e.type === 'play') { Sound.card(); this.fresh = { id: e.tile.id, at: performance.now() }; }
+    if (e.type === 'play') {
+      this.fresh = { id: e.tile.id, at: viewNow() };
+      if (e.tile && e.tile.a === e.tile.b) {
+        Sound.gold();
+        Stage.burst(this.W * 0.5, this.H * 0.45, ['#ffd166', '#fff5cc', '#ffffff'], 18, 5.2);
+      } else Sound.card();
+    }
     else if (e.type === 'draw') Sound.pop();
     else if (e.type === 'pass') Sound.wrong();
   }
@@ -197,7 +218,7 @@ class DominoView {
     if (!s) return;
     const cur = s.people.find(p => p.id === s.turn);
     const prog = s.turnUntil ? clamp((s.turnUntil - viewNow()) / (s.turnMs || 22000), 0, 1) : null;
-    drawBannerBar(x, W, u, cur ? `Turno de ${cur.name}` : 'Dominó', s.lastMsg || `Pozo: ${s.boneyard} fichas`, prog);
+    drawBannerBar(x, W, u, cur ? `Turno de ${cur.name}` : 'Dominó', s.lastMsg || `Pozo: ${s.boneyard} ${s.boneyard === 1 ? 'ficha' : 'fichas'}`, prog);
 
     // Tablero de fichas en serpiente horizontal (hasta 4 filas de 7 fichas)
     const board = s.board || [];
@@ -220,7 +241,7 @@ class DominoView {
       const half = q => (q.dbl ? th : tw) / 2, shift = rows ? 0 : W / 2 - (spots[0].cx - half(spots[0]) + spots.at(-1).cx + half(spots.at(-1))) / 2;
       board.forEach((tile, i) => {
         const q = spots[i], isEnd = i === 0 || i === board.length - 1;
-        const t = this.fresh?.id === tile.id ? clamp((performance.now() - this.fresh.at) / 240) : 1, z = 1 + (1 - t) * (1 - t) * 0.5;
+        const t = this.fresh?.id === tile.id ? clamp((viewNow() - this.fresh.at) / 240) : 1, z = 1 + (1 - t) * (1 - t) * 0.5;
         drawDominoTile(x, q.rev ? tile.b : tile.a, q.rev ? tile.a : tile.b, q.cx + shift, y0 + q.row * rowH - (z - 1) * 60 * u, tw * z, th * z, q.dbl, isEnd);
       });
     }
@@ -237,7 +258,7 @@ class DominoView {
     x.fillStyle = '#cfe0ff'; x.font = `800 ${24 * u}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
     x.fillText(`Pozo: ${s.boneyard}`, W - 198 * u, H * 0.125 + 30 * u);
 
-    cardRow(x, W, H, u, s.people, p => ({ active: p.id === s.turn, tile: true, value: `${p.count}${p.pips !== null ? ` · ${p.pips} pts` : ''}` }));
+    cardRow(x, W, H, u, s.people, p => ({ active: p.id === s.turn, tile: p.pips === null, value: p.pips !== null ? `${p.pips} pts` : String(p.count) }));
     this.confetti.frame(x, dt, H);
   }
 }
@@ -276,13 +297,35 @@ class OcaView {
   start(s) { $('panel').innerHTML = ''; this.s = s; this.anim.clear(); for (const p of s.people) this.anim.set(p.id, p.pos); }
   state(s) { this.s = s; }
   event(e) {
-    if (e.type === 'roll') { this.rolledAt = performance.now(); e.to > e.mid ? Sound.gold() : e.to < e.mid ? Sound.wrong() : Sound.pop(); }
+    if (e.type === 'roll') {
+      this.rolledAt = viewNow();
+      const [px, py] = this.grid ? this.cellXY(e.to) : [this.W * 0.4, this.H * 0.5];
+      if (e.to === 63) {
+        Sound.gold(); Stage.flash('#ffd166', 0.28); Stage.burst(px, py, ['#ffd166', '#57e38d', '#ffffff'], 34, 6.8);
+      } else if (e.mid === 58) {
+        Sound.crash(); Stage.shake(0.7); Stage.flash('#ff4d5e', 0.26); Stage.burst(px, py, ['#ff6b6b', '#ffffff'], 20, 5.4);
+        Sound.say('¡Calavera! ¡A empezar de nuevo!', { rate: 1.08, priority: true });
+      } else if (e.mid === 31 || e.mid === 42 || e.mid === 56) {
+        Sound.wrong(); Stage.shake(0.42); Stage.flash('#ff4d5e', 0.16);
+      } else if (e.mid === 6 || e.mid === 12) {
+        Sound.gold(); Stage.flash('#4ea8de', 0.18); Stage.burst(px, py, ['#8ce0ff', '#ffd166', '#ffffff'], 20, 5.2);
+        Sound.say('¡De puente a puente!', { rate: 1.12, priority: true });
+      } else if (e.mid === 26 || e.mid === 53) {
+        Sound.gold(); Stage.flash('#c77dff', 0.18); Stage.burst(px, py, ['#c77dff', '#ffd166', '#ffffff'], 20, 5.2);
+        Sound.say('¡De dado a dado!', { rate: 1.12, priority: true });
+      } else if (e.to > e.mid) {
+        Sound.gold(); Stage.flash('#ffd166', 0.2); Stage.burst(px, py, ['#ffd166', '#fff5cc', '#ffffff'], 24, 5.6);
+        Sound.say('¡De oca a oca!', { rate: 1.12, priority: true });
+      } else if (e.to < e.mid) {
+        Sound.wrong(); Stage.shake(0.3);
+      } else Sound.pop();
+    }
     if (e.type === 'skip') Sound.wrong();
   }
   over(s) { this.s = { ...this.s, ...s }; this.confetti.rain(this.W, this.H); }
   cellXY(pos) {
     const { bx, by, cw, ch } = this.grid;
-    if (pos <= 0) return [bx - cw * 0.42, by + (OCA_SPIRAL.rows - 0.5) * ch];
+    if (pos <= 0) { const r = cw * 0.24; return [Math.max(r * 1.4, bx - cw * 0.35), by + (OCA_SPIRAL.rows - 0.5) * ch]; }
     const [c, r] = OCA_SPIRAL.cells[clamp(pos - 1, 0, 62)];
     return [bx + (c + 0.5) * cw, by + (r + 0.5) * ch];
   }
@@ -415,9 +458,17 @@ class ParchisView {
   start(s) { $('panel').innerHTML = ''; this.s = s; }
   state(s) { this.s = s; }
   event(e) {
-    if (e.type === 'eat') Sound.crash();
-    else if (e.type === 'goal') Sound.gold();
-    else if (e.type === 'roll') { Sound.pop(); this.rolledAt = performance.now(); }
+    const cx = this.board ? this.board.bx + this.board.size / 2 : this.W * 0.4;
+    const cy = this.board ? this.board.by + this.board.size / 2 : this.H * 0.5;
+    if (e.type === 'eat') {
+      Sound.crash(); Stage.shake(0.65); Stage.flash('#ff5a5a', 0.22);
+      Stage.burst(cx, cy, ['#ff6b6b', '#ffd166', '#ffffff'], 24, 6);
+      Sound.say('¡Comida! ¡Cuenta veinte!', { rate: 1.12, priority: true });
+    } else if (e.type === 'goal') {
+      Sound.gold(); Stage.flash('#ffd166', 0.22);
+      Stage.burst(cx, cy, ['#ffd166', '#57e38d', '#ffffff'], 26, 6);
+      Sound.say('¡En meta! ¡Diez más!', { rate: 1.12, priority: true });
+    } else if (e.type === 'roll') { Sound.pop(); this.rolledAt = viewNow(); }
     else if (e.type === 'move') Sound.pop();
   }
   over(s) { this.s = { ...this.s, ...s }; this.confetti.rain(this.W, this.H); }
@@ -530,15 +581,37 @@ class ParchisView {
     // Panel derecho: dado y jugadores
     const rx = W * 0.71, rw = W * 0.255;
     if (s.die) drawRollingDie(x, rx + rw / 2, 196 * u, 128 * u, s.die, this.rolledAt, cur ? PARCHIS_COLORS[cur.seat] : '#ffd166');
-    const many = s.people.some(p => (p.names?.length || 1) > 1), ph = (many ? 178 : 120) * u;
+    const nSides = Math.max(1, s.people.length), gap = 14 * u, y0 = 288 * u, maxPh = (H - y0 - 22 * u - (nSides - 1) * gap) / nSides;
+    const many = s.people.some(p => (p.names?.length || 1) > 1);
+    const ph = Math.min(maxPh, (many ? (nSides <= 2 ? 340 : nSides === 3 ? 240 : 182) : 120) * u);
     s.people.forEach((p, i) => {
-      const names = p.names?.length ? p.names : [{ name: p.name }], py = 288 * u + i * (ph + 14 * u), active = p.active || p.id === s.turn, col = PARCHIS_COLORS[p.seat], cx = rx + 50 * u;
+      const names = p.names?.length ? p.names : [{ name: p.name }], py = y0 + i * (ph + gap), active = p.active || p.id === s.turn, col = PARCHIS_COLORS[p.seat], cx = rx + 50 * u;
       x.fillStyle = active ? 'rgba(54,74,136,.94)' : 'rgba(8,14,36,.84)'; x.strokeStyle = active ? col : 'rgba(255,255,255,.15)'; x.lineWidth = (active ? 6 : 2) * u;
       x.beginPath(); x.roundRect(rx, py, rw, ph, 22 * u); x.fill(); x.stroke();
       dot(x, cx, py + ph / 2, 34 * u, col); x.save(); x.translate(cx, py + ph / 2); x.scale(24 * u, 24 * u); drawHead(x, p.look); x.restore();
-      const tx = rx + 98 * u, w = rw - 112 * u, cols = names.length > 1 ? 2 : 1, cw = w / cols; x.textAlign = 'left'; x.textBaseline = 'middle';
-      names.forEach((o, q) => { const now = active && names.length > 1 && o.id === s.turn, t = fitName(`${p.away ? '💤 ' : ''}${o.name}`, cw - 10 * u, 28 * u); x.fillStyle = now ? '#ffd166' : '#fff'; x.font = `900 ${t.f}px ${FONT}`; x.fillText(t.t, tx + (q % cols) * cw, py + (names.length > 1 ? 36 : 40) * u + (q / cols | 0) * 42 * u); });
-      const t = fitName(`Meta ${p.finished}/${s.perPlayer} · Comidas ${p.eats}`, w, 25 * u); x.fillStyle = names.length > 1 ? '#cfe0ff' : '#ffd166'; x.font = `900 ${t.f}px ${FONT}`; x.fillText(t.t, tx, py + ph - 34 * u);
+      const tx = rx + 98 * u, w = rw - 112 * u, areaH = Math.max(28 * u, ph - 52 * u);
+      const cols = names.length <= 1 ? 1 : names.length <= 6 ? 2 : 3, cw = w / cols;
+      const maxRows = Math.max(1, Math.floor(areaH / (24 * u))), cap = maxRows * cols;
+      let shown = names;
+      if (names.length > cap) {
+        shown = names.slice(0, cap - 1);
+        const curIdx = active ? names.findIndex(o => o.id === s.turn) : -1;
+        if (curIdx >= cap - 1 && cap >= 2) shown[cap - 2] = names[curIdx];
+        shown.push({ name: `+${names.length - (cap - 1)}`, more: true });
+      }
+      const rows = Math.max(1, Math.ceil(shown.length / cols));
+      const stride = Math.min(42 * u, areaH / rows), fs = Math.min(28 * u, stride * 0.78);
+      const ny0 = py + 12 * u + stride / 2;
+      x.textAlign = 'left'; x.textBaseline = 'middle';
+      shown.forEach((o, q) => {
+        const isNow = active && !o.more && names.length > 1 && o.id === s.turn;
+        const label = o.more ? o.name : `${p.away ? '💤 ' : ''}${o.name}`;
+        const t = fitName(label, cw - 8 * u, fs);
+        x.fillStyle = o.more ? '#9fb2d4' : isNow ? '#ffd166' : '#fff';
+        x.font = `900 ${t.f}px ${FONT}`;
+        x.fillText(t.t, tx + (q % cols) * cw, ny0 + (q / cols | 0) * stride);
+      });
+      const t = fitName(`Meta ${p.finished}/${s.perPlayer} · Comidas ${p.eats}`, w, 24 * u); x.fillStyle = names.length > 1 ? '#cfe0ff' : '#ffd166'; x.font = `900 ${t.f}px ${FONT}`; x.fillText(t.t, tx, py + ph - 24 * u);
     });
     drawClock(x, u, s.endAt, s.phase);
     this.confetti.frame(x, dt, H);
@@ -555,9 +628,16 @@ class HangmanView {
   start(s) { $('panel').innerHTML = ''; this.s = s; }
   state(s) { this.s = s; }
   event(e) {
-    if (e.type === 'hit') Sound.good();
-    else if (e.type === 'solve') Sound.gold();
-    else if (e.type === 'miss' || e.type === 'wrong') Sound.wrong();
+    if (e.type === 'hit') {
+      Sound.good();
+      Stage.burst(this.W * 0.64, this.H * 0.32, ['#57e38d', '#ffd166', '#ffffff'], 16, 4.8);
+    } else if (e.type === 'solve') {
+      Sound.gold(); Stage.flash('#ffd166', 0.24);
+      Stage.burst(this.W * 0.64, this.H * 0.32, ['#ffd166', '#57e38d', '#ffffff'], 30, 6.2);
+      Sound.say('¡Palabra resuelta!', { rate: 1.1, priority: true });
+    } else if (e.type === 'miss' || e.type === 'wrong') {
+      Sound.wrong(); Stage.shake(0.45); Stage.flash('#ff4d5e', 0.14);
+    }
   }
   over(s) { this.s = { ...this.s, ...s }; this.confetti.rain(this.W, this.H); }
   resize(W, H, k) {
@@ -601,7 +681,8 @@ class HangmanView {
     if (!s) return;
     const cur = s.people.find(p => p.id === s.turn);
     const prog = s.turnUntil && s.roundState === 'playing' ? clamp((s.turnUntil - viewNow()) / (s.turnMs || 11000), 0, 1) : null;
-    drawBannerBar(x, W, u, s.banner || 'El Ahorcado', cur ? `Turno de ${cur.name} · Ronda ${s.round}/${s.total}` : `Ronda ${s.round}/${s.total}`, prog);
+    const sub = s.round === 0 ? 'Preparados…' : cur ? `Turno de ${cur.name}` : `Ronda ${s.round}/${s.total}`;
+    drawBannerBar(x, W, u, s.banner || 'El Ahorcado', sub, prog);
 
     // Horca a la izquierda
     this.drawGallows(x, W * 0.17, H * 0.46, u * 1.3, s.misses, s.roundState === 'reveal' && s.misses < s.maxMisses);
@@ -613,7 +694,7 @@ class HangmanView {
       x.fillStyle = '#ffd166';
       x.beginPath(); x.roundRect(rx - 140 * u, 130 * u, 280 * u, 48 * u, 99 * u); x.fill();
       x.fillStyle = '#2a1a00'; x.font = `900 ${24 * u}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.fillText(s.category, rx, 154 * u);
+      x.fillText(s.category, rx, 154 * u, 252 * u);
     }
 
     const chars = [...(s.masked || '')];

@@ -1,8 +1,36 @@
 // Utilidades compartidas por los juegos (servidor).
+const { AsyncLocalStorage } = require('async_hooks');
+const roomClock = new AsyncLocalStorage();
 
-// Reloj del servidor en ms, monótono. Los clientes lo estiman con el evento `clock`.
-const now = () => performance.now();
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Reloj virtual por sala: al pausar una partida se congela el tiempo del juego sin romper ningún temporizador.
+function createClock() {
+  let pausedAt = null, pausedMs = 0;
+  const pauseHooks = new Set(), resumeHooks = new Set();
+  return {
+    now: () => (pausedAt !== null ? pausedAt : performance.now()) - pausedMs,
+    pause() {
+      if (pausedAt !== null) return;
+      pausedAt = performance.now();
+      for (const fn of [...pauseHooks]) fn();
+    },
+    resume() {
+      if (pausedAt === null) return 0;
+      const shift = performance.now() - pausedAt;
+      pausedMs += shift; pausedAt = null;
+      for (const fn of [...resumeHooks]) fn(shift);
+      return shift;
+    },
+    onPause(fn) { pauseHooks.add(fn); return () => pauseHooks.delete(fn); },
+    onResume(fn) { resumeHooks.add(fn); return () => resumeHooks.delete(fn); },
+    get paused() { return pausedAt !== null; },
+    get pausedMs() { return pausedMs; },
+  };
+}
+const withClock = (clock, fn) => (clock ? roomClock.run(clock, fn) : fn());
+
+// Reloj del servidor en ms, monótono (pausable por sala). Los clientes lo estiman con el evento `clock`.
+const now = () => { const c = roomClock.getStore(); return c ? c.now() : performance.now(); };
+const clamp = (v, a, b) => (Number.isFinite(v) ? Math.max(a, Math.min(b, v)) : v === Infinity ? b : a);
 const pick = list => list[Math.random() * list.length | 0];
 function shuffle(list) {
   const a = [...list];
@@ -13,15 +41,34 @@ function shuffle(list) {
 // Agrupa llamadas sin perder nunca la última: la primera sale al instante y las que lleguen
 // antes de `ms` se juntan en un único envío al final de la ventana.
 function coalesce(fn, ms) {
-  let last = -Infinity, timer = null;
-  const run = () => { clearTimeout(timer); timer = null; last = now(); fn(); };
+  let last = -Infinity, timer = null, offResume = null;
+  const initClock = roomClock.getStore() || null;
+  const cancelResume = () => { if (offResume) { offResume(); offResume = null; } };
+  const deferUntilResume = clock => {
+    if (!offResume) offResume = clock.onResume(() => { cancelResume(); timer = setTimeout(run, 0); });
+  };
+  const run = () => {
+    clearTimeout(timer); timer = null;
+    const clock = roomClock.getStore() || initClock;
+    if (clock?.paused) {
+      deferUntilResume(clock);
+      return;
+    }
+    cancelResume();
+    withClock(clock, () => { last = now(); fn(); });
+  };
   const call = () => {
-    if (timer) return;
+    if (timer || offResume) return;
+    const clock = roomClock.getStore() || initClock;
+    if (clock?.paused) {
+      deferUntilResume(clock);
+      return;
+    }
     const wait = last + ms - now();
     if (wait <= 0) run(); else timer = setTimeout(run, wait);
   };
   call.flush = run;
-  call.cancel = () => { clearTimeout(timer); timer = null; };
+  call.cancel = () => { clearTimeout(timer); timer = null; cancelResume(); };
   return call;
 }
 
@@ -74,10 +121,10 @@ function announce(io, winner, { host = {}, note = '', people, noteFor, scoreOf =
     const champ = T && final ? (teams ? leader(T.wins) ?? leader(T.sides) : null) : winner;
     const top = Math.max(0, ...list.map(p => p.score)), wins = p => (teams ? champ !== null && p.team === champ : top > 0 && p.score === top);
     const { podium, counts } = (final ? io.award : io.rate)(list.map(p => ({ ...p, won: wins(p) })), teams), champs = podium.filter(p => p.won);
-    const common = { winner: champ, byTeams: teams, sides: T && final && !teams ? (both ? T.sides : null) : sides, unit, wins: T && teams ? [...T.wins] : null, match: S ? { n: S.n, total: S.total } : null, partial: !final };
+    const common = { winner: champ, byTeams: teams, sides: T && final ? (both ? T.sides : null) : sides, unit: T && final ? '' : unit, wins: T && teams ? [...T.wins] : null, match: S ? { n: S.n, total: S.total } : null, partial: !final };
     io.toHost('game:over', { ...host, note, free: !teams, podium, counts, ...common });
     for (const p of podium) {
-      const won = teams ? (champ === null ? null : p.won) : podium.length > 1 && champs.length === podium.length ? null : p.won;
+      const won = teams ? (champ === null ? null : p.won) : (podium.length <= 1 && !top) || (podium.length > 1 && champs.length === podium.length) ? null : p.won;
       const title = teams || won === null ? '' : p.won ? (champs.length > 1 ? '¡Empate en cabeza!' : '¡Has ganado!') : champs.length === 1 ? `Gana ${champs[0].name}` : 'Esta vez no';
       io.toPlayer(p.id, 'game:over', { won, title, note: T && final ? '' : notes.get(p.id), place: p.place, of: podium.length, points: counts ? p.points : 0, general: p.general || 0, pts: p.pts, total: p.total, team: p.team, ...common });
     }
@@ -90,21 +137,85 @@ function announce(io, winner, { host = {}, note = '', people, noteFor, scoreOf =
 const resultsMs = io => (io.series && !io.series.closed ? NEXT_MS : RESULTS_MS);
 
 function createMatch(io) {
-  const timers = new Set();
-  const clear = () => { timers.forEach(clearTimeout); timers.clear(); };
+  const timeouts = new Set(), intervals = new Set();
+  const clock = roomClock.getStore() || null;
+  let paused = !!clock?.paused, dead = false;
+  const run = fn => withClock(clock, fn);
+  const armTimeout = e => {
+    if (dead || paused) return;
+    e.fireAt = performance.now() + e.left;
+    e.id = setTimeout(() => { e.id = null; timeouts.delete(e); if (!dead && !paused) run(e.fn); }, e.left);
+  };
+  const startInterval = e => {
+    e.nextAt = performance.now() + e.ms;
+    e.id = setInterval(() => {
+      if (!e.alive || dead || paused) return;
+      e.nextAt = performance.now() + e.ms;
+      run(e.fn);
+    }, e.ms);
+  };
+  const armInterval = e => {
+    if (!e.alive || dead || paused) return;
+    e.nextAt = performance.now() + e.left;
+    e.delayId = setTimeout(() => {
+      e.delayId = null;
+      if (!e.alive || dead || paused) return;
+      e.nextAt = performance.now() + e.ms;
+      e.left = e.ms;
+      run(e.fn);
+      if (e.alive && !dead && !paused) startInterval(e);
+    }, e.left);
+  };
+  const clear = () => {
+    timeouts.forEach(e => { clearTimeout(e.id); e.id = null; }); timeouts.clear();
+    intervals.forEach(e => { e.alive = false; clearInterval(e.id); clearTimeout(e.delayId); e.id = e.delayId = null; }); intervals.clear();
+  };
   const m = {
     startAt: now() + COUNTDOWN_MS, phase: 'countdown',
-    after(ms, fn) { const t = setTimeout(() => { timers.delete(t); fn(); }, Math.max(0, ms)); timers.add(t); return t; },
-    every(ms, fn) { const t = setInterval(fn, ms); timers.add(t); return t; },
-    cancel(t) { clearTimeout(t); timers.delete(t); },
+    after(ms, fn) {
+      const e = { fn, left: Math.max(0, ms), fireAt: 0, id: null };
+      timeouts.add(e);
+      if (!paused && !dead) armTimeout(e);
+      return e;
+    },
+    every(ms, fn) {
+      const e = {
+        fn, ms, left: ms, nextAt: performance.now() + ms, id: null, delayId: null, alive: true,
+        clear() { e.alive = false; clearInterval(e.id); clearTimeout(e.delayId); e.id = e.delayId = null; intervals.delete(e); },
+      };
+      intervals.add(e);
+      if (!paused && !dead) startInterval(e);
+      return e;
+    },
+    cancel(e) {
+      if (!e) return;
+      if (timeouts.delete(e)) { clearTimeout(e.id); e.id = null; }
+      else if (intervals.has(e)) e.clear();
+      else clearTimeout(e);
+    },
+    setPaused(on) {
+      on = !!on;
+      if (on === paused) return;
+      paused = on;
+      if (paused) {
+        const t = performance.now();
+        for (const e of timeouts) { e.left = Math.max(0, e.fireAt - t); clearTimeout(e.id); e.id = null; }
+        for (const e of intervals) { clearInterval(e.id); clearTimeout(e.delayId); e.id = e.delayId = null; e.left = Math.max(0, e.nextAt - t); }
+      } else if (!dead) {
+        for (const e of [...timeouts]) armTimeout(e);
+        for (const e of [...intervals]) armInterval(e);
+      }
+    },
     finish(winner, result) {
       if (m.phase === 'finished') return;
       m.phase = 'finished'; clear();
+      io._onFinish?.(!io.series || !!io.series.last);
       const champ = announce(io, winner, result);
-      m.after(resultsMs(io), () => io.end(champ));
+      m.after(resultsMs(io), () => { io?._matches?.delete(m); io.end(champ); });
     },
-    stop() { m.phase = 'finished'; clear(); },
+    stop() { dead = true; m.phase = 'finished'; clear(); io?._matches?.delete(m); },
   };
+  io?._matches?.add(m);
   return m;
 }
 
@@ -140,4 +251,4 @@ const mean = list => (list.length ? list.reduce((a, b) => a + b, 0) / list.lengt
 const leader = ([a, b], margin = 0) => (Math.abs(a - b) <= margin ? null : a > b ? 0 : 1);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-module.exports = { now, clamp, pick, shuffle, coalesce, noteLag, graceOf, stampOf, roster, announce, resultsMs, createMatch, createAway, mean, leader, plural, teamsHere, byTeams, evenSides, teamTotals, COUNTDOWN_MS };
+module.exports = { now, roomClock, createClock, withClock, clamp, pick, shuffle, coalesce, noteLag, graceOf, stampOf, roster, announce, resultsMs, createMatch, createAway, mean, leader, plural, teamsHere, byTeams, evenSides, teamTotals, COUNTDOWN_MS };

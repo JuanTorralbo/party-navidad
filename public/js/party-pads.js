@@ -8,29 +8,52 @@ Object.assign(PADS, {
   // gesto no le quita la carta de debajo del dedo a nadie.
   'polilla': {
     panel: true, free: true,
-    start(d) { this.s = d.current; this.sel = null; this.slip = 0; this.slapped = false; this.note = null; },
+    start(d) {
+      this.s = d.current; this.sel = null;
+      this.slip = d.current?.slip?.until || 0; this.fake = !!d.current?.slip?.fake;
+      this.slipPending = 0; this.slapped = !!d.current?.special?.done?.includes(me?.id); this.note = null;
+    },
     mount(box) {
       this.box = box; box.className = 'p-moth'; this.cards = new Map(); this.whoKey = this.pilesHtml = this.barFor = this.waitFor = null;
-      box.innerHTML = '<div class="top"><div class="piles"></div><div class="say"><b></b><span></span><div class="time"><i></i></div></div></div><div class="who"></div><div class="hand"></div><div class="acts"><button id="mPlay">Jugar</button><button id="mCheat">Colar</button><button id="mFake">Amago</button><button id="mDraw">Robar carta</button></div><button id="mSlap">¡ZAS!</button>';
+      box.innerHTML = '<div class="top"><div class="piles"></div><div class="say"><b></b><span></span><div class="time"><i></i></div></div></div><div class="who"></div><div class="hand"></div><div class="acts"><button id="mPlay" disabled>Jugar</button><button id="mCheat" disabled>Colar</button><button id="mFake" disabled>Amago</button><button id="mDraw" disabled>Robar carta</button></div><button id="mSlap">¡ZAS!</button>';
       this.q = s => box.querySelector(s);
       onPress($('mPlay'), () => this.play(this.sel)); onPress($('mCheat'), () => this.cheat(this.sel)); onPress($('mFake'), () => this.cheat(this.sel, true));
       onPress($('mDraw'), () => { if (this.turn()) { send({ type: 'draw' }); buzz(10); } });
-      onPress($('mSlap'), () => { if (this.slapped) return; this.slapped = true; send({ type: 'slap', t: Clock.now() }); buzz(60); this.render(); });
-      this.fit = () => this.place(); addEventListener('resize', this.fit); this.render();
+      onPress($('mSlap'), () => { if (!this.s || this.slapped || this.s.special?.done?.includes(me?.id)) return; this.slapped = true; send({ type: 'slap', t: Clock.now() }); buzz(60); this.render(); });
+      this.fit = () => this.place(); addEventListener('resize', this.fit);
+      this.ro?.disconnect(); this.ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(this.fit) : null;
+      this.ro?.observe(this.q('.hand'));
+      this._onBlur = () => this.onPause(true);
+      this._onVis = () => { if (document.hidden) this.onPause(true); };
+      addEventListener('blur', this._onBlur); document.addEventListener('visibilitychange', this._onVis);
+      this.render();
     },
-    stop() { removeEventListener('resize', this.fit); },
+    onPause(on) {
+      if (!on || !this.cards) return;
+      let hadDrag = false;
+      for (const el of this.cards.values()) {
+        if (el.drag) {
+          el.drag = null;
+          el.style.transition = el.style.zIndex = '';
+          el.style.transform = `translate(${el.x0}px,${el.y0}px)`;
+          hadDrag = true;
+        }
+      }
+      if (hadDrag && this.box) this.place();
+    },
+    stop() { removeEventListener('resize', this.fit); this.ro?.disconnect(); this.ro = null; if (this._onBlur) removeEventListener('blur', this._onBlur); if (this._onVis) document.removeEventListener('visibilitychange', this._onVis); this._onBlur = this._onVis = null; },
     event(e) {
-      if (e.type === 'hand') { if (e.special?.kind !== 'mosquito') this.slapped = false; const was = this.turn(); this.s = e; if (!was && this.turn()) { buzz([30, 40, 30]); pulse('#ffd166', 220); } }
-      if (e.type === 'nope') { this.tell(e.text); buzz(90); pulse('#ff6b7a', 180); }
+      if (e.type === 'hand') { if (e.special?.kind !== 'mosquito') this.slapped = false; else if (e.special.done?.includes(me?.id)) this.slapped = true; const was = this.turn(); this.s = e; if (!was && this.turn()) { buzz([30, 40, 30]); pulse('#ffd166', 220); } }
+      if (e.type === 'nope') { this.slipPending = 0; this.tell(e.text); buzz(90); pulse('#ff6b7a', 180); }
       if (e.type === 'gift') { this.tell(`${e.from} te regala una carta`); buzz(40); }
-      if (e.type === 'slipping') { this.slip = e.until; this.fake = e.fake; padTimer(setTimeout(() => { this.slip = 0; if (this.box) this.render(); }, Math.max(0, e.until - Clock.now()) + 400)); }
-      if (e.type === 'away') { this.slip = 0; this.tell('¡Colada! Nadie se ha dado cuenta', 'ok'); buzz([15, 30, 15]); pulse('#57e38d', 220); }
-      if (e.type === 'caught') { this.slip = 0; this.tell(`¡${e.by} te ha pillado! Ahora la chinche eres tú`); buzz([120, 50, 120]); pulse('#ff4d5e', 300); }
+      if (e.type === 'slipping') { this.slipPending = 0; this.slip = e.until; this.fake = e.fake; padAt(e.until + 400, () => { if (this.slip === e.until) this.slip = 0; if (this.box) this.render(); }); }
+      if (e.type === 'away') { this.slip = 0; this.slipPending = 0; this.tell('¡Colada! Nadie se ha dado cuenta', 'ok'); buzz([15, 30, 15]); pulse('#57e38d', 220); }
+      if (e.type === 'caught') { this.slip = 0; this.slipPending = 0; this.tell(`¡${e.by} te ha pillado! Ahora la chinche eres tú`); buzz([120, 50, 120]); pulse('#ff4d5e', 300); }
       if (e.type === 'catch') { this.tell(`¡Has pillado a ${e.name}! Ya puedes hacer trampas`, 'ok'); buzz([20, 30, 20, 30, 60]); pulse('#57e38d', 260); }
       if (e.type === 'miss') { this.tell(`${e.name} no hacía nada. Robas una carta`); buzz(150); pulse('#ff6b7a', 240); }
       if (this.box && this.s) this.render();
     },
-    tell(text, cls = '') { this.note = { text, cls, until: performance.now() + 2600 }; padTimer(setTimeout(() => { if (this.box) this.render(); }, 2650)); },
+    tell(text, cls = '') { this.note = { text, cls, until: Clock.now() + 2600 }; padAfter(2650, () => { if (this.box) this.render(); }); },
     turn() { return !!this.s?.turn && !this.s.special; },
     // ¿Se puede soltar esta carta ahora mismo?
     ok(c) {
@@ -39,20 +62,30 @@ Object.assign(PADS, {
       return this.turn() && s.piles.some(p => c.v === p.v % 5 + 1 || c.v === (p.v + 3) % 5 + 1);
     },
     gifting() { return this.s.special?.kind === 'arana' && this.s.mine; },
-    canCheat() { return !this.s.guard && !this.slip && Clock.now() >= this.s.readyAt; },
-    play(n) { const c = this.s.hand.find(q => q.n === n); if (!c || this.gifting()) return; send({ type: 'play', n }); buzz(10); this.sel = null; this.render(); },
-    cheat(n, fake = false) { if (n === null || !this.canCheat()) return; send({ type: 'cheat', n, fake, t: Clock.now() }); this.sel = null; this.slip = Clock.now() + 2600; this.fake = fake; this.render(); },
+    canCheat() {
+      if (!this.s) return false;
+      const slipping = this.slip && Clock.now() < this.slip, pending = this.slipPending && Clock.now() < this.slipPending;
+      return !this.s.guard && !this.s.special && !slipping && !pending && Clock.now() >= this.s.readyAt;
+    },
+    play(n) { if (!this.s) return; const c = this.s.hand.find(q => q.n === n); if (!c || this.gifting()) return; send({ type: 'play', n }); buzz(10); this.sel = null; this.render(); },
+    cheat(n, fake = false) {
+      if (!this.s || n === null || !this.canCheat()) return;
+      if (!fake && this.s.hand.length < 2) { this.tell('La última no se puede colar'); this.render(); return; }
+      this.slipPending = Clock.now() + 800;
+      padAfter(820, () => { if (this.slipPending && Clock.now() >= this.slipPending) { this.slipPending = 0; if (this.box) this.render(); } });
+      send({ type: 'cheat', n, fake, t: Clock.now() }); this.sel = null; this.render();
+    },
     // Un aviso reciente manda en el título, pero sin tapar que es tu turno ni el tiempo que queda.
     status() {
-      const [a, b, cls, until, total] = this.now(), n = this.note; if (!n || performance.now() > n.until) return [a, b, cls, until, total];
+      const [a, b, cls, until, total] = this.now(), n = this.note; if (!n || Clock.now() > n.until) return [a, b, cls, until, total];
       return [n.text, until ? `${a}: ${b[0].toLowerCase()}${b.slice(1)}` : '', n.cls || 'bad', until, total];
     },
     now() {
-      const s = this.s, sp = s.special, mine = s.hand.some(c => this.ok(c));
-      if (sp?.kind === 'mosquito') return s.mine ? ['¡Mosquito!', 'Los demás dan la palmada: el último roba dos'] : ['¡Palmada dada!', 'Espera a los demás', 'ok'];
+      const s = this.s, sp = s.special, mine = s.hand.some(c => this.ok(c)), slapped = this.slapped || !!sp?.done?.includes(me?.id);
+      if (sp?.kind === 'mosquito') return s.mine ? ['¡Mosquito!', 'Los demás dan la palmada: el último roba dos'] : slapped ? ['¡Palmada dada!', 'Espera a los demás', 'ok'] : ['¡Mosquito!', '¡Da la palmada ya!', 'turn', sp.until, 4500];
       if (sp?.kind === 'cucaracha') return mine ? [`¡Suelta tu ${sp.v}!`, 'El primero que llegue se la quita', 'turn', sp.until, 4500] : ['Cucaracha', `Buscan otro ${sp.v} y no lo tienes`];
       if (sp?.kind === 'arana') return this.gifting() ? [this.sel === null ? 'Elige una carta para regalar' : '¿A quién se la das?', 'Las polillas no valen', 'turn', sp.until, 9000] : ['Araña', 'Alguien va a recibir una carta'];
-      if (this.slip) return [this.fake ? 'Amagando…' : 'La carta está cayendo…', 'Disimula', 'sly', this.slip, 2600];
+      if (this.slip && Clock.now() < this.slip) return [this.fake ? 'Amagando…' : 'La carta está cayendo…', 'Disimula', 'sly', this.slip, 2600];
       if (s.turn) { const v = [...new Set(s.piles.flatMap(p => [(p.v + 3) % 5 + 1, p.v % 5 + 1]))].sort(); return mine ? ['Tu turno', `Juega ${v.slice(0, -1).join(', ')} o ${v.at(-1)}`, 'turn', s.turn, s.turnMs] : ['Tu turno', 'No te encaja ninguna: roba', 'turn', s.turn, s.turnMs]; }
       if (s.guard) return ['Eres la chinche', Clock.now() < s.blockedUntil ? 'Has fallado: espera un momento' : 'Mira la tele y toca a quien cuele una carta', 'guard'];
       return s.hand.length < 2 ? ['Te queda una', 'La última hay que jugarla en tu turno'] : ['Mira la tele', 'Desliza una carta hacia abajo para colarla'];
@@ -70,14 +103,14 @@ Object.assign(PADS, {
         this.whoKey = key; const el = q('.who'), off = give ? this.sel === null : Clock.now() < s.blockedUntil; el.className = `who n${who.length > 8 ? 4 : who.length > 4 ? 3 : Math.max(2, who.length)} ${give ? 'give' : ''} ${who.length > 8 ? 'many' : ''}`; el.style.display = who.length ? '' : 'none';
         el.innerHTML = who.map(o => personBtn(o, `<i>${o.count}</i>`)).join('');
         el.querySelectorAll('button').forEach(btn => { btn.disabled = off; onPress(btn, () => { if (btn.disabled) return; if (give) { send({ type: 'give', to: btn.dataset.id, n: this.sel }); this.sel = null; } else send({ type: 'accuse', id: btn.dataset.id, t: Clock.now() }); buzz(20); btn.classList.add('hit'); }); });
-        if (off && !give) padTimer(setTimeout(() => { if (this.box) this.render(); }, s.blockedUntil - Clock.now() + 20));
+        if (off && !give && this.blockFor !== s.blockedUntil) { this.blockFor = s.blockedUntil; padAt(s.blockedUntil + 20, () => { if (this.box) this.render(); }); }
       }
-      const c = s.hand.find(o => o.n === this.sel), slap = s.special?.kind === 'mosquito' && !s.mine && !this.slapped;
+      const c = s.hand.find(o => o.n === this.sel), slap = s.special?.kind === 'mosquito' && !s.mine && !this.slapped && !s.special.done?.includes(me?.id);
       $('mPlay').style.display = $('mCheat').style.display = $('mFake').style.display = c && !give ? '' : 'none';
       $('mPlay').disabled = !c || !this.ok(c); $('mFake').disabled = !this.canCheat(); $('mCheat').disabled = !this.canCheat() || s.hand.length < 2;
       $('mCheat').style.visibility = $('mFake').style.visibility = s.guard ? 'hidden' : '';
       $('mDraw').style.display = c || give ? 'none' : ''; $('mDraw').disabled = !this.turn(); $('mSlap').style.display = slap ? 'block' : 'none';
-      if (s.readyAt > Clock.now() && this.waitFor !== s.readyAt) { this.waitFor = s.readyAt; padTimer(setTimeout(() => { if (this.box) this.render(); }, s.readyAt - Clock.now() + 20)); }
+      if (s.readyAt > Clock.now() && this.waitFor !== s.readyAt) { this.waitFor = s.readyAt; padAt(s.readyAt + 20, () => { if (this.box) this.render(); }); }
       this.place();
     },
     // Coloca las cartas lo más grandes que quepan.
@@ -97,16 +130,18 @@ Object.assign(PADS, {
     },
     make(c) {
       const el = document.createElement('button'); el.style.backgroundImage = `url(${cardUrl(c)})`; el.setAttribute('aria-label', `${c.k === 'num' ? 'Carta' : CARD[c.k].name} ${c.k === 'polilla' ? '' : c.v}`);
-      const move = e => { const d = el.drag; if (!d || d.id !== e.pointerId) return; d.dx = e.clientX - d.x; d.dy = e.clientY - d.y; el.style.transition = 'none'; el.style.zIndex = 5; el.style.transform = `translate(${el.x0 + d.dx}px,${el.y0 + d.dy}px)`; };
+      const move = e => { if (window.gamePaused) return; const d = el.drag; if (!d || d.id !== e.pointerId) return; d.dx = e.clientX - d.x; d.dy = e.clientY - d.y; el.style.transition = 'none'; el.style.zIndex = 5; el.style.transform = `translate(${el.x0 + d.dx}px,${el.y0 + d.dy}px)`; };
       const pick = () => { if (this.gifting() && c.k === 'polilla') return; this.sel = this.sel === c.n ? null : c.n; buzz(6); };
-      el.onpointerdown = e => { if (el.drag) return; e.preventDefault(); el.setPointerCapture(e.pointerId); el.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; };
+      el.onpointerdown = e => { if (window.gamePaused || el.drag) return; e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch {} el.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; };
       el.onpointermove = move;
-      el.onpointerup = el.onpointercancel = e => {
-        const d = el.drag; if (!d || d.id !== e.pointerId) return; move(e); el.drag = null; el.style.transition = el.style.zIndex = '';
-        if (e.type === 'pointerup') { if (d.dy < -50 && !this.gifting()) this.play(c.n); else if (d.dy > 50 && !this.gifting()) { if (this.s.guard) this.tell('La chinche no puede hacer trampas'); this.cheat(c.n); } else if (Math.hypot(d.dx, d.dy) < 14) pick(); }
+      el.onpointerup = el.onpointercancel = el.onlostpointercapture = e => {
+        const d = el.drag; if (!d || d.id !== e.pointerId) return;
+        if (!window.gamePaused) move(e);
+        el.drag = null; el.style.transition = el.style.zIndex = '';
+        if (!window.gamePaused && e.type === 'pointerup') { if (d.dy < -50 && !this.gifting()) this.play(c.n); else if (d.dy > 50 && !this.gifting()) { if (this.s.guard) this.tell('La chinche no puede hacer trampas'); this.cheat(c.n); } else if (Math.hypot(d.dx, d.dy) < 14) pick(); }
         if (this.box) this.render();
       };
-      el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); this.render(); } };
+      el.onkeydown = e => { if (window.gamePaused) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); this.render(); } };
       return el;
     },
   },
@@ -121,21 +156,29 @@ Object.assign(PADS, {
       if (e.type === 'state') { this.s = e; if (this.box && live) this.render(); }
     },
     msg(a, b = '', cls = '', extra = '') { this.box.innerHTML = `<div class="msg ${cls}"><h1>${a}</h1><p>${b}</p>${extra}</div>`; },
+    onPause(on) { if (on) this._hidePeek?.(); },
+    stop() { if (this._onBlur) removeEventListener('blur', this._onBlur); if (this._onVis) document.removeEventListener('visibilitychange', this._onVis); this._onBlur = this._onVis = null; this._hidePeek = null; },
     // El secreto solo se ve mientras se aprieta, para que nadie lo lea de reojo.
     peek(big) {
       const s = this.s, el = this.box.querySelector('.peek'), face = on => { el.classList.toggle('on', on); el.innerHTML = on ? (s.spy ? `<small>${esc(s.category)}</small><b>Eres el impostor</b>${big ? `<small>Disimula${s.spies > 1 ? ': hay otro como tú' : ''}</small>` : ''}` : `<small>${esc(s.category)}</small><b>${esc(s.word)}</b>`) : big ? '<b>Mantén pulsado</b><small>para ver tu palabra</small>' : '<small>Mantén pulsado para ver tu palabra</small>'; };
+      this._hidePeek = () => face(false);
+      if (this._onBlur) removeEventListener('blur', this._onBlur);
+      if (this._onVis) document.removeEventListener('visibilitychange', this._onVis);
+      this._onBlur = () => this._hidePeek?.();
+      this._onVis = () => { if (document.hidden) this._hidePeek?.(); };
+      addEventListener('blur', this._onBlur); document.addEventListener('visibilitychange', this._onVis);
       face(false);
-      el.onpointerdown = e => { e.preventDefault(); el.setPointerCapture(e.pointerId); face(true); buzz(10); if (s.phase === 'secret') send({ type: 'seen' }); };
+      el.onpointerdown = e => { if (window.gamePaused) return; e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch {} face(true); buzz(10); if (s.phase === 'secret') send({ type: 'seen' }); };
       el.onpointerup = el.onpointercancel = el.onlostpointercapture = () => face(false);
       el.onkeydown = e => { if (e.key === ' ' && !e.repeat) { e.preventDefault(); face(true); if (s.phase === 'secret') send({ type: 'seen' }); } }; el.onkeyup = () => face(false);
     },
     ask(title, sub, place, button, type) {
       this.box.innerHTML = `<form class="pane"><h2>${title}</h2><p>${sub}</p><input id="sTxt" maxlength="${type === 'clue' ? 24 : 30}" placeholder="${place}" aria-label="${place}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send"><p id="sErr" role="alert"></p><button class="btn big">${button}</button></form>${type === 'clue' ? '<button class="peek"></button>' : ''}`;
-      const btn = this.box.querySelector('form button'); if (type === 'clue') { $('sTxt').oninput = () => { btn.textContent = $('sTxt').value.trim() ? 'Enviar a la tele' : button; }; this.peek(false); }
-      this.box.querySelector('form').onsubmit = e => { e.preventDefault(); const text = $('sTxt').value.trim(); if (!text && type === 'final') return; send({ type, text }); };
+      const btn = this.box.querySelector('form button'); if (type === 'clue') { $('sTxt').oninput = () => { if (window.gamePaused) return; btn.textContent = $('sTxt').value.trim() ? 'Enviar a la tele' : button; }; this.peek(false); }
+      this.box.querySelector('form').onsubmit = e => { e.preventDefault(); if (window.gamePaused) return; const text = $('sTxt').value.trim(); if (!text && type === 'final') return; send({ type, text }); };
     },
     render() {
-      const s = this.s, key = [s.phase, s.round, s.turn, s.who, s.guessing, s.others?.length || 0].join();
+      const s = this.s, key = [s.phase, s.round, s.turn, s.who, s.guessing, s.spies, s.others?.length || 0].join();
       if (key === this.key) { if (s.phase === 'vote') { const bar = this.box.querySelector('.time i'); if (bar && this.until !== s.until) { this.until = s.until; runBar(bar, s.until, 3000); } } return; }
       this.key = key; document.activeElement?.blur();
       if (s.phase === 'secret') { this.box.innerHTML = `<p class="n">Ronda ${s.round + 1} de ${s.total}</p><button class="peek big"></button><p>Que nadie mire tu móvil</p>`; this.peek(true); buzz([40, 40, 40]); pulse('#ffd166', 220); } else if (s.phase === 'clues' && s.turn) { this.ask('Te toca', 'Di una pista en voz alta, de una o dos palabras', 'Escríbela (opcional)', 'Ya la he dicho', 'clue'); buzz([60, 40, 60]); pulse('#ffd166', 240); } else if (s.phase === 'clues') { this.msg(`Habla ${esc(s.who || '')}`, 'Escucha su pista', '', '<button class="peek"></button>'); this.peek(false); } else if (s.phase === 'vote') this.vote(); else if (s.phase === 'reveal') this.msg('Mira la tele', 'Se cuentan los votos'); else if (s.phase === 'last') { if (s.guessing) { this.ask('¡Te han pillado!', `Adivina la palabra y te llevas puntos. Categoría: ${esc(s.category)}`, '¿Cuál era la palabra?', 'Enviar', 'final'); buzz([120, 50, 120]); pulse('#ff4d5e', 300); } else this.msg('Última oportunidad', 'El impostor intenta adivinar la palabra'); } else if (s.phase === 'score') { this.msg(s.gained ? `+${s.gained}` : 'Nada esta vez', `La palabra era «${esc(s.word)}»`, s.gained ? 'good' : 'bad', `<p>${s.points} puntos en total</p>`); buzz(s.gained ? [20, 30, 20] : 80); }
@@ -145,23 +188,23 @@ Object.assign(PADS, {
       this.box.innerHTML = `<h2>${s.spies > 1 ? 'Vota a los dos impostores' : '¿Quién es el impostor?'}</h2><div class="time"><i></i></div><div class="votes n${s.others.length > 8 ? 3 : 2}">${s.others.map(o => personBtn(o, o.clue ? `<span>${esc(o.clue)}</span>` : '')).join('')}</div><button class="peek"></button>`;
       runBar(this.box.querySelector('.time i'), s.until, Math.max(s.until - Clock.now(), 1)); this.peek(false); buzz([40, 40, 40]);
       const mark = () => this.box.querySelectorAll('.votes button').forEach(b => b.setAttribute('aria-pressed', mine.has(b.dataset.id))); mark();
-      this.box.querySelectorAll('.votes button').forEach(b => { b.onclick = () => { const id = b.dataset.id; if (mine.has(id)) mine.delete(id); else { if (mine.size >= s.spies) mine.delete([...mine][0]); mine.add(id); } send({ type: 'vote', ids: [...mine] }); buzz(10); mark(); }; });
+      this.box.querySelectorAll('.votes button').forEach(b => { b.onclick = () => { if (window.gamePaused) return; const id = b.dataset.id; if (mine.has(id)) mine.delete(id); else { while (mine.size >= s.spies) mine.delete([...mine][0]); mine.add(id); } send({ type: 'vote', ids: [...mine] }); buzz(10); mark(); }; });
     },
   },
 
   // ---------- ¿Quién es quién? ----------
   'quien': {
     panel: true,
-    start(d) { this.solo = d.mode !== 'equipos'; this.s = d.current; this.board = d.board; this.tab = 'q'; this.key = ''; this.mates = new Map(); },
+    start(d) { this.solo = d.mode !== 'equipos'; this.s = d.current; this.board = d.board; this.tab = 'q'; this.key = ''; this.mates = new Map(Array.isArray(d.current?.mates) ? d.current.mates : []); },
     mount(box) { this.box = box; box.className = 'p-who ' + (this.solo ? 'free' : 't' + me.team); this.key = ''; this.s ? this.render() : this.msg('Mira la tele', this.solo ? 'Ahí están las 24 caras' : 'Ahí está vuestro tablero'); },
     msg(a, b = '', cls = '', extra = '') { this.box.innerHTML = `<div class="msg ${cls}"><h1>${a}</h1><p>${b}</p>${extra}</div>`; },
     event(e) {
       if (e.type === 'mate') { this.mates.set(e.name, e.text); if (this.box && live) this.tags(); }
-      if (e.type === 'state') { if (e.round !== this.s?.round) this.mates = new Map(); this.s = e; if (this.box && live) this.render(); }
+      if (e.type === 'state') { if (Array.isArray(e.mates)) this.mates = new Map(e.mates); else if (e.round !== this.s?.round) this.mates = new Map(); this.s = e; if (this.box && live) this.render(); }
     },
     render() {
       const s = this.s, key = s.phase + s.round;
-      if (key === this.key) { if (this.until !== s.until) { this.until = s.until; const bar = this.box.querySelector('.time i'); if (bar) runBar(bar, s.until, 2000); } return; }
+      if (key === this.key) { if (this.until !== s.until) { this.until = s.until; const bar = this.box.querySelector('.time i'); if (bar) runBar(bar, s.until, 2000); } if (s.phase === 'vote' && !s.skip) this.tags(); return; }
       this.key = key; this.until = s.until;
       if (s.phase === 'reveal') {
         const l = s.last; buzz(l?.yes ? [20, 30, 20] : 60);

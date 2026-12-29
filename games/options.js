@@ -3,7 +3,7 @@
 //   meta.mode   'solo' | 'equipos' (lo habitual en ese juego)
 //   meta.time   { label, def, list: [[valor, nombre], …] }
 //   meta.rounds { label, def, list: [...], series: true si cada ronda es una partida entera }
-const { teamsHere } = require('./util');
+const { teamsHere, roomClock, withClock } = require('./util');
 const ranking = require('../ranking');
 
 const SERIES = { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true };
@@ -16,18 +16,22 @@ function settings(meta, room, opts = {}) {
   return { choice: opts.choice, mode: both && want === 'equipos' ? 'equipos' : 'solo', time: choose(meta.time, opts.time), rounds: choose(meta.rounds, opts.rounds) };
 }
 // Las instrucciones del móvil, con lo que se ha elegido de verdad.
-function rulesOf(meta, s) {
-  const time = meta.time?.list.find(o => o[0] === s.time)?.[1], base = meta.rules?.[s.mode] || meta.instructions;
-  const facts = [time && `${meta.time.short || 'Tiempo'}: ${time}`, meta.rounds && `${meta.rounds.short || 'Partidas'}: ${s.rounds}`].filter(Boolean).join(' · ');
+function rulesOf(meta, s, customBase = null) {
+  const labelOf = (set, v) => { const o = set?.list.find(x => value(x) === v); return o === undefined ? v : Array.isArray(o) ? o[1] : String(o); };
+  const time = meta.time ? labelOf(meta.time, s.time) : '';
+  const rounds = meta.rounds ? labelOf(meta.rounds, s.rounds) : '';
+  const base = customBase || meta.rules?.[s.mode] || meta.instructions;
+  const facts = [time && `${meta.time.short || 'Tiempo'}: ${time}`, rounds && `${meta.rounds.short || 'Partidas'}: ${rounds}`].filter(Boolean).join(' · ');
   return [s.mode === 'equipos' ? '👥 Por equipos: cuentan los puntos de todos los tuyos.' : '👤 Individual: cada cual juega para sí.', ...base, ...(facts ? [`⚙️ ${facts}`] : [])];
 }
 
 function create(Game, room, io, opts) {
   if (Game.meta.hidden) return Game.create(room, io, opts || {});
   const { meta } = Game, s = settings(meta, room, opts), rules = rulesOf(meta, s), total = meta.rounds?.series ? s.rounds : 1;
-  let n = 0, inner = null, stopped = false;
+  const clock = roomClock.getStore() || null;
+  let n = 0, inner = null, stopped = false, closeTimer = null;
   const tally = { sum: new Map(), wins: [0, 0], sides: [0, 0] };
-  const dress = d => ({ ...d, mode: s.mode, ...(d.instructions ? { instructions: rules } : {}), ...(total > 1 ? { match: { n, total } } : {}) });
+  const dress = d => ({ ...d, mode: s.mode, ...(d.instructions ? { instructions: d.instructions !== meta.instructions ? rulesOf(meta, s, d.instructions) : rules } : {}), ...(total > 1 ? { match: { n, total } } : {}) });
   // Por equipos, en los juegos que no pintan el equipo, cada nombre lleva su bola de color en la tele.
   const dot = p => (p.names ? { ...p, names: p.names.map(o => ({ ...o, name: mark(o.id) + o.name })) } : { ...p, name: DOTS[p.team] + p.name }), mark = id => DOTS[room.players.get(id)?.team] || '';
   const paint = d => (meta.dots && s.mode === 'equipos' && d?.people ? { ...d, people: d.people.map(dot) } : d);
@@ -37,6 +41,7 @@ function create(Game, room, io, opts) {
 
   function next() {
     n++;
+    io._onStart?.();
     inner = Game.create(room, {
       ...io, series,
       toHost: (ev, d) => io.toHost(ev, ev === 'game:event' ? d : paint(wrap(ev, d))), toPlayers: (ev, d) => io.toPlayers(ev, wrap(ev, d)), toPlayer: (id, ev, d) => io.toPlayer(id, ev, wrap(ev, d)),
@@ -45,8 +50,11 @@ function create(Game, room, io, opts) {
       end: winner => {
         if (stopped) return;
         if (!series || series.closed) return io.end(winner);
-        if (enough()) return next();
-        const w = series.close(); setTimeout(() => { if (!stopped) io.end(w); }, 7000); // se ha ido gente: se cierra con lo que había
+        if (enough()) return withClock(clock, next);
+        if (!series.close) return io.end(winner);
+        io._onFinish?.(true);
+        const w = series.close();
+        closeTimer = setTimeout(() => { if (!stopped) withClock(clock, () => io.end(w)); }, 7000); // se ha ido gente: se cierra con lo que había
       },
     }, s);
   }
@@ -55,7 +63,8 @@ function create(Game, room, io, opts) {
     input: (id, d) => inner.input(id, d), hostInput: d => inner.hostInput?.(d), hostState: () => paint(dress(inner.hostState())),
     playerState: id => { const d = inner.playerState(id); return d && dress(d); },
     offline: id => inner.offline?.(id), leave: id => inner.leave?.(id),
-    stop() { stopped = true; inner.stop(); }, get test() { return inner.test; },
+    pause: on => inner?.pause?.(on),
+    stop() { stopped = true; clearTimeout(closeTimer); closeTimer = null; inner.stop(); }, get test() { return inner.test; },
   };
 }
 

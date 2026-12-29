@@ -1,4 +1,4 @@
-# 🎄 Party Navidad (v0.11.0)
+# 🎄 Party Navidad (v0.12.0)
 
 Juegos de fiesta estilo **AirConsole**: un ordenador/tele hace de pantalla y los **móviles de los jugadores son los mandos** (sin instalar nada, solo escanear un QR).
 
@@ -20,6 +20,9 @@ npm start
 - **Modo fiesta** juega varios juegos seguidos en orden aleatorio, con accesos rápidos (**Rápida 3**, **Normal 5**, **Clásicos**, **Sin cámara**, **Todos**), elección de **cada cual para sí / por equipos / alternando** para los juegos que valen de las dos maneras, botón **Pausar** entre juegos y podio final de 3 escalones. Si la tele se recarga, la fiesta sigue por donde iba.
 - **Elegir juego desde el móvil**: quien lleva más tiempo en la sala (📱 junto a su nombre en la tele) tiene el botón **🎮 Elegir juego** y maneja también el modo fiesta. Si se va, le toca a la siguiente persona.
 - **Salir** de un juego pregunta antes; en el modo fiesta se puede saltar solo ese juego.
+- **Pausa global transparente (`⏸`)**: durante cualquier partida, **cualquier jugador** (desde su móvil o desde la tele, o pulsando `P`) puede pulsar Pausa. El reloj del servidor, los temporizadores, la música y los controles se congelan al instante con efecto sonoro propio, y tanto la tele como los móviles muestran **JUEGO PAUSADO — por: [avatar y nombre]** junto al cronómetro de pausa en vivo.
+- **Filtros, botón «Al azar» y atajos en la tele**: pestañas de categoría (`✨ Todos`, `⭐ Favoritos`, `📱 Mundo real`, `⚡ Acción`, `🎭 Fiesta`, `🎲 Clásicos`), botón **`🎲 Al azar`** y atajos de teclado (`P` pausa/reanuda, `M` música, `F` pantalla completa en el lobby, `Esc` cerrar/reanudar).
+- **Probador rápido de sensores en el móvil**: en la sala de espera (`#wait`), cada móvil tiene **`🧭 Probar sensores`** para comprobar inclinación, micrófono o abrir la página HTTPS con calma antes de empezar la primera partida.
 
 ## Jugar desde la nube (GitHub Codespaces)
 Un ordenador de GitHub ejecuta el servidor; la tele y los móviles entran por internet, sin compartir WiFi y sin avisos de certificado.
@@ -50,9 +53,9 @@ Los móviles solo dejan usar la cámara y el sensor de giro en páginas HTTPS, a
 - **Primer aviso de certificado**: como es autofirmado, la primera vez el móvil avisa de que la conexión no es privada:
   - En **iPhone (Safari)**: *Mostrar detalles → visitar este sitio web → Visitar sitio web*. Si antes había un certificado antiguo (>398 días) de una versión anterior y Safari lo rechaza, borra solo `data/https-cert.pem` y `data/https-key.pem` y reinicia el servidor para regenerarlo (no borres `data/ranking.json`).
   - En **Android (Chrome)**: *Configuración avanzada → Acceder a … (sitio no seguro)*.
-- **Privacidad y alternativa**: la imagen de la cámara nunca sale del móvil. Si un móvil (p. ej. iPhone con certificado local) bloquea el giroscopio, el juego activa automáticamente un **seguimiento óptico por cámara** para que los duendes sigan el movimiento real del salón (más arrastre táctil opcional). Quien no quiera cámara puede jugar en el bosque 360° deslizando el dedo.
+- **Privacidad y alternativa**: la imagen de la cámara nunca sale del móvil. Si un móvil (p. ej. iPhone con certificado local) bloquea el giroscopio, el juego activa automáticamente un **seguimiento óptico por cámara** para que los duendes sigan el movimiento real del salón (más arrastre táctil opcional). Quien no quiera cámara puede jugar en el bosque deslizando el dedo.
 - **El volante se centra solo**: si alguien empieza con el móvil en vertical y lo tumba (también en plena carrera), esa postura pasa a ser el recto. Y si la carrera empieza sin que haya tocado «¡Listo!», conduce igual.
-- **Karts sin sensor**: si un móvil no da el giro, o alguien lo prefiere, aparece un volante en la pantalla que se gira con el dedo. Para que ningún móvil vea el aviso de certificado hace falta un HTTPS de confianza por delante: `SECURE_URL=https://… npm start`.
+- **Karts sin sensor**: si un móvil no da el giro, o alguien lo prefiere, aparece un volante en la pantalla que se gira con el dedo. Para que ningún móvil vea el aviso de certificado hace falta un HTTPS de confianza por delante: `SECURE_URL=https://… npm start`. Si el navegador trae el sensor apagado (pasa en Brave), el propio móvil explica dónde encenderlo.
 
 ## Lista rápida para probar en el salón (WiFi real)
 1. **Reinicia `npm start`** si ya había un servidor antiguo encendido (los cambios en `server.js`, `secure.js`, `ranking.js` y `games/` no se cargan hasta reiniciar).
@@ -65,7 +68,7 @@ Nadie bloquea la partida: a quien se despista una vez se le espera el turno ente
 
 ## Opciones de cada juego y favoritos
 Al elegir un juego (en la tele o en el móvil de quien manda) se puede cambiar:
-- **Individual o por equipos**, en los 19 juegos. Los equipos son el Rojo y el Verde de la sala; si solo hay gente en uno, se juega en individual.
+- **Individual o por equipos**, en los 25 juegos. Los equipos son el Rojo y el Verde de la sala; si solo hay gente en uno, se juega en individual.
 - **Tiempo** (el de escribir, el de cada turno, el de la partida… según el juego).
 - **Rondas**: letras, palabras, preguntas, vueltas… y, en los juegos sin rondas propias, cuántas **partidas seguidas**. Entre una y otra sale el resultado parcial y al final se suma todo.
 
@@ -76,6 +79,15 @@ La elección se recuerda hasta que se cierra la pestaña. El modo fiesta tiene s
 **Favoritos**: la estrella ★ de cada juego, en la tele o en el móvil de quien manda, lo pone el primero de la lista. Se guardan en `data/favoritos.json`; de serie: Stop, El Ahorcado, Duendes y Apaga la llama.
 
 ## Juegos
+### ❄️ Juegos interactivos con el mundo real (sensores, cámara y micrófono)
+Todos incluyen una breve fase de preparación (`25 s`, o inicio inmediato al estar todos listos) y alternativa táctil automática si algún móvil no tiene sensor o no concede permiso. La cámara y el micrófono se procesan siempre en el propio móvil. Dejar el móvil en una mesa no vale: se detecta y no suma. Con el dedo hay que corregir de verdad, y «Busca el color» sin cámara da la mitad de puntos.
+- **❄️ Bandeja de nieve**: un equipo mantiene el móvil lo más plano posible con la pantalla hacia arriba para acumular la máxima nieve mientras caen copos (y ráfagas doradas ×2); el equipo rival intenta hacerles inclinar el móvil con retos reales en el salón (sin tocarles el móvil) y ataques desde su pantalla (**💨 Ráfaga helada** y **👻 Falsa alarma**). En el segundo turno se intercambian los papeles.
+- **🎨 Busca el color**: la tele pide un color y todos corren por la habitación apuntando con la cámara del móvil a un objeto real de ese color y manteniéndolo encuadrado. Cuanto antes lo encuentres, más puntos (con extra por ser el primero).
+- **💨 ¡Sopla el regalo!**: sopla al micrófono del móvil para hacer volar un globo con regalo y recoger estrellas mientras esquivas nubes de tormenta.
+- **🥁 Ritmo y zambomba**: agita el móvil al ritmo de las órdenes de la tele (**¡AGITA!**, **¡DOBLE!**, **¡MÓVIL ARRIBA!**) y quédate quieto al instante cuando salga **¡ESTATUA!**.
+- **🧊 Estatuas de hielo**: adopta la postura que pide la tele sujetando el móvil y quédate completamente inmóvil; el acelerómetro y giroscopio miden hasta el más mínimo temblor y agrietan tu estatua si te mueves.
+- **🥂 El camarero navideño**: lleva el móvil plano como una bandeja de copas navideñas e inclínalo suavemente para contrarrestar curvas cerradas, frenazos, baches y suelo helado sin que se caiga la copa.
+
 ### 🏎️ Karts de Navidad (2 a 12 personas)
 Carrera en la que **el móvil es el volante**: se coge tumbado con las dos manos y se gira. El kart acelera solo; a la izquierda está el freno y a la derecha el objeto. La tele se parte en una ventana por persona. Tres circuitos: Aldea de Papá Noel, Lago helado (resbala) y Monte Aurora. Los regalos dan 🚀 turbo, ❄️ bola de nieve que persigue al de delante, 🪨 carbón que se queda en la pista y ⭐ estrella; a quien va detrás le tocan mejores. Antes de salir, cada cual prueba su volante y lo ve girar en la tele. Al llegar el primero quedan 25 s. Una carrera dura unos 2 minutos.
 
@@ -89,7 +101,7 @@ Todos ven la misma palabra en el móvil menos el impostor, que solo sabe la cate
 Cada equipo busca a un personaje secreto en un tablero de 24 caras que se inventa en cada partida. En cada ronda se vota una pregunta de sí o no (siempre útil para las caras vivas) y las que no encajan se bajan solas. Cuando queda 1 sola cara, el mando cambia automáticamente a la pestaña **Arriesgar**. Arriesgarse con un nombre y fallar cuesta una ronda.
 
 ### 📸 Duendes en el salón (realidad aumentada)
-Los duendes se esconden alrededor de la habitación y se ven con la cámara del móvil (o en el bosque 360° táctil): hay que girarse para encontrarlos y tocarlos antes que los demás. Todos comparten los mismos. El dorado vale triple y el carbón resta. La tele hace de radar con barrido en vivo. Dura 75 s.
+Los duendes se esconden delante y a los lados respecto a la tele (en un arco de 270°, nunca a tu espalda) y se ven con la cámara del móvil (o en el bosque táctil): hay que girarse para encontrarlos y tocarlos antes que los demás. Todos comparten los mismos. El dorado vale triple y el carbón resta. La tele hace de radar con barrido en vivo. Dura 75 s.
 Desde el tercer duende seguido (menos de 4 s entre uno y otro), cada uno da 5 puntos más.
 
 ### 🎲 Juegos de mesa (2 a 16 personas)
@@ -178,6 +190,8 @@ Hay una ayuda suave que acompaña las curvas y se nota menos cuanto más se gira
 | `host:create` | host→srv (ack) | `{token?}` → `{code,token,url,qr,lobby,ranking}` |
 | `host:start` | host→srv | `gameId`, `{choice?,mode?,time?,rounds?}` |
 | `host:fav` | host→srv | `gameId`: pone o quita el favorito |
+| `host:pause` / `player:pause` | host o móvil→srv | `boolean?` (pausa/reanuda la partida y emite `game:pause` con `{paused, by, shift}`) |
+| `game:pause` | srv→todos | `{paused, by?, shift?, ending?}` |
 | `host:stop` / `host:shuffle` / `host:bots` / `host:clearbots` / `host:reset` | host→srv | — |
 | `host:move` / `host:kick` | host→srv | `(playerId, team?)` / `playerId` (gestionar sala desde la tele) |
 | `host:input` | host→srv | según juego (`{type:'begin'}` en los duendes y los karts) |

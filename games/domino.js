@@ -37,7 +37,8 @@ function create(room, io, opts = {}) {
   const list = () => [...people.values()];
   const boneyard = deck;
   const board = []; // [{ id, a, b }] orientado de izquierda (a) a derecha (b)
-  let turnIdx = 0, turnUntil = 0, turnTimer = null, passes = 0, lastMsg = '';
+  let turnIdx = 0, turnUntil = 0, turnTimer = null, lastMsg = '';
+  const passed = new Set();
 
   // Quien tenga el doble más alto empieza (si nadie tiene doble, la ficha de mayor suma)
   let bestIdx = 0, bestScore = -1;
@@ -58,11 +59,11 @@ function create(room, io, opts = {}) {
   };
   const canPlay = hand => hand.some(t => fits(t, 'L') || fits(t, 'R'));
 
-  const hostState = () => ({
-    id: meta.id, phase: m.phase, startAt: m.startAt,
+  const hostState = (done = m.phase === 'finished') => ({
+    id: meta.id, phase: done ? 'finished' : m.phase, startAt: m.startAt,
     board, ends: ends(), boneyard: boneyard.length,
-    turn: current()?.id || null, turnUntil, turnMs: TURN_MS, lastMsg,
-    people: list().map(p => ({ id: p.id, name: p.name, look: p.look, color: p.color, team: p.team, count: p.hand.length, away: away.is(p), pips: m.phase === 'finished' ? pips(p.hand) : null })),
+    turn: done ? null : (current()?.id || null), turnUntil: done ? 0 : turnUntil, turnMs: TURN_MS, lastMsg,
+    people: list().map(p => ({ id: p.id, name: p.name, look: p.look, color: p.color, team: p.team, count: p.hand.length, away: away.is(p), pips: done ? pips(p.hand) : null })),
   });
   const forPlayer = p => ({
     id: meta.id, phase: m.phase, startAt: m.startAt, instructions: meta.instructions,
@@ -115,11 +116,22 @@ function create(room, io, opts = {}) {
 
   function botPlay(p) {
     if (m.phase !== 'playing' || current()?.id !== p.id) return;
-    const playable = p.hand.filter(t => fits(t, 'L') || fits(t, 'R')).sort((x, y) => (y.a + y.b) - (x.a + x.b));
-    if (playable.length) {
-      const t = playable[0];
-      const side = fits(t, 'L') ? 'L' : 'R';
-      return playTile(p, t.id, side);
+    const e = ends();
+    const freq = Array(7).fill(0);
+    for (const t of p.hand) { freq[t.a]++; if (t.b !== t.a) freq[t.b]++; }
+    const options = [];
+    for (const t of p.hand) {
+      for (const side of ['L', 'R']) {
+        if (!fits(t, side)) continue;
+        const nextEnd = !e ? t.a : side === 'L' ? (t.b === e[0] ? t.a : t.b) : (t.a === e[1] ? t.b : t.a);
+        const score = (t.a + t.b) + (t.a === t.b ? 5 : 0) + (freq[nextEnd] - 1) * 4;
+        options.push({ t, side, score });
+        if (!e) break;
+      }
+    }
+    if (options.length) {
+      options.sort((x, y) => y.score - x.score);
+      return playTile(p, options[0].t.id, options[0].side);
     }
     if (boneyard.length) {
       drawTile(p);
@@ -154,12 +166,12 @@ function create(room, io, opts = {}) {
       }
     }
     p.hand.splice(idx, 1);
-    passes = 0;
+    passed.clear();
     lastMsg = `${p.name} puso ${t.a}–${t.b}`;
     io.toHost('game:event', { type: 'play', id: p.id, tile: placed });
     if (p.hand.length === 0) {
       p.wins = 1;
-      return finish(`¡${p.name} hace dominó!`);
+      return finish(`¡${p.name} hace dominó!`, teams ? p.team : undefined);
     }
     turnIdx = (turnIdx + 1) % list().length;
     startTurn();
@@ -179,24 +191,25 @@ function create(room, io, opts = {}) {
   function passTurn(p) {
     if (m.phase !== 'playing' || current()?.id !== p.id) return;
     if (canPlay(p.hand) || boneyard.length) return;
-    passes++;
+    passed.add(p.id);
     lastMsg = `${p.name} pasa`;
     io.toHost('game:event', { type: 'pass', id: p.id });
-    if (passes >= list().length) {
+    if (passed.size >= people.size) {
       return finish('¡Partida cerrada! Gana quien menos puntos tenga');
     }
     turnIdx = (turnIdx + 1) % list().length;
     startTurn();
   }
 
-  function finish(note = '') {
+  function finish(note = '', winOverride) {
     if (m.phase === 'finished') return;
     if (turnTimer) m.cancel(turnTimer);
-    m.finish(undefined, {
+    const maxPips = Math.max(150, ...list().map(p => pips(p.hand) + 10));
+    m.finish(winOverride, {
       teams,
-      host: { ...hostState(), plainNote: true },
+      host: { ...hostState(true), plainNote: true },
       people,
-      scoreOf: p => (p.wins ? 200 : Math.max(1, 150 - pips(p.hand))),
+      scoreOf: p => (p.wins ? maxPips + 50 : Math.max(1, maxPips - pips(p.hand))),
       note,
       noteFor: id => {
         const p = people.get(id);
@@ -215,13 +228,36 @@ function create(room, io, opts = {}) {
       else if (data.type === 'pass') passTurn(p);
     },
     hostState,
-    playerState: id => (people.has(id) && m.phase !== 'finished' ? forPlayer(people.get(id)) : null),
+    offline(id) {
+      if (m.phase !== 'playing') return;
+      const p = people.get(id);
+      if (!p) return;
+      if (id === current()?.id) arm(p);
+      pushAll();
+    },
+    playerState(id) {
+      const p = people.get(id);
+      if (!p || m.phase === 'finished') return null;
+      if (m.phase === 'playing' && id === current()?.id && !away.is(p) && turnUntil - now() <= 1500 && p._rearmedAt !== turnUntil) {
+        arm(p); p._rearmedAt = turnUntil; pushAll();
+      } else if (m.phase === 'playing') {
+        io.toHost('game:state', hostState());
+      }
+      return forPlayer(p);
+    },
     leave(id) {
       const idx = list().findIndex(p => p.id === id);
       if (idx < 0 || m.phase === 'finished') return;
-      const wasCurrent = idx === turnIdx % list().length;
+      const curIdx = turnIdx % list().length;
+      const wasCurrent = idx === curIdx;
+      turnIdx = curIdx;
       people.delete(id);
-      if (people.size < 2) return finish('Partida terminada');
+      passed.delete(id);
+      const teamEmpty = teams && [0, 1].some(t => !list().some(o => o.team === t));
+      if (people.size < 2 || teamEmpty) {
+        if (m.phase !== 'playing') { m.stop(); io.end(null); return; }
+        return finish('Partida terminada', teamEmpty ? (list()[0]?.team ?? null) : undefined);
+      }
       if (idx < turnIdx) turnIdx--;
       turnIdx = ((turnIdx % list().length) + list().length) % list().length;
       if (wasCurrent && m.phase === 'playing') startTurn(); else pushAll();

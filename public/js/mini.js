@@ -9,7 +9,8 @@ const Mini = {
   enter(room, noTv) {
     if (this.noTv !== noTv) { this.noTv = noTv; if (noTv) this.on = true; }
     const key = `${room}&me=${me.id}`; if (this.room !== key) { this.unload(); this.room = key; }
-    this.load(); this.labels(); this.layout();
+    if (this.noTv) this.load();
+    this.labels(); this.layout();
   },
   leave() { this.unload(); this.room = ''; this.noTv = false; this.on = localStorage.getItem('mini') === '1'; this.layout(); },
   load() {
@@ -27,12 +28,16 @@ const Mini = {
     $('miniBtn').innerHTML = `📺 Ver el juego en este móvil<b>${this.on ? 'Sí' : 'No'}</b>`; $('miniBtn').setAttribute('aria-pressed', this.on);
     $('miniSound').textContent = this.sound ? '🔊 Sonido' : '🔇 Sonido';
   },
-  menu(ms) { clearTimeout(this.menuT); document.body.classList.toggle('mini-menu', !!ms); if (ms) { const wide = this.game === 'karts' || this.OVER.includes(this.game); $('miniTip').hidden = !wide; $('miniBig').hidden = wide; $('miniQuit').hidden = !(this.noTv && boss); $('miniQuit').textContent = '⏹ Terminar juego'; } if (ms) this.menuT = setTimeout(() => this.menu(0), ms); },
+  menu(ms) { clearTimeout(this.menuT); document.body.classList.toggle('mini-menu', !!ms); if (ms) { const wide = this.game === 'karts' || this.OVER.includes(this.game); $('miniTip').hidden = !wide; $('miniBig').hidden = wide; $('miniQuit').hidden = !(this.noTv && boss); delete $('miniQuit').dataset.sure; $('miniQuit').textContent = '⏹ Terminar juego'; } if (ms) this.menuT = setTimeout(() => this.menu(0), ms); },
 
   // ---------- Dónde va ----------
   layout() {
-    const W = innerWidth, H = innerHeight, land = W > H, box = $('mini'), cl = document.body.classList, kart = this.game === 'karts';
-    const can = !!me && (showing('play') || showing('over')) && !(this.game === 'duendes' && showing('play')); // los duendes se ven en la cámara
+    const vv = window.visualViewport;
+    const W = Math.round(vv?.width || innerWidth), H = Math.round(vv?.height || innerHeight);
+    const kbOpen = !!vv && innerHeight - vv.height > 140;
+    const land = W > H, box = $('mini'), cl = document.body.classList, kart = this.game === 'karts';
+    const can = !!me && !kbOpen && (showing('play') || showing('over')) && !(['duendes', 'caza-el-color'].includes(this.game) && showing('play')); // usan la cámara
+    if (can && this.on && !this.frame) this.load();
     let mode = '';
     if (can && !this.on) mode = !land && H >= 640 && !(kart && pad?.turned) ? 'bar' : '';
     else if (can && !(this.hide && !land)) {
@@ -49,7 +54,10 @@ const Mini = {
     // Tamaño de la página de dentro: siempre como una pantalla de 720 líneas, encogida hasta su hueco.
     const turn = mode === 'under' && kart ? pad?.turned || 0 : mode === 'full' && !land ? 90 : 0, side = Math.abs(turn) === 90;
     const w = mode === 'top' || !seen ? W : side ? H : W, h = mode === 'top' || !seen ? (this.top || Math.round(W * 9 / 16)) : side ? W : H, s = Math.min(w / 1280, h / 720);
-    const win = this.frame?.contentWindow; if (!win) return; win.miniOff = !seen; win.miniScale = s;
+    const win = this.frame?.contentWindow; if (!win) return;
+    const wasOff = !!win.miniOff;
+    win.miniOff = !seen; win.miniScale = s;
+    if (wasOff && seen) try { win.Stage?.wake?.(); } catch {}
     const key = [w, h, turn].join(); if (key === this.key) return; this.key = key;
     this.frame.style.cssText = `width:${Math.ceil(w / s)}px;height:${Math.ceil(h / s)}px;transform:translate(-50%,-50%) rotate(${turn}deg) scale(${s})`;
     try { win.dispatchEvent(new win.Event('resize')); } catch {}
@@ -78,4 +86,5 @@ $('miniPad').onclick = () => { Mini.hide = true; Mini.menu(0); Mini.layout(); };
 $('miniHide').onclick = () => { Mini.hide = true; Mini.menu(0); Mini.layout(); };
 $('miniSound').onclick = () => { try { Mini.sound = Mini.frame.contentWindow.miniSound(); } catch {} Mini.labels(); Mini.menu(3500); };
 addEventListener('resize', () => Mini.layout());
+window.visualViewport?.addEventListener('resize', () => Mini.layout());
 addEventListener('orientationchange', () => setTimeout(() => Mini.layout(), 250));

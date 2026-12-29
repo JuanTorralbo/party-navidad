@@ -52,11 +52,12 @@ function create(room, io, opts = {}) {
     side.members.push(p.id);
   });
 
+  const list = () => [...people.values()];
   const liveSides = () => sides.filter(s => s.members.length > 0);
   const sideOf = seat => sides.find(s => s.seat === seat);
 
   const endAt = m.startAt + (opts.time || 10) * 60000;
-  let side0 = sides[0], turnPlayerId = null, turnUntil = 0, turnTimer = null;
+  let side0 = sides[0], turnPlayerId = null, turnUntil = 0, turnTimer = null, ending = false;
   let stage = 'roll'; // 'roll' | 'move'
   let die = 0, pendingSteps = 0, sixes = 0, extraTurn = false, moves = [];
   let banner = teams ? '¡Parchís por equipos!' : order.length > 4 ? '¡Parchís por equipos de color!' : '¡Empieza el Parchís!';
@@ -107,8 +108,8 @@ function create(room, io, opts = {}) {
         const occ = map.get(startSq) || [];
         const ownCount = occ.filter(o => o.side.seat === side.seat).length;
         if (ownCount < 2) { // si hay dos fichas y alguna es rival, al salir se come
-          const victim = occ.find(o => o.side.seat !== side.seat);
-          return [{ ti: homeIdx, to: 0, exit: true, label: victim ? `Ficha ${homeIdx + 1} · Sale y come a ${victim.side.name}` : `Ficha ${homeIdx + 1} · Sale de casa` }]; // con un 5, salir es obligatorio
+          const victim = occ.length >= 2 ? occ.find(o => o.side.seat !== side.seat) : null;
+          return [{ ti: homeIdx, to: 0, exit: true, eat: victim ? victim.side.seat : null, label: victim ? `Ficha ${homeIdx + 1} · Sale y come a ${victim.side.name}` : `Ficha ${homeIdx + 1} · Sale de casa` }]; // con un 5, salir es obligatorio
         }
       }
     }
@@ -140,10 +141,10 @@ function create(room, io, opts = {}) {
     return out;
   }
 
-  const hostState = () => ({
-    id: meta.id, phase: m.phase, startAt: m.startAt, perPlayer,
-    turn: turnPlayerId, turnSeat: currentSide()?.seat ?? null, turnName: currentPlayer()?.name || '',
-    turnUntil, endAt, stage, die, pendingSteps, banner,
+  const hostState = (done = m.phase === 'finished') => ({
+    id: meta.id, phase: done ? 'finished' : m.phase, startAt: m.startAt, perPlayer,
+    turn: done ? null : turnPlayerId, turnSeat: done ? null : (currentSide()?.seat ?? null), turnName: done ? '' : (currentPlayer()?.name || ''),
+    turnUntil: done ? 0 : turnUntil, endAt, stage, die, pendingSteps, banner,
     people: liveSides().map(s => {
       const members = s.members.map(id => people.get(id)).filter(Boolean);
       const lead = members.find(x => x.id === turnPlayerId) || members[0];
@@ -153,7 +154,7 @@ function create(room, io, opts = {}) {
         names: members.map(x => ({ id: x.id, name: x.name })),
         look: lead?.look ?? 0, color: lead?.color ?? s.seat, team: lead?.team ?? 0,
         seat: s.seat, seatName: s.name, tokens: s.tokens, eats: s.eats, finished: s.finished,
-        active: s.seat === currentSide()?.seat, away: members.length > 0 && members.every(away.is),
+        active: !done && s.seat === currentSide()?.seat, away: members.length > 0 && members.every(away.is),
       };
     }),
   });
@@ -186,7 +187,7 @@ function create(room, io, opts = {}) {
     const active = liveSides();
     if (active.length < 2) return finish('Partida terminada');
     if (now() > endAt) return finish('Se acabó el tiempo');
-    if (advance) { side0 = nextSide(); sixes = 0; }
+    if (advance || !side0.members.length) { side0 = nextSide(); sixes = 0; }
     const side = currentSide();
     turnPlayerId = advance || !turnPlayerId || !side.members.includes(turnPlayerId) ? pickRoller(side) : turnPlayerId;
     stage = 'roll'; die = 0; pendingSteps = 0; extraTurn = false; moves = [];
@@ -214,8 +215,11 @@ function create(room, io, opts = {}) {
       sixes++;
       if (sixes >= 3) {
         const lt = side.lastToken;
-        if (side.tokens[lt] >= 0 && side.tokens[lt] <= 63) side.tokens[lt] = -1;
-        banner = `😱 ¡Tres 6 seguidos! ${p.name} (${side.name}) pierde turno`;
+        const sentHome = side.tokens[lt] >= 0 && side.tokens[lt] <= 63;
+        if (sentHome) side.tokens[lt] = -1;
+        banner = sentHome
+          ? `😱 ¡Tres 6 seguidos! ${p.name} (${side.name}): ficha ${lt + 1} vuelve a casa`
+          : `😱 ¡Tres 6 seguidos! ${p.name} (${side.name}) pierde turno`;
         io.toHost('game:event', { type: 'roll', id: p.id, die, banner });
         pushAll();
         turnTimer = m.after(1400, () => startTurn(true));
@@ -248,7 +252,18 @@ function create(room, io, opts = {}) {
 
   function botChoose(p) {
     if (m.phase !== 'playing' || stage !== 'move' || turnPlayerId !== p.id || !moves.length) return;
-    const best = [...moves].sort((a, b) => (b.goal ? 1000 : 0) + (b.eat ? 500 : 0) + (b.exit ? 250 : 0) + b.to - ((a.goal ? 1000 : 0) + (a.eat ? 500 : 0) + (a.exit ? 250 : 0) + a.to))[0];
+    const mySide = sideOf(p.seat);
+    const val = mv => {
+      let sc = (mv.goal ? 1000 : 0) + (mv.exit ? 250 : 0) + mv.to;
+      if (mv.eat != null) {
+        const vicSide = sideOf(mv.eat);
+        const ally = teams && vicSide?.members.some(id => people.get(id)?.team === p.team);
+        sc += ally ? -450 : 520;
+      }
+      if (mv.to >= 0 && mv.to <= 63 && SEGUROS.has(sqOf(mySide.seat, mv.to))) sc += 140;
+      return sc;
+    };
+    const best = [...moves].sort((a, b) => val(b) - val(a))[0];
     chooseMove(p, best.ti);
   }
 
@@ -266,9 +281,9 @@ function create(room, io, opts = {}) {
 
     if (mv.to >= 0 && mv.to <= 63) {
       const sq = sqOf(side.seat, mv.to);
-      if (!SEGUROS.has(sq) || mv.exit) {
+      if (!SEGUROS.has(sq) || mv.eat != null) {
         for (const o of liveSides()) {
-          if (o.seat === side.seat) continue;
+          if (o.seat === side.seat || (mv.eat != null && o.seat !== mv.eat)) continue;
           const vicIdx = o.tokens.findIndex(v => sqOf(o.seat, v) === sq);
           if (vicIdx >= 0) {
             o.tokens[vicIdx] = -1;
@@ -288,8 +303,9 @@ function create(room, io, opts = {}) {
       banner = `🏁 ¡${p.name} (${side.name}) mete ficha en meta! (+10)`;
       io.toHost('game:event', { type: 'goal', by: p.id, banner });
       if (side.finished >= perPlayer) {
+        ending = true;
         pushAll();
-        turnTimer = m.after(1100, () => finish(`🏆 ¡El equipo ${side.name} gana el Parchís!`));
+        turnTimer = m.after(1100, () => finish(`🏆 ¡${side.members.length === 1 ? people.get(side.members[0])?.name || side.name : 'El equipo ' + side.name} gana el Parchís!`));
         return;
       }
     }
@@ -309,15 +325,15 @@ function create(room, io, opts = {}) {
     turnTimer = m.after(800, () => startTurn(!extraTurn));
   }
 
-  function finish(note = '') {
+  function finish(note = '', winOverride) {
     if (m.phase === 'finished') return;
     if (turnTimer) m.cancel(turnTimer);
-    const sideScore = s => s.tokens.reduce((acc, v) => acc + (v < 0 ? 0 : v + 1), 0) + s.eats * 12;
+    const sideScore = s => (s.finished >= perPlayer ? 500 : 0) + s.tokens.reduce((acc, v) => acc + (v < 0 ? 0 : v + 1), 0) + s.eats * 12;
     // Por equipos manda el color que más cerca esté de meterlo todo: quien termina, gana.
     const near = s => s.tokens.reduce((a, v) => a + Math.max(0, v), 0) / (perPlayer * 71), best = [0, 1].map(t => Math.max(0, ...sides.filter(s => s.members.some(id => people.get(id)?.team === t)).map(near)));
-    m.finish(teams ? leader(best) : null, {
+    m.finish(winOverride !== undefined ? winOverride : (teams ? leader(best) : null), {
       teams, sides: teams && best.map(v => Math.round(v * 100)), unit: ' %',
-      host: { ...hostState(), plainNote: true },
+      host: { ...hostState(true), plainNote: true },
       people,
       scoreOf: p => { const s = sideOf(p.seat); return s ? sideScore(s) : 0; },
       note,
@@ -338,16 +354,40 @@ function create(room, io, opts = {}) {
       else if (data.type === 'move' && Number.isInteger(data.ti)) chooseMove(p, data.ti);
     },
     hostState,
-    playerState: id => (people.has(id) && m.phase !== 'finished' ? forPlayer(people.get(id)) : null),
+    offline(id) {
+      if (m.phase !== 'playing') return;
+      const p = people.get(id);
+      if (!p) return;
+      if (turnPlayerId === id && stage !== 'wait' && !(stage === 'move' && moves.length === 1)) arm(p);
+      pushAll();
+    },
+    playerState(id) {
+      const p = people.get(id);
+      if (!p || m.phase === 'finished') return null;
+      if (m.phase === 'playing' && turnPlayerId === id && stage !== 'wait' && !(stage === 'move' && moves.length === 1) && !away.is(p) && turnUntil - now() <= 1500 && p._rearmedAt !== turnUntil) {
+        arm(p); p._rearmedAt = turnUntil; pushAll();
+      } else if (m.phase === 'playing') {
+        io.toHost('game:state', hostState());
+      }
+      return forPlayer(p);
+    },
     leave(id) {
       const p = people.get(id);
-      if (!p || m.phase === 'finished') return;
+      if (!p || m.phase === 'finished' || ending) return;
       const side = sideOf(p.seat);
       if (side) side.members = side.members.filter(x => x !== id);
       people.delete(id);
-      if (liveSides().length < 2) return finish('Partida terminada');
-      if (turnPlayerId === id && m.phase === 'playing') startTurn(!side || !side.members.length);
-      else pushAll();
+      const teamEmpty = teams && [0, 1].some(t => !list().some(o => o.team === t));
+      if (liveSides().length < 2 || teamEmpty) {
+        if (m.phase !== 'playing') { m.stop(); io.end(null); return; }
+        return finish('Partida terminada', teamEmpty ? (list()[0]?.team ?? null) : undefined);
+      }
+      if (turnPlayerId === id && m.phase === 'playing') {
+        if (stage === 'wait' && side && side.members.length) pushAll();
+        else startTurn(!side || !side.members.length);
+      } else {
+        pushAll();
+      }
     },
     stop() { m.stop(); },
   };

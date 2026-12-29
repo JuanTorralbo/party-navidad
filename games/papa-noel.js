@@ -34,7 +34,7 @@ const meta = {
 
 function create(room, io, opts = {}) {
   const m = createMatch(io), teams = byTeams(room, opts), LIMIT_MS = (opts.time || 90) * 1000;
-  const people = new Map(roster(room).map(p => [p.id, { ...p, pos: 0, on: false, stunUntil: 0, done: false, caught: 0 }]));
+  const people = new Map(roster(room).map(p => [p.id, { ...p, pos: 0, on: false, since: m.startAt, pressAt: 0, stunUntil: 0, done: false, caught: 0 }]));
   let endAt = m.startAt + LIMIT_MS;
   let cycle = plan(m.startAt), last = 0, lastPush = 0;
 
@@ -52,25 +52,41 @@ function create(room, io, opts = {}) {
     id: meta.id, startAt: m.startAt, endAt, walkMs: WALK_MS, turnMs: TURN_MS,
     teams, roster: list().map(({ id, name, team, look, color }) => ({ id, name, team, look, color })), ...state(),
   });
-  const push = coalesce(() => { lastPush = now(); io.toHost('game:state', state()); }, 8);
+  const push = coalesce(() => { lastPush = now(); io.toHost('game:state', state()); }, 16);
 
   io.toHost('game:start', hostState());
   io.toPlayers('game:start', { id: meta.id, startAt: m.startAt, instructions: meta.instructions });
   m.after(m.startAt - now(), () => { m.phase = 'playing'; last = now(); push.flush(); m.every(STEP_MS, step); list().filter(p => p.bot).forEach(botPlan); });
 
   const move = (p, ms) => { if (!p.done) p.pos = clamp(p.pos + ms / WALK_MS, 0, 1); };
-  const watching = t => t > cycle.lookAt + REACT_MS && t < cycle.end;
+  let prevCycle = null;
+  const watchingIn = (c, t) => !!c && t > c.lookAt + REACT_MS && t < c.end;
+  const watching = t => watchingIn(cycle, t) || watchingIn(prevCycle, t);
 
   function hold(p, on, at) {
     const t = now();
     if (m.phase !== 'playing' || p.done || t < p.stunUntil || p.on === on) return;
     p.on = on;
-    move(p, on ? t - at : at - t);    // corrige lo andado de más o de menos mientras viajaba el aviso
-    if (watching(at)) return caught(p); // se movió, o seguía moviéndose, con Papá Noel mirando
-    arrive(p); push();
+    let mark;
+    if (on) {
+      const floor = Math.max(m.startAt, p.stunUntil, p.since || 0);
+      p.pressAt = clamp(at, floor, t);
+      p.since = t;
+      mark = p.pressAt;
+      move(p, t - p.pressAt);
+    } else {
+      const stopAt = clamp(at, p.pressAt || m.startAt, t);
+      const delta = Math.min(100, stopAt - (p.since || t));
+      p.since = stopAt;
+      mark = stopAt;
+      move(p, delta);
+    }
+    if (watching(at) || watching(mark)) return caught(p); // se movió, o seguía moviéndose, con Papá Noel mirando
+    if (!watching(on ? t : mark)) arrive(p);
+    push();
   }
   function caught(p) {
-    p.on = false; p.caught++; p.stunUntil = cycle.end + 250;
+    p.on = false; p.caught++; p.stunUntil = cycle.end + 250; p.since = Math.max(p.since || 0, now());
     p.pos = Math.max(0, p.pos - PENALTY);
     io.toHost('game:event', { type: 'caught', id: p.id }); io.toPlayer(p.id, 'game:event', { type: 'caught', until: p.stunUntil });
     push();
@@ -85,22 +101,34 @@ function create(room, io, opts = {}) {
   }
 
   function step() {
-    const t = now(), dt = t - last; last = t;
-    if (t >= cycle.end) { cycle = plan(cycle.end + 250); list().filter(p => p.bot).forEach(botPlan); push(); }
+    const t = now(), dt = Math.min(100, Math.max(0, t - last)); last = t;
+    if (t >= cycle.end) { prevCycle = cycle; cycle = plan(cycle.end + 250); list().filter(p => p.bot).forEach(botPlan); push(); }
     for (const p of list()) {
       if (p.bot) botStep(p, t);
       if (!p.on) continue;
-      move(p, dt);
+      const adv = clamp(t - Math.max(p.since || 0, t - dt), 0, 100);
+      p.since = t;
+      move(p, adv);
       // Esperamos por si el aviso de que ha soltado viene de camino.
-      if (t < cycle.end && t > cycle.lookAt + REACT_MS + graceOf(room.players.get(p.id))) caught(p); else arrive(p);
+      if (t < cycle.end && t > cycle.lookAt + REACT_MS + graceOf(room.players.get(p.id))) caught(p);
+      else if (!watching(t)) arrive(p);
       if (m.phase === 'finished') return;
     }
     if (t >= endAt) return finish(teams ? leader(progress(), 0.005) : null);
     if (t - lastPush >= PUSH_MS) push();
   }
 
-  function botPlan(p) { p.go = cycle.from + 150 + Math.random() * 600; p.halt = Math.random() < 0.12 ? cycle.lookAt + 400 : cycle.turnAt - 250 + Math.random() * 600; }
-  function botStep(p, t) { const on = t >= p.go && t < p.halt; if (on !== p.on) hold(p, on, t); }
+  function botPlan(p) {
+    p.go = cycle.from + 150 + Math.random() * 600;
+    p.halt = Math.random() < 0.12 ? cycle.lookAt + 400 : cycle.turnAt - 250 + Math.random() * 600;
+    p.fakePause = cycle.fakeAt && Math.random() < 0.35 ? cycle.fakeAt + 120 + Math.random() * 140 : 0;
+    p.fakeEnd = p.fakePause ? p.fakePause + 340 + Math.random() * 260 : 0;
+  }
+  function botStep(p, t) {
+    const feinted = p.fakePause && t >= p.fakePause && t < p.fakeEnd;
+    const on = t >= p.go && t < p.halt && !feinted;
+    if (on !== p.on) hold(p, on, t);
+  }
 
   function finish(winner) {
     push.cancel();
@@ -115,14 +143,37 @@ function create(room, io, opts = {}) {
       if (p && data?.type === 'hold') hold(p, !!data.on, stampOf(room.players.get(id), data.t));
     },
     hostState,
-    playerState: id => people.has(id) && m.phase !== 'finished' ? { id: meta.id, startAt: m.startAt, instructions: meta.instructions, done: people.get(id).done, stunUntil: people.get(id).stunUntil } : null,
+    playerState(id) {
+      const p = people.get(id);
+      if (!p || m.phase === 'finished') return null;
+      if (p.on) { p.on = false; p.since = Math.max(p.since || 0, now()); push(); }
+      return { id: meta.id, startAt: m.startAt, instructions: meta.instructions, done: p.done, stunUntil: p.stunUntil };
+    },
+    offline(id) {
+      const p = people.get(id);
+      if (p && p.on) { p.on = false; p.since = Math.max(p.since || 0, now()); push(); }
+    },
     leave(id) {
       const p = people.get(id);
       if (!p || m.phase === 'finished') return;
       people.delete(id);
       io.toHost('game:event', { type: 'leave', id });
       const mates = list().filter(o => o.team === p.team);
-      if (!teams) { if (people.size < 2) finish(null); } else if (!mates.length) finish(1 - p.team); else if (mates.every(o => o.done)) finish(p.team);
+      if (!teams) {
+        if (people.size < 2) return m.phase === 'playing' ? finish(null) : (push.cancel(), m.stop(), io.end(null));
+        if (list().every(o => o.done)) finish(null);
+      } else if (!mates.length) {
+        return m.phase === 'playing' ? finish(1 - p.team) : (push.cancel(), m.stop(), io.end(null));
+      } else if (mates.every(o => o.done)) finish(p.team);
+    },
+    pause(on) {
+      if (!on) return;
+      const t = now();
+      let any = false;
+      for (const p of people.values()) {
+        if (p.on) { p.on = false; p.since = Math.max(p.since || 0, t); any = true; }
+      }
+      if (any) push.flush();
     },
     stop() { push.cancel(); m.stop(); },
   };

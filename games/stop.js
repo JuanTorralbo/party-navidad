@@ -23,22 +23,22 @@ const meta = {
 const plain = s => String(s || '').normalize('NFD').replace(/n\u0303/gi, 'Ñ').replace(/[\u0300-\u036f]/g, '').toUpperCase();
 const clean = s => String(s || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trimStart().slice(0, MAX_LEN);
 // Para comparar: sin tildes, signos ni artículo delante. «Los polvorones» y «Polvorones» son lo mismo.
-const norm = s => plain(s).replace(/[^A-ZÑ0-9 ]/g, '').replace(/^(EL|LA|LOS|LAS|UN|UNA) (?=\S)/, '').replace(/\s+/g, '');
-const starts = (s, ch) => { const a = norm(s), b = plain(s).replace(/[^A-ZÑ]/g, ''); return a.length > 1 && (a[0] === ch || b[0] === ch); };
+const norm = s => plain(s).replace(/[^A-ZÑ0-9 ]/g, '').replace(/\s+/g, ' ').trim().replace(/^(EL|LA|LOS|LAS|UN|UNA) (?=\S)/, '').replace(/\s+/g, '');
+const starts = (s, ch) => { const a = norm(s), b = plain(s).replace(/[^A-ZÑ]/g, ''); return a.length > 1 && b.length > 1 && (a[0] === ch || b[0] === ch); };
 
 function create(room, io, opts = {}) {
   const m = createMatch(io), away = createAway(room), teams = byTeams(room, opts), ROUNDS = opts.rounds || 3, WRITE_MS = (opts.time || 60) * 1000;
   const people = new Map(roster(room).map(p => [p.id, { ...p, points: 0, best: 0, gained: 0, answers: [], ok: false }]));
   const list = () => [...people.values()], humans = () => list().filter(p => !p.bot);
   const used = (room.usedStop ||= new Set());
-  let step = 'countdown', round = 0, letter = '', cats = [], until = 0, from = 0, timer = null, caller = '', cat = 0, items = [];
+  let step = 'countdown', round = 0, letter = '', cats = [], openAt = 0, stopFrom = 0, until = 0, from = 0, timer = null, caller = '', cat = 0, items = [];
 
   const scores = () => (teams ? teamTotals(list(), p => p.points) : null);
   const filled = p => cats.filter((_, k) => starts(p.answers[k], letter)).length;
   // Votos que hacen falta para tachar una respuesta: con mucha gente no basta con uno.
   const enough = () => { const n = humans().filter(p => !away.is(p)).length - 1; return n <= 1 ? 1 : Math.max(2, Math.ceil(n * 0.4)); };
 
-  const common = () => ({ id: meta.id, phase: m.phase, startAt: m.startAt, teams, step, round, total: ROUNDS, letter, cats, from, until, caller, cat, ready: humans().filter(p => p.ok).length, humans: humans().filter(p => !away.is(p)).length });
+  const common = () => ({ id: meta.id, phase: m.phase, startAt: m.startAt, teams, step, round, total: ROUNDS, letter, cats, openAt, stopFrom, from, until, caller, cat, ready: humans().filter(p => p.ok).length, humans: humans().filter(p => !away.is(p)).length });
   const itemOut = o => ({ id: o.id, text: o.text, state: o.state, pts: o.pts, votes: o.votes.size, need: enough() });
   const hostState = () => ({
     ...common(), scores: scores(), items: ['review', 'tally'].includes(step) ? items.map(itemOut) : [],
@@ -63,14 +63,15 @@ function create(room, io, opts = {}) {
     if (LETTERS.every(c => used.has(c))) used.clear();
     letter = pick(LETTERS.filter(c => !used.has(c))); used.add(letter); round++; caller = ''; items = [];
     cats = [...CATS.slice(0, 4), CATS[4 + (round + 1) % 2]]; list().forEach(p => { p.answers = cats.map(() => ''); p.gained = 0; p.ok = false; });
-    step = 'write'; from = now() + SPIN_MS; until = from + WRITE_MS; syncAll();
+    step = 'write'; openAt = from = now() + SPIN_MS; stopFrom = 0; until = openAt + WRITE_MS; syncAll();
     timer = m.after(until - now(), review);
-    for (const p of list()) if (p.bot) cats.forEach((c, k) => { const words = WORDS[letter]?.[CATS.indexOf(c)]; if (words && Math.random() < 0.85) m.after(SPIN_MS + 3000 + k * 4500 + Math.random() * 6000, () => { if (step === 'write') { p.answers[k] = pick(words); pushHost(); } }); });
+    const r = round;
+    for (const p of list()) if (p.bot) cats.forEach((c, k) => { const words = WORDS[letter]?.[CATS.indexOf(c)]; if (words && Math.random() < 0.85) m.after(SPIN_MS + 3000 + k * 4500 + Math.random() * 6000, () => { if (step === 'write' && round === r && people.has(p.id)) { p.answers[k] = pick(words); pushHost(); } }); });
   }
   function callStop(p) {
-    if (step !== 'write' || caller || now() < from || filled(p) < cats.length) return;
-    caller = p.name; until = Math.min(until, now() + LAST_MS); m.cancel(timer); timer = m.after(until - now() + 250, review); // el último suspiro de quien estaba escribiendo
-    const e = { type: 'stop', name: p.name, from: now(), until }; from = e.from; io.toHost('game:event', e); io.toPlayers('game:event', e);
+    if (step !== 'write' || caller || now() < openAt || filled(p) < cats.length) return;
+    caller = p.name; stopFrom = now(); until = Math.min(until, stopFrom + LAST_MS); m.cancel(timer); timer = m.after(until - now() + 250, review); // el último suspiro de quien estaba escribiendo
+    const e = { type: 'stop', name: p.name, from: stopFrom, stopFrom, until }; io.toHost('game:event', e); io.toPlayers('game:event', e);
   }
 
   // ---------- Repaso: una categoría cada vez ----------
@@ -82,13 +83,14 @@ function create(room, io, opts = {}) {
       const same = good.filter(q => q.key === o.key).length; o.state = same > 1 ? 'repeat' : good.length === 1 && items.length > 1 ? 'only' : 'unique'; o.pts = { repeat: 5, only: 20, unique: 10 }[o.state];
     }
   }
+  const rejudge = () => { items.forEach(q => { if (q.state === 'bad') q.state = 'unique'; }); judge(); };
   function review() { if (m.phase !== 'playing') return; cat = -1; nextCat(); }
   function nextCat() {
     if (m.phase !== 'playing') return;
     if (++cat >= cats.length) return table();
     step = 'review'; list().forEach(p => { p.ok = p.bot; });
     items = list().map(p => { const text = clean(p.answers[cat]).trim(); return { id: p.id, text, key: norm(text), votes: new Set(), pts: 0, state: !text ? 'empty' : starts(text, letter) ? 'unique' : 'wrong' }; }).sort((a, b) => !a.text - !b.text);
-    const n = items.filter(o => o.text).length, ms = n ? REVIEW_MS + EACH_MS * n : EMPTY_MS;
+    const n = items.filter(o => o.text).length, ms = !n ? EMPTY_MS : humans().every(p => p.ok || away.is(p)) ? 2500 : REVIEW_MS + EACH_MS * n;
     from = now(); until = from + ms; judge(); syncAll(); m.cancel(timer); timer = m.after(ms, () => { humans().filter(p => !p.ok && !items.some(o => o.votes.has(p.id))).forEach(p => { p.idle = (p.idle || 0) + 1; if (p.idle > 4) away.mark(p); }); tally(); });
   }
   function allOk() { if (step === 'review' && humans().every(p => p.ok || away.is(p))) { m.cancel(timer); const ms = Math.min(SOON_MS, Math.max(0, until - now())); const part = Math.max(0.05, (until - now()) / Math.max(1, until - from)); until = now() + ms; from = until - ms / part; timer = m.after(ms, tally); pushHost.flush(); } }
@@ -99,10 +101,12 @@ function create(room, io, opts = {}) {
   }
   function table() { step = 'table'; from = now(); until = from + TABLE_MS; syncAll(); timer = m.after(TABLE_MS, () => (round >= ROUNDS ? finish() : startRound())); }
 
-  function finish() {
+  function finish(winnerOverride) {
     if (m.phase === 'finished') return;
+    pushHost.cancel();
     const top = [...list()].sort((a, b) => b.points - a.points)[0];
-    m.finish(teams ? leader(scores()) : null, {
+    const winner = winnerOverride !== undefined ? winnerOverride : (teams ? leader(scores()) : null);
+    m.finish(winner, {
       free: !teams, host: { scores: scores() }, people, scoreOf: p => p.points, note: top?.points ? `${top.name}, con ${top.points} puntos` : '',
       noteFor: id => { const p = people.get(id); return `${p.points} puntos · ${plural(p.best, 'respuesta única', 'respuestas únicas')}`; },
     });
@@ -112,17 +116,34 @@ function create(room, io, opts = {}) {
     input(id, data) {
       const p = people.get(id); if (!p || m.phase !== 'playing') return;
       p.idle = 0; if (away.back(p)) pushHost();
-      if (data.type === 'write' && step === 'write' && Number.isInteger(data.k) && data.k >= 0 && data.k < cats.length) { const was = filled(p); p.answers[data.k] = clean(data.text); if (filled(p) !== was) pushHost(); }
+      if (data.type === 'write' && step === 'write' && now() >= openAt - 100 && Number.isInteger(data.k) && data.k >= 0 && data.k < cats.length) { const was = filled(p); p.answers[data.k] = clean(data.text); if (filled(p) !== was) pushHost(); }
       else if (data.type === 'stop') callStop(p);
       else if (data.type === 'bad' && step === 'review') {
         const o = items.find(q => q.id === data.id); if (!o || o.id === id || !o.text || o.state === 'wrong') return;
-        if (data.cat !== cat) return; data.on ? o.votes.add(id) : o.votes.delete(id); items.forEach(q => { if (q.state === 'bad') q.state = 'unique'; }); judge(); pushHost();
-      } else if (data.type === 'ok' && step === 'review' && data.cat === cat && !p.ok) { p.ok = true; pushHost(); allOk(); }
+        if (data.cat !== cat) return;
+        p.ok = false;
+        data.on ? o.votes.add(id) : o.votes.delete(id); rejudge(); pushHost();
+      } else if (data.type === 'ok' && step === 'review' && data.cat === cat) {
+        p.ok = data.on === false ? false : !p.ok;
+        pushHost(); allOk();
+      }
     },
     hostState,
     playerState: id => (people.has(id) && m.phase !== 'finished' ? forPlayer(people.get(id)) : null),
-    offline: allOk,
-    leave(id) { if (!people.delete(id) || m.phase === 'finished') return; items = items.filter(o => o.id !== id); if (people.size < 1) return finish(); pushHost(); if (step === 'review') allOk(); },
+    offline() { if (step === 'review') { rejudge(); pushHost(); allOk(); } },
+    leave(id) {
+      if (!people.delete(id) || m.phase === 'finished') return;
+      items = items.filter(o => o.id !== id);
+      items.forEach(o => o.votes.delete(id));
+      if (people.size < 2) return m.phase === 'playing' ? finish() : (pushHost.cancel(), m.stop(), io.end(null));
+      if (teams && [0, 1].some(t => !list().some(o => o.team === t))) return m.phase === 'playing' ? finish(list()[0]?.team ?? null) : (pushHost.cancel(), m.stop(), io.end(null));
+      if (step === 'review') {
+        rejudge();
+        if (!items.some(o => o.text) && until - now() > EMPTY_MS) { m.cancel(timer); from = now(); until = from + EMPTY_MS; timer = m.after(EMPTY_MS, tally); }
+      }
+      pushHost();
+      if (step === 'review') allOk();
+    },
     stop() { pushHost.cancel(); m.stop(); },
     test: { people, info: () => ({ step, round, letter, cat, items, cats }) }, // para las pruebas
   };

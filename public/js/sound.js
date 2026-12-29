@@ -2,8 +2,14 @@
 // (con detección automática de tus propias canciones y respaldo sintetizado si falta algún archivo).
 const Sound = {
   ctx: null, muted: localStorage.getItem('muted') === '1', musicOff: localStorage.getItem('musicOff') === '1',
-  loop: null, currentTheme: null, bgmNodes: new Set(), onState: null,
-  track: null, trackUrl: '', fadeTimer: 0, musicVol: 0.42, customIdx: 0,
+  voiceOff: localStorage.getItem('voiceOff') === '1',
+  sfxVol: (() => { const v = parseFloat(localStorage.getItem('sfxVol')); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1; })(),
+  bgmLevel: (() => { const v = parseFloat(localStorage.getItem('bgmLevel')); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.85; })(),
+  voiceVol: (() => { const v = parseFloat(localStorage.getItem('voiceVol')); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1; })(),
+  voiceName: localStorage.getItem('voiceName') || '',
+  loop: null, currentTheme: null, bgmNodes: new Set(), onState: null, paused: false, synthActive: false, musicGen: 0,
+  track: null, trackGain: null, trackUrl: '', fadeTimer: 0, musicVol: 0.42, customIdx: 0, themeIdx: 0,
+  _voice: null, _voicesReady: false, _utt: null, _sayGen: 0, _sayAt: 0, _sayTimer: 0, _duckTimer: 0, _ducked: false,
   catalog: { themes: { race: '/audio/race.mp3', party: '/audio/party.mp3', rush: '/audio/rush.mp3', festive: '/audio/festive.mp3', lobby: '/audio/festive.mp3' }, custom: [] },
   catalogReady: null,
 
@@ -27,8 +33,8 @@ const Sound = {
       const comp = this.ctx.createDynamicsCompressor();
       comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 6;
       this.out = this.ctx.createGain(); this.out.gain.value = this.muted ? 0 : 0.62;
-      this.sfx = this.ctx.createGain(); this.sfx.gain.value = 1;
-      this.bgm = this.ctx.createGain(); this.bgm.gain.value = this.musicOff ? 0 : 0.85;
+      this.sfx = this.ctx.createGain(); this.sfx.gain.value = this.sfxVol;
+      this.bgm = this.ctx.createGain(); this.bgm.gain.value = this.musicOff ? 0 : this.bgmLevel;
       this.sfx.connect(this.out); this.bgm.connect(this.out);
       this.out.connect(comp).connect(this.ctx.destination);
       const len = this.ctx.sampleRate, buf = this.ctx.createBuffer(1, len, len), d = buf.getChannelData(0);
@@ -38,21 +44,93 @@ const Sound = {
     }
     const resumeMusic = () => {
       this.onState?.();
+      if (this.paused) return;
+      if (this.track && !this.track._gain) this.attachTrack(this.track);
       if (this.currentTheme && !this.musicOff && !this.muted && (!this.track || this.track.paused) && !this.loop) {
         this.music(this.currentTheme);
       }
     };
+    if (this.paused) return;
     if (this.ctx.state === 'suspended') this.ctx.resume().then(resumeMusic).catch(() => {});
     else resumeMusic();
   },
-  isLocked() { return !this.muted && (!this.ctx || this.ctx.state !== 'running'); },
+  isLocked() { return !this.muted && !this.paused && (!this.ctx || this.ctx.state !== 'running'); },
+  setPaused(on, silent = false) {
+    on = !!on;
+    if (on === this.paused) return;
+    this.paused = on;
+    if (on) {
+      if (!silent && !this.muted && this.ctx && this.ctx.state === 'running') {
+        this.pauseSfx();
+      }
+      clearInterval(this.fadeTimer); this.fadeTimer = 0;
+      clearTimeout(this.loop); this.loop = null;
+      if (this.bgmNodes.size) {
+        const nodes = [...this.bgmNodes]; this.bgmNodes.clear();
+        for (const n of nodes) { try { n.stop(); n.disconnect(); } catch {} }
+      }
+      if (this.track) { try { this.track.pause(); } catch {} }
+      if (this.ctx && this.ctx.state === 'running') {
+        const c = this.ctx;
+        clearTimeout(this._susT);
+        if (silent) { try { c.suspend().catch(() => {}); } catch {} }
+        else this._susT = setTimeout(() => { if (this.paused && this.ctx === c && c.state === 'running') { try { c.suspend().catch(() => {}); } catch {} } }, 180);
+      }
+      this.hush();
+    } else {
+      clearTimeout(this._susT); this._susT = 0;
+      this.hush();
+      if (silent) {
+        if (this.ctx && this.ctx.state === 'suspended') { try { this.ctx.resume().catch(() => {}); } catch {} }
+        if (!this.muted && !this.musicOff && this.currentTheme) {
+          if (this.track && this.track.paused) this.fadeTrack(this.track, this.musicVol, 180, true);
+          else if (!this.track && this.synthActive) this.synthMusic(this.currentTheme);
+        }
+        return;
+      }
+      const gen = this.musicGen;
+      const resumePlayback = () => {
+        if (this.paused) return;
+        this.resumeSfx();
+        if (gen !== this.musicGen || this.muted || this.musicOff || !this.currentTheme) return;
+        if (this.track) {
+          this.fadeTrack(this.track, this.musicVol, 180, true);
+        } else if (this.synthActive) {
+          this.synthMusic(this.currentTheme);
+        } else {
+          this.music(this.currentTheme);
+        }
+      };
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().then(resumePlayback).catch(() => {});
+      } else {
+        resumePlayback();
+      }
+    }
+  },
+  // Conecta un <audio> al bus WebAudio para controlar volumen también en iOS/iPad (donde audio.volume es de solo lectura).
+  attachTrack(audio) {
+    if (!this.ctx || !this.bgm) return audio._gain || null;
+    if (!this.musicOff) {
+      this.bgm.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.bgm.gain.setValueAtTime(this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel, this.ctx.currentTime);
+    }
+    if (audio._gain) return audio._gain;
+    try {
+      const src = this.ctx.createMediaElementSource(audio), g = this.ctx.createGain();
+      g.gain.value = audio.paused ? 0 : audio.volume; src.connect(g).connect(this.bgm);
+      audio._src = src; audio._gain = g; audio.volume = 1;
+      return g;
+    } catch { return null; }
+  },
   toggle() {
-    this.muted = !this.muted; localStorage.setItem('muted', this.muted ? '1' : '0');
+    this.muted = !this.muted; if (typeof MINI === 'undefined' || !MINI) localStorage.setItem('muted', this.muted ? '1' : '0');
+    if (this.muted) { clearInterval(this.fadeTimer); this.fadeTimer = 0; this.hush(); }
     if (this.out && this.ctx) this.out.gain.setTargetAtTime(this.muted ? 0 : 0.62, this.ctx.currentTime, 0.02);
     if (this.track) {
-      if (this.muted) { this.track.volume = 0; this.track.pause(); }
-      else if (!this.musicOff && this.currentTheme) this.fadeTrack(this.track, this.musicVol, 180, true);
-    } else if (!this.muted && !this.musicOff && this.currentTheme) {
+      if (this.muted) { this.setTrackVol(this.track, 0); this.track.pause(); }
+      else if (!this.paused && !this.musicOff && this.currentTheme) this.fadeTrack(this.track, this.musicVol, 180, true);
+    } else if (!this.paused && !this.muted && !this.musicOff && this.currentTheme) {
       this.music(this.currentTheme);
     }
     this.onState?.();
@@ -60,24 +138,66 @@ const Sound = {
   },
   toggleMusic() {
     this.musicOff = !this.musicOff; localStorage.setItem('musicOff', this.musicOff ? '1' : '0');
-    if (this.bgm && this.ctx) this.bgm.gain.setTargetAtTime(this.musicOff ? 0 : 0.85, this.ctx.currentTime, 0.04);
+    if (this.musicOff) {
+      clearTimeout(this.loop); this.loop = null;
+      if (this.bgmNodes.size) {
+        const nodes = [...this.bgmNodes]; this.bgmNodes.clear();
+        for (const n of nodes) { try { n.stop(); n.disconnect(); } catch {} }
+      }
+    }
+    if (this.bgm && this.ctx) this.bgm.gain.setTargetAtTime(this.musicOff ? 0 : (this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel), this.ctx.currentTime, 0.04);
     if (this.track) {
       if (this.musicOff) this.fadeTrack(this.track, 0, 140, false, true);
-      else if (!this.muted && this.currentTheme) this.fadeTrack(this.track, this.musicVol, 240, true);
-    } else if (!this.musicOff && !this.muted && this.currentTheme && !this.loop) {
+      else if (!this.paused && !this.muted && this.currentTheme) this.fadeTrack(this.track, this.musicVol, 240, true);
+    } else if (!this.paused && !this.musicOff && !this.muted && this.currentTheme && !this.loop) {
       this.music(this.currentTheme);
     }
     this.onState?.();
     return this.musicOff;
   },
-  ready() { return this.ctx && this.ctx.state === 'running' && !this.muted; },
+  toggleVoice() {
+    this.voiceOff = !this.voiceOff; localStorage.setItem('voiceOff', this.voiceOff ? '1' : '0');
+    if (this.voiceOff) this.hush();
+    else this.say('¡Voz activada! ¡Que empiece la fiesta!', { priority: true });
+    this.onState?.();
+    return this.voiceOff;
+  },
+  setSfxVol(v) {
+    this.sfxVol = Math.max(0, Math.min(1, +v || 0));
+    localStorage.setItem('sfxVol', String(this.sfxVol));
+    if (this.sfx && this.ctx) this.sfx.gain.setTargetAtTime(this.sfxVol, this.ctx.currentTime, 0.03);
+  },
+  setBgmLevel(v) {
+    this.bgmLevel = Math.max(0, Math.min(1, +v || 0));
+    localStorage.setItem('bgmLevel', String(this.bgmLevel));
+    if (this.bgm && this.ctx && !this.musicOff) this.bgm.gain.setTargetAtTime(this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel, this.ctx.currentTime, 0.03);
+  },
+  setVoiceVol(v) {
+    this.voiceVol = Math.max(0, Math.min(1, +v || 0));
+    localStorage.setItem('voiceVol', String(this.voiceVol));
+  },
+  setVoice(name) {
+    this.voiceName = typeof name === 'string' ? name : '';
+    localStorage.setItem('voiceName', this.voiceName);
+    this._voice = this.pickVoice();
+  },
+  nextTrack() {
+    const order = ['festive', 'party', 'race', 'rush'];
+    const wasLobby = this.currentTheme === 'lobby';
+    this.themeIdx = (this.themeIdx + 1) % order.length;
+    const next = order[this.themeIdx];
+    this.music(next, wasLobby ? 0.22 : 0.42);
+    if (wasLobby) this.currentTheme = 'lobby';
+    return next;
+  },
+  ready() { return !this.paused && this.ctx && this.ctx.state === 'running' && !this.muted; },
 
   tone(freq, { at = 0, dur = 0.15, vol = 0.3, type = 'sine', to = freq, bus } = {}) {
     if (!this.ready()) return null;
-    const t = this.ctx.currentTime + at, o = this.ctx.createOscillator(), g = this.ctx.createGain();
-    o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(bus || this.sfx); o.start(t); o.stop(t + dur + 0.02);
+    const t = this.ctx.currentTime + at, d = Math.max(0.015, dur), o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + d);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g).connect(bus || this.sfx); o.start(t); o.stop(t + d + 0.02);
     if (bus === this.bgm) { this.bgmNodes.add(o); o.onended = () => this.bgmNodes.delete(o); }
     return o;
   },
@@ -100,6 +220,21 @@ const Sound = {
   },
 
   // ---------- Efectos ----------
+  pauseSfx() {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    [[587, 0], [440, 0.065]].forEach(([f, at]) => {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = 'triangle'; o.frequency.setValueAtTime(f, t + at);
+      g.gain.setValueAtTime(0.0001, t + at); g.gain.exponentialRampToValueAtTime(0.16, t + at + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.09);
+      o.connect(g).connect(this.sfx); o.start(t + at); o.stop(t + at + 0.11);
+    });
+  },
+  resumeSfx() {
+    if (!this.ready()) return;
+    this.tone(440, { at: 0, dur: 0.08, vol: 0.14, type: 'triangle' });
+    this.tone(659, { at: 0.06, dur: 0.11, vol: 0.16, type: 'triangle' });
+  },
   join() { [523, 659, 784].forEach((f, i) => this.bell(f, i * 0.055, 0.11)); },
   tick() { this.tone(660, { dur: 0.11, vol: 0.24, type: 'triangle' }); },
   tickHot() { this.tone(990, { dur: 0.09, vol: 0.26, type: 'triangle' }); this.tone(1320, { at: 0.02, dur: 0.07, vol: 0.1, type: 'sine' }); },
@@ -137,15 +272,107 @@ const Sound = {
   },
   good() { [0, 4, 7].forEach((n, i) => this.bell(659 * 2 ** (n / 12), i * 0.065, 0.15)); },
   wrong() { this.tone(233, { dur: 0.2, vol: 0.16, type: 'triangle', to: 185 }); },
-  // Voz del sistema (en un Mac, Mónica) para cantar los números del bingo. Si no hay voz en español, se calla.
-  say(text) {
-    if (this.muted || !window.speechSynthesis) return;
-    const list = speechSynthesis.getVoices(), voice = list.find(v => /es[-_]ES/i.test(v.lang) && v.localService) || list.find(v => /^es/i.test(v.lang));
-    if (list.length && !voice) return;
-    const u = new SpeechSynthesisUtterance(text); u.lang = 'es-ES'; if (voice) u.voice = voice; u.rate = 1.05;
-    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  // Motor de voz en español: selecciona la mejor voz natural (descarta voces robóticas como Eddy/Flo/Reed),
+  // atenúa automáticamente la música de fondo mientras habla y evita el bug de cancelación/GC de Chrome y Safari.
+  initVoices() {
+    if (!window.speechSynthesis || this._voicesReady) return;
+    this._voicesReady = true;
+    const refresh = () => { this._voice = this.pickVoice(); };
+    refresh();
+    try { speechSynthesis.addEventListener('voiceschanged', refresh); } catch { speechSynthesis.onvoiceschanged = refresh; }
   },
-  hush() { window.speechSynthesis?.cancel(); },
+  listSpanishVoices() {
+    if (!window.speechSynthesis) return [];
+    const list = speechSynthesis.getVoices().filter(v => /^es/i.test(v.lang));
+    if (!list.length) return [];
+    const NOVELTY = /\b(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley|bells|boing|bubbles|cellos|jester|organ|superstar|trinoids|whisper|wobble|zarvox|bad news|good news|bahh|albert|kathy|junior|ralph)\b/i;
+    const GOOD_NAMES = /m[oó]nica|marisol|jorge|luc[ií]a|helena|elena|conchita|laura|elvira|[aá]lvaro|paulina|dalia|enrique|sof[ií]a|isabela/i;
+    const QUALITY = /enhanced|mejorada|premium|siri|natural|neural|online/i;
+    const score = v => {
+      let s = /es[-_]ES/i.test(v.lang) ? 50 : 15;
+      if (NOVELTY.test(v.name)) s -= 600;
+      if (/google\s+español/i.test(v.name)) s += /es[-_]ES/i.test(v.lang) ? 235 : 190;
+      if (QUALITY.test(v.name)) s += 220;
+      if (GOOD_NAMES.test(v.name)) s += 130;
+      if (v.localService) s += 18;
+      if (v.default) s += 8;
+      return s;
+    };
+    const sorted = [...list].sort((a, b) => score(b) - score(a));
+    const clean = sorted.filter(v => !NOVELTY.test(v.name));
+    return clean.length ? clean : sorted;
+  },
+  pickVoice() {
+    const list = this.listSpanishVoices();
+    if (!list.length) return null;
+    if (this.voiceName) {
+      const exact = list.find(v => v.name === this.voiceName);
+      if (exact) return exact;
+    }
+    return list[0] || null;
+  },
+  duck(on) {
+    this._ducked = !!on;
+    if (this.bgm && this.ctx && !this.musicOff) {
+      const t = this.ctx.currentTime;
+      this.bgm.gain.cancelScheduledValues(t);
+      this.bgm.gain.setTargetAtTime(on ? this.bgmLevel * 0.22 : this.bgmLevel, t, on ? 0.035 : 0.14);
+    }
+    if (this.track && !this.track._gain && !this.musicOff && !this.muted) {
+      try { this.track.volume = Math.max(0, Math.min(1, on ? this.musicVol * 0.25 : this.musicVol)); } catch {}
+    }
+  },
+  say(text, opts = {}) {
+    if (typeof MINI !== 'undefined' && MINI) return;
+    if (this.muted || this.voiceOff || this.voiceVol <= 0.01 || (this.paused && !opts.force) || !window.speechSynthesis) return;
+    const clean = String(text || '').replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    if (!opts.priority && speechSynthesis.speaking && performance.now() - this._sayAt < 750) return;
+    this.initVoices();
+    const voice = this._voice || this.pickVoice();
+    const all = speechSynthesis.getVoices();
+    if (all.length && !voice) return;
+    const gen = ++this._sayGen;
+    clearTimeout(this._sayTimer); clearTimeout(this._duckTimer);
+    const u = new SpeechSynthesisUtterance(clean);
+    u.lang = voice?.lang || 'es-ES';
+    if (voice) u.voice = voice;
+    u.rate = Math.max(0.82, Math.min(1.3, opts.rate ?? 1.03));
+    u.pitch = Math.max(0.85, Math.min(1.22, opts.pitch ?? 1.02));
+    u.volume = this.voiceVol;
+    const done = () => {
+      if (gen !== this._sayGen) return;
+      clearTimeout(this._duckTimer); this._duckTimer = 0;
+      this._utt = null;
+      this.duck(false);
+    };
+    u.onstart = () => { if (gen === this._sayGen) this.duck(true); };
+    u.onend = u.onerror = done;
+    const fire = () => {
+      if (gen !== this._sayGen) return;
+      if (this.muted || this.voiceOff || (this.paused && !opts.force)) { this.duck(false); return; }
+      this.duck(true);
+      this._utt = u;
+      this._sayAt = performance.now();
+      const maxMs = Math.max(2000, Math.min(9000, clean.length * 90 + 1400));
+      this._duckTimer = setTimeout(done, maxMs);
+      try { if (speechSynthesis.paused) speechSynthesis.resume(); speechSynthesis.speak(u); } catch { done(); }
+    };
+    if (speechSynthesis.speaking || speechSynthesis.pending) {
+      try { speechSynthesis.cancel(); } catch {}
+      this._sayTimer = setTimeout(fire, 18);
+    } else {
+      fire();
+    }
+  },
+  hush() {
+    this._sayGen++;
+    clearTimeout(this._sayTimer); this._sayTimer = 0;
+    clearTimeout(this._duckTimer); this._duckTimer = 0;
+    this._utt = null;
+    this.duck(false);
+    try { window.speechSynthesis?.cancel(); } catch {}
+  },
   pop() { this.tone(520, { dur: 0.065, vol: 0.095, to: 880 }); },
   win() { [[0, 0], [4, .12], [7, .24], [12, .36], [7, .52], [12, .66]].forEach(([s, at]) => { this.bell(523 * 2 ** (s / 12), at, 0.2); this.tone(261 * 2 ** (s / 12), { at, dur: 0.3, vol: 0.12, type: 'triangle' }); }); },
   partyWin() {
@@ -157,15 +384,26 @@ const Sound = {
   },
 
   // ---------- Música de fondo real (MP3 en public/audio/) con corte limpio y respaldo sintetizado ----------
+  setTrackVol(audio, v) {
+    const clamped = Math.max(0, Math.min(1, v));
+    if (audio._gain && this.ctx) audio._gain.gain.setValueAtTime(clamped, this.ctx.currentTime);
+    else try { audio.volume = clamped; } catch {}
+  },
+  getTrackVol(audio) { return audio._gain ? audio._gain.gain.value : audio.volume; },
   fadeTrack(audio, to, ms = 220, playFirst = false, pauseEnd = false) {
     clearInterval(this.fadeTimer);
+    this.attachTrack(audio);
+    if ((playFirst || to > 0) && this.bgm && this.ctx && !this.musicOff) {
+      this.bgm.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.bgm.gain.setValueAtTime(this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel, this.ctx.currentTime);
+    }
     if (playFirst) audio.play().catch(() => {});
-    const from = audio.volume, steps = Math.max(1, Math.round(ms / 20));
+    const from = this.getTrackVol(audio), steps = Math.max(1, Math.round(ms / 20));
     let i = 0;
     this.fadeTimer = setInterval(() => {
       i++;
       const k = Math.min(1, i / steps);
-      try { audio.volume = Math.max(0, Math.min(1, from + (to - from) * k)); } catch {}
+      this.setTrackVol(audio, from + (to - from) * k);
       if (k >= 1) {
         clearInterval(this.fadeTimer);
         if (pauseEnd) { try { audio.pause(); } catch {} }
@@ -182,48 +420,57 @@ const Sound = {
     return themes[id] || themes.party || themes.race || `/audio/${id}.mp3`;
   },
   stopMusic() {
-    clearTimeout(this.loop); this.loop = null; this.currentTheme = null;
-    clearInterval(this.fadeTimer);
+    this.musicGen++;
+    clearTimeout(this.loop); this.loop = null; this.currentTheme = null; this.synthActive = false;
+    clearInterval(this.fadeTimer); this.fadeTimer = 0;
     if (this.track) {
       const old = this.track; this.track = null; this.trackUrl = '';
-      const startVol = old.volume;
+      const startVol = this.getTrackVol(old);
       let step = 0;
       const tmr = setInterval(() => {
         step++;
-        try { old.volume = Math.max(0, startVol * (1 - step / 8)); } catch {}
-        if (step >= 8) { clearInterval(tmr); try { old.pause(); old.currentTime = 0; } catch {} }
+        this.setTrackVol(old, startVol * (1 - step / 8));
+        if (step >= 8) {
+          clearInterval(tmr);
+          try { old.pause(); old.currentTime = 0; old._src?.disconnect(); old._gain?.disconnect(); old.removeAttribute('src'); old.load(); } catch {}
+        }
       }, 22);
     }
-    if (!this.ctx || !this.bgm) return;
+    if (!this.ctx || !this.bgm || !this.bgmNodes.size) return;
     const t = this.ctx.currentTime;
     this.bgm.gain.cancelScheduledValues(t);
     this.bgm.gain.setTargetAtTime(0.0001, t, 0.03);
     const nodes = [...this.bgmNodes]; this.bgmNodes.clear();
     setTimeout(() => {
       for (const n of nodes) { try { n.stop(); n.disconnect(); } catch {} }
-      if (this.bgm && !this.musicOff && !this.currentTheme) this.bgm.gain.setValueAtTime(0.85, this.ctx.currentTime);
+      if (this.bgm && this.ctx && !this.musicOff && !this.bgmNodes.size) {
+        this.bgm.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.bgm.gain.setValueAtTime(this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel, this.ctx.currentTime);
+      }
     }, 110);
   },
-  music(theme) {
+  music(theme, vol) {
     if (!theme) return this.stopMusic();
     const id = theme === true ? 'race' : theme;
     this.stopMusic();
+    const gen = ++this.musicGen;
     this.currentTheme = id;
-    this.musicVol = id === 'lobby' ? 0.22 : 0.42; // en la sala, de fondo: que se pueda hablar
-    if (this.muted || this.musicOff) return;
+    this.musicVol = vol ?? (id === 'lobby' ? 0.22 : 0.42); // en la sala, de fondo: que se pueda hablar
+    if (this.paused || this.muted || this.musicOff) return;
     this.loadCatalog().then(() => {
-      if (this.currentTheme !== id || this.muted || this.musicOff) return;
+      if (gen !== this.musicGen || this.paused || this.currentTheme !== id || this.muted || this.musicOff) return;
       const url = this.pickTrackUrl(id);
       const audio = new Audio(url);
       audio.loop = true;
       audio.preload = 'auto';
-      audio.volume = 0;
+      if (!this.attachTrack(audio)) audio.volume = 0;
       let failed = false;
       const fallback = () => {
-        if (failed || this.currentTheme !== id) return;
+        if (failed || gen !== this.musicGen || this.currentTheme !== id) return;
         failed = true;
         if (this.track === audio) { this.track = null; this.trackUrl = ''; }
-        this.synthMusic(id);
+        this.synthActive = true;
+        if (!this.paused) this.synthMusic(id);
       };
       audio.addEventListener('error', fallback, { once: true });
       this.track = audio;
@@ -231,22 +478,28 @@ const Sound = {
       const p = audio.play();
       if (p && p.then) {
         p.then(() => {
-          if (this.track === audio && !this.muted && !this.musicOff) this.fadeTrack(audio, this.musicVol, 350);
+          if (gen !== this.musicGen) { try { audio.pause(); } catch {} return; }
+          if (!this.paused && this.track === audio && !this.muted && !this.musicOff) this.fadeTrack(audio, this.musicVol, 350);
           else { try { audio.pause(); } catch {} }
         }).catch(err => {
-          // Si el navegador aún bloquea autoplay, reintentará al primer clic en unlock(); si es otro error, usar respaldo.
-          if (err && err.name !== 'NotAllowedError') fallback();
+          // Si el navegador aún bloquea autoplay o se pausó durante la carga, no degradar a sintetizador.
+          if (gen !== this.musicGen || this.paused || this.muted || this.musicOff) return;
+          if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) return;
+          fallback();
         });
-      } else {
+      } else if (!this.paused) {
         this.fadeTrack(audio, this.musicVol, 350);
+      } else {
+        try { audio.pause(); } catch {}
       }
     });
   },
   synthMusic(id) {
-    if (this.currentTheme !== id || !this.ready() || this.musicOff) return;
+    if (this.paused || this.currentTheme !== id || !this.ready() || this.musicOff) return;
+    this.synthActive = true;
     if (this.bgm && this.ctx) {
       this.bgm.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.bgm.gain.setValueAtTime(this.musicOff ? 0 : 0.85, this.ctx.currentTime);
+      this.bgm.gain.setValueAtTime(this.musicOff ? 0 : (this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel), this.ctx.currentTime);
     }
     const N = { C4: 261.6, D4: 293.7, E4: 329.6, F4: 349.2, G4: 392, A4: 440, B4: 493.9, C5: 523.3, D5: 587.3, E5: 659.3, F5: 698.5, G5: 784, A5: 880, B5: 987.8, C6: 1046.5, G3: 196, F3: 174.6, C3: 130.8, A3: 220, D3: 146.8, E3: 164.8 };
     const THEMES = {
@@ -268,7 +521,7 @@ const Sound = {
     };
     const song = THEMES[id] || THEMES.party, b = song.beat;
     const play = () => {
-      if (this.currentTheme !== id || !this.ready() || this.musicOff) return;
+      if (this.paused || this.currentTheme !== id || !this.ready() || this.musicOff) return;
       let at = 0.05;
       for (const [f, n] of song.mel) { this.bell(f, at, 0.048, this.bgm); at += n * b; }
       let bat = 0.05;
@@ -280,3 +533,4 @@ const Sound = {
   },
 };
 Sound.loadCatalog();
+Sound.initVoices();

@@ -45,8 +45,8 @@ class SantaView {
   }
   event(e) {
     const p = this.people.get(e.id); if (!p) return;
-    if (e.type === 'caught') { p.caughtAt = performance.now(); p.on = false; this.note(p, '¡Pillado!', '#ff9aa0'); Sound.crash(); }
-    if (e.type === 'arrive') { p.done = true; p.on = false; this.note(p, '¡Ha llegado!', '#ffd166'); Sound.good(); }
+    if (e.type === 'caught') { p.caughtAt = performance.now(); p.on = false; this.note(p, '¡Pillado!', '#ff9aa0'); Stage.shake(0.55); Stage.flash('#ff4d5e', 0.22); Stage.burst(this.xOf(p), p.y - p.m * 1.4, ['#ff7a84', '#ffffff'], 16, 5); Sound.crash(); }
+    if (e.type === 'arrive') { p.done = true; p.on = false; this.note(p, '¡Ha llegado!', '#ffd166'); Stage.burst(this.xOf(p), p.y - p.m * 2, ['#ffd166', '#57e38d', '#ffffff'], 22, 5.6); Sound.good(); }
     if (e.type === 'leave') { this.people.delete(e.id); this.rows = this.rows.filter(o => o !== p); }
   }
   note(p, text, color) { this.notes.push({ text, color, x: this.xOf(p), y: p.y - p.m * 3.05, size: p.m * 0.46, life: 1 }); }
@@ -58,10 +58,16 @@ class SantaView {
     x.drawImage(this.back, 0, 0, W, H); this.flakes.frame(x, dt, W, H);
     const fq = playing && c.fakeAt && t >= c.fakeAt && t < c.fakeAt + c.fakeMs ? (t - c.fakeAt) / c.fakeMs : 0, turning = playing && t >= c.turnAt && t < c.lookAt, looking = playing && t >= c.lookAt && t < c.end, back = playing && !turning && !looking;
     // Suena y cambia exactamente a la hora prevista.
-    const word = !playing ? -1 : turning || looking ? 3 : clamp(Math.floor((t - c.from) / (c.turnAt - c.from) * 3), -1, 2);
-    if (word !== this.word) { this.word = word; if (word === 3) Sound.alert(); else if (word >= 0) Sound.chant(word); }
+    const word = !playing || t >= c.end ? -1 : turning || looking ? 3 : clamp(Math.floor((t - c.from) / (c.turnAt - c.from) * 3), -1, 2);
+    if (word !== this.word) {
+      this.word = word;
+      if (!this.bare) {
+        if (word === 3) { Sound.alert(); Sound.say('¡Papá Noel!', { rate: 1.18, priority: true }); }
+        else if (word >= 0) Sound.chant(word);
+      }
+    }
 
-    if (fq && this.faked !== c.fakeAt) { this.faked = c.fakeAt; Sound.pop(); }
+    if (fq && this.faked !== c.fakeAt) { this.faked = c.fakeAt; if (!this.bare) Sound.pop(); }
     if (playing && c.fakeAt && t >= c.fakeAt && t < c.fakeAt + 1100) outlined(x, '¡Ja, ja!', W * 0.8, H * 0.93, H * 0.045, '#ffd166', clamp((c.fakeAt + 1100 - t) / 400));
     const sx = W * 0.8, sy = H * 0.86, m = this.sm, q = turning ? (t - c.turnAt) / (c.lookAt - c.turnAt) : 1;
     if (looking && this.beam) { x.globalAlpha = 0.85 + 0.15 * Math.sin(t / 70); x.drawImage(this.beam, 0, 0, W, H); x.globalAlpha = 1; }
@@ -91,7 +97,7 @@ class SantaView {
       x.lineWidth = b * 2; x.strokeRect(0, 0, W, H); x.globalAlpha = 1;
     }
     const pct = [0, 1].map(i => { const l = this.rows.filter(p => p.team === i); return Math.round(l.reduce((a, p) => a + p.shown, 0) / Math.max(1, l.length) * 100) + ' %'; });
-    if (!this.bare) scoreBar(x, W, H / 1080, this.s.teams === false ? null : pct, this.phase === 'countdown' ? this.s.endAt - this.s.startAt : this.phase === 'finished' ? 0 : this.s.endAt - Clock.now());
+    if (!this.bare) scoreBar(x, W, H / 1080, this.s.teams === false ? null : pct, this.phase === 'countdown' ? this.s.endAt - this.s.startAt : this.phase === 'finished' ? 0 : this.s.endAt - t);
   }
   bubble(x, px, py, text, alarm) {
     const fs = this.H * (alarm ? 0.062 : 0.054); x.font = `900 ${fs}px ${FONT}`; const w = x.measureText(text).width + fs * 1.1, h = fs * 1.5, bx = clamp(px - w / 2, 10, this.W - w - 30);

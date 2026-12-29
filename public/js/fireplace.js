@@ -284,19 +284,34 @@ class FlameView {
     this.barFill = layer(bw, bh, k, x => { const fill = x.createLinearGradient(0, 0, bw, 0); fill.addColorStop(0, '#ff5a1f'); fill.addColorStop(1, '#ffd34d'); x.fillStyle = fill; x.fillRect(0, 0, bw, bh); });
   }
   start(s) {
-    this.gusts = s.gusts || []; this.gustOn = null; this.done = false; this.owners = s.owners;
+    this.gusts = s.gusts || []; this.gustOn = null; this.done = false; this.owners = s.owners; this.bucketFx = null;
     this.fires = s.teams.map((_, i) => new Fireplace(s.owners ? s.owners.find(o => o.fire === i)?.team ?? i % 2 : i)); if (this.W) this.build();
     this.taps = s.teams.map(t => t.taps); this.state(s);
   }
   state(s) {
+    if (s.owners) this.owners = s.owners;
     s.teams.forEach((t, i) => {
       const n = t.taps - this.taps[i]; this.taps[i] = t.taps;
       if (n > 0) { this.fires[i].hit(n); if (this.fires.length <= 4 || Math.random() < 0.3) Sound.hiss(); }
-      if (t.life <= 0 && this.fires[i].life > 0) Sound.fizzle();
+      if (t.life <= 0 && this.fires[i].life > 0) {
+        Sound.fizzle();
+        Stage.shake(0.5); Stage.flash('#9be7ff', 0.22);
+        const cell = this.cells?.[i];
+        if (cell) Stage.burst(cell.x + this.cw / 2, cell.y + this.ch * 0.62, ['#a9dcff', '#ffffff', '#ffd166'], 26, 6);
+      }
       this.fires[i].setLife(t.life);
     });
   }
-  event() {}
+  event(e) {
+    if (e.type === 'bucket') {
+      this.bucketFx = { team: e.team, at: viewNow() };
+      Stage.flash('#8ce0ff', 0.25); Stage.shake(0.45);
+      const cell = this.cells?.[e.team];
+      if (cell) Stage.burst(cell.x + this.cw / 2, cell.y + this.ch * 0.52, ['#8ce0ff', '#e8f7ff', '#ffffff'], 28, 6.2);
+      Sound.gold();
+      if (TEAM[e.team]) Sound.say(`¡Cubo de agua para el equipo ${TEAM[e.team].name}!`, { rate: 1.1, priority: true });
+    }
+  }
   over(s) { this.state(s); this.done = true; }
   frame(x, dt) {
     const { W, H } = this; x.fillStyle = '#120a08'; x.fillRect(0, 0, W, H);
@@ -308,13 +323,26 @@ class FlameView {
     x.strokeStyle = '#1a0e0a'; x.lineWidth = 10; for (const c of this.cells) x.strokeRect(c.x, c.y, this.cw, this.ch);
     x.strokeStyle = '#c99a3f'; x.lineWidth = 3; for (const c of this.cells) x.strokeRect(c.x, c.y, this.cw, this.ch);
     if (!this.done) this.gust(x);
+    if (this.bucketFx) {
+      const age = viewNow() - this.bucketFx.at;
+      if (age >= 2400) this.bucketFx = null;
+      else if (age >= 0) {
+        const q = age / 2400, tName = TEAM[this.bucketFx.team]?.name || '';
+        outlined(x, `💧 ¡CUBO DE AGUA! (${tName})`, W / 2, H * 0.44 - q * H * 0.04, H * 0.082, '#8ce0ff', clamp((1 - q) * 3));
+      }
+    }
   }
   // Agua (doble) y viento (¡quietos!): el mismo aviso a la vez en los dos lados.
   gust(x) {
     const { W, H } = this, t = viewNow(), g = this.gusts.find(o => t >= o.warn && t < o.to);
     if (!g) { this.gustOn = null; return; }
     const on = t >= g.from, wind = g.kind === 'viento', key = g.warn + (on ? 'on' : '');
-    if (this.gustOn !== key) { this.gustOn = key; if (!on) Sound.tick(); else if (wind) Sound.alert(); else Sound.gold(); }
+    if (this.gustOn !== key) {
+      this.gustOn = key;
+      if (!on) Sound.tick();
+      else if (wind) { Stage.shake(0.32); Stage.flash('#ff7a6b', 0.14); Sound.alert(); Sound.say('¡Viento! ¡Quietos!', { rate: 1.15, priority: true }); }
+      else { Stage.flash('#8ce0ff', 0.16); Sound.gold(); Sound.say('¡Agua! ¡Vale doble!', { rate: 1.12, priority: true }); }
+    }
     if (on) {
       x.fillStyle = wind ? 'rgba(190,40,40,.2)' : 'rgba(60,160,255,.16)'; x.fillRect(0, 0, W, H);
       x.strokeStyle = wind ? 'rgba(255,240,225,.4)' : 'rgba(160,215,255,.6)'; x.lineCap = 'round'; x.lineWidth = H * 0.004; x.beginPath();
@@ -329,7 +357,7 @@ class FlameView {
     outlined(x, on ? (wind ? '¡VIENTO! ¡QUIETOS!' : '¡AGUA! VALE DOBLE') : (wind ? 'Viene viento…' : 'Llega el agua…'), W / 2, H * 0.3, size, wind ? '#ffb09a' : '#a9dcff');
   }
   hud(x, f, i) {
-    const w = this.cw, u = this.u, bw = this.bw, top = this.fires.length > 2 && this.cells[i].y === 0 ? 46 * this.H / 1080 : 0, own = this.owners?.find(o => o.fire === i), tone = own ? runnerColor(own.color) : TEAM[i].main, bh = 34 * u, bx = (w - bw) / 2, by = 92 * u + top, life = clamp(f.shown);
+    const w = this.cw, u = this.u, bw = this.bw, top = !MINI && this.cells[i].y === 0 ? 48 * this.H / 1080 : 0, own = this.owners?.find(o => o.fire === i), tone = own ? runnerColor(own.color) : this.owners ? '#6e7688' : TEAM[i].main, bh = 34 * u, bx = (w - bw) / 2, by = 92 * u + top, life = clamp(f.shown);
     x.drawImage(this.hudShade, 0, 0, w, 210 * u);
     x.textBaseline = 'middle'; x.fillStyle = '#fff'; x.font = `800 ${44 * u}px ui-rounded,system-ui,sans-serif`;
     x.textAlign = 'left'; fitText(x, own ? own.name : this.owners ? '—' : `Equipo ${TEAM[i].name}`, bx, 54 * u + top, bw * 0.68, 44 * u, 800, 'left');

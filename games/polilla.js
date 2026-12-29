@@ -44,7 +44,7 @@ function create(room, io, opts = {}) {
   const people = new Map(seats.map(p => [p.id, { ...p, hand: [], guard: false, slip: null, readyAt: 0, blockedUntil: 0, cheats: 0, caught: 0, catches: 0, misses: 0 }]));
   const list = () => [...people.values()];
   const deck = makeDeck(seats.length), used = [];
-  const piles = [], turns = []; // turns: { id, until, timer }, uno por montón
+  const piles = [], turns = []; // turns: { id, until, timer, botTimer }, uno por montón
   let special = null;           // mosquito, cucaracha o araña en marcha
   let endAt = 0, waiting = false;
 
@@ -64,6 +64,7 @@ function create(room, io, opts = {}) {
   const forPlayer = p => ({
     type: 'hand', hand: p.hand.map(face), guard: p.guard, piles: piles.map(face), special: publicSpecial(), mine: special?.by === p.id, endAt,
     turn: turns.find(t => t.id === p.id)?.until || 0, turnMs, readyAt: p.readyAt, blockedUntil: p.blockedUntil,
+    slip: p.slip ? { until: p.slip.until, fake: p.slip.fake } : null,
     others: list().filter(o => o !== p).map(o => ({ id: o.id, name: o.name, look: o.look, color: o.color, count: o.hand.length, guard: o.guard })),
   });
   const push = () => io.toHost('game:state', hostState());
@@ -76,7 +77,7 @@ function create(room, io, opts = {}) {
   m.after(m.startAt - now(), () => {
     m.phase = 'playing'; endAt = now() + LIMIT_MS;
     const ids = [...people.keys()];
-    piles.forEach((_, i) => { turns.push({ id: null, until: 0, timer: null }); startTurn(i, ids[Math.floor(i * ids.length / piles.length)]); });
+    piles.forEach((_, i) => { turns.push({ id: null, until: 0, timer: null, botTimer: null }); startTurn(i, ids[Math.floor(i * ids.length / piles.length)]); });
     m.after(LIMIT_MS, finish);
     list().filter(p => p.bot).forEach(botLoop);
     sync();
@@ -94,7 +95,7 @@ function create(room, io, opts = {}) {
 
   // ---------- Turnos ----------
   function startTurn(i, id) {
-    const t = turns[i]; m.cancel(t.timer);
+    const t = turns[i]; m.cancel(t.timer); m.cancel(t.botTimer); t.botTimer = null;
     const p = people.get(id), ms = away.wait(p, turnMs); // a quien no está no se le espera
     Object.assign(t, { id, until: now() + ms });
     t.timer = m.after(ms + graceOf(room.players.get(id)), () => { away.mark(p); draw(p, 1); say('draw', { ids: [id], n: 1 }); pass(i); sync(); });
@@ -108,14 +109,14 @@ function create(room, io, opts = {}) {
     startTurn(i, ids[at]);
   }
   // Mosquito, cucaracha y araña paran los relojes de turno.
-  function freeze() { turns.forEach(t => m.cancel(t.timer)); }
+  function freeze() { turns.forEach(t => { m.cancel(t.timer); m.cancel(t.botTimer); t.botTimer = null; }); }
   function resume() { special = null; turns.forEach((t, i) => startTurn(i, t.id)); sync(); }
 
   function play(p, n) {
     if (!Number.isInteger(n)) return;
     const i = turns.findIndex(t => t.id === p.id), card = p.hand.find(c => c.n === n);
     if (!card) return;
-    if (p.hand.length === 1 && p.slip && !p.slip.fake) return nope(p, 'Espera a que termine de caer tu carta');
+    if ((p.hand.length === 1 || (card.k === 'arana' && p.hand.length <= 2)) && p.slip && !p.slip.fake) return nope(p, 'Espera a que termine de caer tu carta');
     if (special?.kind === 'cucaracha' && card.v === special.v && card.k !== 'polilla') return roach(p, card);
     if (special || i < 0) return nope(p, special ? '' : 'Aún no es tu turno');
     // Se puede echar en cualquiera de los montones; si vale en los dos, en el del propio turno.
@@ -142,8 +143,8 @@ function create(room, io, opts = {}) {
   // ---------- Cartas especiales ----------
   function mosquito(p) {
     freeze();
-    special = { kind: 'mosquito', by: p.id, until: now() + MOSQUITO_MS, hits: new Map() };
-    for (const o of list()) if (o.bot && o !== p) m.after(650 + Math.random() * 1500, () => slap(o, now()));
+    const cur = special = { kind: 'mosquito', by: p.id, until: now() + MOSQUITO_MS, hits: new Map() };
+    for (const o of list()) if (o.bot && o !== p) m.after(650 + Math.random() * 1500, () => { if (special === cur && people.has(o.id)) slap(o, now()); });
     special.timer = m.after(MOSQUITO_MS + 250, endMosquito);
     say('mosquito', { id: p.id }); sync();
   }
@@ -164,9 +165,9 @@ function create(room, io, opts = {}) {
 
   function startRoach(p, card) {
     freeze();
-    special = { kind: 'cucaracha', by: p.id, v: card.v, pile: piles.indexOf(card), until: now() + ROACH_MS };
+    const cur = special = { kind: 'cucaracha', by: p.id, v: card.v, pile: piles.indexOf(card), until: now() + ROACH_MS };
     special.timer = m.after(ROACH_MS + 150, resume);
-    for (const o of list()) { const c = o.bot && o.hand.find(q => q.v === card.v && q.k !== 'polilla'); if (c) m.after(900 + Math.random() * 3200, () => special?.kind === 'cucaracha' && play(o, c.n)); }
+    for (const o of list()) { const c = o.bot && o.hand.find(q => q.v === card.v && q.k !== 'polilla'); if (c) m.after(900 + Math.random() * 3200, () => { if (special === cur && people.has(o.id)) play(o, c.n); }); }
     say('cucaracha', { id: p.id, v: card.v }); sync();
   }
   function roach(p, card) { // la primera que llega se la queda; no dispara su efecto
@@ -185,14 +186,15 @@ function create(room, io, opts = {}) {
     const any = () => {
       const target = pick(list().filter(o => o !== p));
       const gift = pick(p.hand.filter(c => c.k !== 'polilla'));
-      if (target && gift) give(p, target.id, gift.n); else resume();
+      if (target && gift) give(p, target.id, gift.n, true); else resume();
     };
     special.timer = m.after(p.bot ? 1600 : SPIDER_MS + 200, any);
     say('arana', { id: p.id }); sync();
   }
-  function give(p, to, n) {
+  function give(p, to, n, auto = false) {
     const o = people.get(to), card = p.hand.find(c => c.n === n);
     if (special?.kind !== 'arana' || special.by !== p.id || !o || o === p || !card || card.k === 'polilla') return;
+    if (p.hand.length === 1 && p.slip && !p.slip.fake) return auto ? resume() : nope(p, 'Espera a que termine de caer tu carta');
     m.cancel(special.timer); o.hand.push(take(p, n));
     say('give', { from: p.id, to }); io.toPlayer(to, 'game:event', { type: 'gift', from: p.name, card: face(card) });
     if (!p.hand.length) return finish();
@@ -203,7 +205,7 @@ function create(room, io, opts = {}) {
   // La carta cae poco a poco: si la chinche acusa mientras cae, vuelve a la mano. Un amago se ve casi
   // igual, pero la carta no se va. Nadie más que el tramposo sabe cuál de las dos cosas ha sido.
   function cheat(p, n, fake, at) {
-    if (m.phase !== 'playing' || p.guard || p.slip || at < p.readyAt) return;
+    if (m.phase !== 'playing' || p.guard || p.slip || special || at < p.readyAt) return;
     const card = p.hand.find(c => c.n === n);
     if (!card) return;
     if (!fake && p.hand.length < 2) return nope(p, 'La última no se puede colar');
@@ -222,7 +224,7 @@ function create(room, io, opts = {}) {
   }
   function accuse(guard, id, at) {
     const p = people.get(id);
-    if (m.phase !== 'playing' || !guard.guard || !p || p === guard || p.guard || at < guard.blockedUntil) return;
+    if (m.phase !== 'playing' || special || !guard.guard || !p || p === guard || p.guard || at < guard.blockedUntil) return;
     const s = p.slip;
     if (s && !s.fake && at >= s.at && at <= s.until + 40) {
       m.cancel(s.timer); p.slip = null; p.caught++; guard.catches++;
@@ -242,7 +244,9 @@ function create(room, io, opts = {}) {
 
   // ---------- Bots ----------
   function botTurn(p, i) {
-    m.after(1300 + Math.random() * 2600, () => {
+    const t = turns[i]; m.cancel(t.botTimer);
+    t.botTimer = m.after(1300 + Math.random() * 2600, () => {
+      t.botTimer = null;
       if (special || turns[i].id !== p.id || !people.has(p.id)) return;
       const c = shuffle(p.hand).sort((a, b) => PENALTY[b.k] - PENALTY[a.k]).find(q => piles.some(top => fits(q, top)));
       if (c) play(p, c.n); else pickUp(p);
@@ -252,13 +256,13 @@ function create(room, io, opts = {}) {
     const sly = () => m.after(2800 + Math.random() * 8200, () => {
       if (!people.has(p.id)) return;
       const worst = [...p.hand].sort((a, b) => PENALTY[b.k] - PENALTY[a.k])[0];
-      if (worst && !p.guard) cheat(p, worst.n, p.hand.length < 2 || Math.random() < 0.3, now());
+      if (worst && !p.guard && !special) cheat(p, worst.n, p.hand.length < 2 || Math.random() < 0.3, now());
       sly();
     });
     const watch = () => m.after(950 + Math.random() * 650, () => {
       if (!people.has(p.id)) return;
       if (p.guard && now() >= p.blockedUntil) {
-        const o = list().find(q => q.slip && !q.guard && now() - q.slip.at > 450);
+        const o = list().find(q => q.slip && !q.guard && now() - q.slip.at > 450 && now() <= q.slip.until);
         if (o && Math.random() < (o.slip.fake ? 0.25 : 0.6)) accuse(p, o.id, now());
       }
       watch();
@@ -268,13 +272,14 @@ function create(room, io, opts = {}) {
 
   // ---------- Final ----------
   const penalty = p => p.hand.reduce((n, c) => n + PENALTY[c.k], 0);
-  const scoreOf = p => Math.max(1, 100 - penalty(p) + (p.hand.length ? 0 : 10));
-  function finish() {
+  function finish(winOverride) {
     if (m.phase === 'finished') return;
     for (const p of list()) if (p.slip && !p.slip.fake) used.push(p.slip.card); // lo que estaba cayendo, caído está
+    const cap = Math.max(100, ...list().map(penalty)) + 10;
+    const scoreOf = p => Math.max(1, cap - penalty(p) + (p.hand.length ? 0 : 10));
     const order = list().sort((a, b) => scoreOf(b) - scoreOf(a)), best = order[0], sly = list().sort((a, b) => b.cheats - a.cheats)[0];
     const hands = Object.fromEntries(list().map(p => [p.id, p.hand.map(face)]));
-    m.finish(undefined, {
+    m.finish(winOverride, {
       teams, people, scoreOf, host: { ...hostState(), phase: 'finished', hands, penalties: Object.fromEntries(list().map(p => [p.id, penalty(p)])) },
       note: sly?.cheats ? `${sly.name} ha colado ${plural(sly.cheats, 'carta', 'cartas')}` : best.hand.length ? '' : `${best.name} se ha quedado sin cartas`,
       noteFor: id => { const p = people.get(id); return `${p.hand.length ? `Te quedan ${plural(p.hand.length, 'carta', 'cartas')}: ${penalty(p)} puntos en contra` : 'Te has quedado sin cartas'}. ${p.cheats ? `Has colado ${p.cheats}.` : ''}`; },
@@ -295,19 +300,49 @@ function create(room, io, opts = {}) {
       else if (data.type === 'accuse') accuse(p, data.id, at);
     },
     hostState,
-    playerState: id => (people.has(id) && m.phase !== 'finished' ? { id: meta.id, startAt: m.startAt, instructions: meta.instructions, current: m.phase === 'playing' ? forPlayer(people.get(id)) : null } : null),
+    playerState(id) {
+      const p = people.get(id);
+      if (!p || m.phase === 'finished') return null;
+      if (m.phase === 'playing' && !special && !away.is(p)) {
+        const i = turns.findIndex(t => t.id === id && t.until - now() <= 1500 && !t.rearmed);
+        if (i >= 0) { startTurn(i, id); turns[i].rearmed = true; sync(); }
+      }
+      return { id: meta.id, startAt: m.startAt, instructions: meta.instructions, current: m.phase === 'playing' ? forPlayer(p) : null };
+    },
+    offline(id) {
+      if (m.phase !== 'playing') return;
+      const p = people.get(id); if (!p) return;
+      if (!special) {
+        const i = turns.findIndex(t => t.id === id);
+        if (i >= 0) { startTurn(i, id); sync(); }
+      } else if (special.kind === 'arana' && special.by === id) {
+        m.cancel(special.timer);
+        special.timer = m.after(1100, () => {
+          if (special?.kind !== 'arana' || special.by !== id || !people.has(id)) return;
+          const target = pick(list().filter(o => o !== p)), gift = pick(p.hand.filter(c => c.k !== 'polilla'));
+          if (target && gift) give(p, target.id, gift.n); else resume();
+        });
+      } else if (special.kind === 'mosquito' && !special.closing) {
+        const onlineLeft = list().filter(o => o.id !== special.by && !special.hits.has(o.id) && (o.bot || room.players.get(o.id)?.connected));
+        if (!onlineLeft.length) { m.cancel(special.timer); special.closing = true; special.timer = m.after(120, endMosquito); }
+      }
+    },
     leave(id) {
       const p = people.get(id);
       if (!p || m.phase === 'finished') return;
-      if (p.slip) m.cancel(p.slip.timer);
+      if (p.slip) { m.cancel(p.slip.timer); if (!p.slip.fake) used.push(p.slip.card); p.slip = null; }
       const mine = turns.findIndex(t => t.id === id);
-      const wasSpecial = !!special;
-      if (wasSpecial) { m.cancel(special.timer); special = null; }
+      const cancelSpecial = !!special && (special.by === id || special.kind === 'arana' && people.size <= 2);
+      if (cancelSpecial) { m.cancel(special.timer); special = null; }
       if (mine >= 0 && people.size > 2) pass(mine);
       people.delete(id); used.push(...p.hand);
-      if (people.size < 3) return finish();
+      const teamEmpty = teams && [0, 1].some(t => !list().some(o => o.team === t));
+      if (people.size < 3 || teamEmpty) {
+        if (m.phase !== 'playing') { m.stop(); io.end(null); return; }
+        return finish(teamEmpty ? (list()[0]?.team ?? null) : undefined);
+      }
       if (p.guard) { const cand = pick(list().filter(o => !o.guard)); if (cand) cand.guard = true; }
-      if (m.phase === 'playing' && wasSpecial) resume(); else if (m.phase === 'playing') sync(); else push();
+      if (m.phase === 'playing' && cancelSpecial) resume(); else if (m.phase === 'playing') sync(); else push();
     },
     stop: m.stop,
   };

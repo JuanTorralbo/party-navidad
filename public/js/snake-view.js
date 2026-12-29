@@ -44,8 +44,8 @@ class SnakeView {
       for (const [i, c, len] of e.s) { const p = this.snakes.get(i); if (!p) continue; live.add(i); if (!p.alive) continue; p.body.unshift(c); p.tail = null; while (p.body.length > len) p.tail = p.body.pop(); }
       for (const [i, by] of e.dead) this.crash(i, by);
       for (const [i, body, dir, g] of e.up) { const p = this.snakes.get(i); if (p) { p.alive = true; p.body = [...body]; p.tail = null; p.ghostUntil = g; p.seen = now; } }
-      for (const [id, i] of e.del) this.eaten(id, i);
       for (const [id, c, k] of e.add) { this.food.set(id, { c, k, at: now }); if (k === 2) Sound.gold(); }
+      for (const [id, i] of e.del) this.eaten(id, i);
       for (const [i, pts] of e.p) { const p = this.snakes.get(i); if (p) p.points = pts; }
     } else if (e.type === 'fix') { const p = this.snakes.get(e.i); if (p?.alive) { p.body[0] = e.c; e.del.forEach(([id, i]) => this.eaten(id, i)); } }
     else if (e.type === 'gone') this.snakes.delete(e.i);
@@ -53,11 +53,11 @@ class SnakeView {
   eaten(id, i) {
     const f = this.food.get(id), p = this.snakes.get(i); if (!f) return; this.food.delete(id); const [px, py] = this.xy(f.c), c = f.k === 2 ? '#ffe08a' : runnerColor(p?.color || 0);
     this.burst(px, py, c, f.k === 2 ? 26 : 9); if (f.k !== 1) this.texts.push({ x: px, y: py, text: f.k === 2 ? '+30' : '+10', c, at: performance.now(), z: f.k === 2 ? 1.5 : 0.85 });
-    const t = performance.now(); if (f.k === 2) Sound.streak(4); else if (t - this.lastPop > 90) { this.lastPop = t; Sound.pop(); }
+    const t = performance.now(); if (f.k === 2) { Stage.flash('#ffe08a', 0.16); Sound.streak(4); } else if (t - this.lastPop > 90) { this.lastPop = t; Sound.pop(); }
   }
   crash(i, by) {
     const p = this.snakes.get(i), k = this.snakes.get(by); if (!p) return; p.alive = false; const [hx, hy] = this.xy(p.body[0] ?? 0);
-    p.body.forEach((c, n) => { const [px, py] = this.xy(c); this.burst(px, py, runnerColor(p.color), n ? 4 : 22); }); this.texts.push({ x: hx, y: hy, text: k ? `¡${k.name} +20!` : '¡Pum!', c: k ? runnerColor(k.color) : '#fff', at: performance.now(), z: 1.15 }); p.body = []; Sound.crash();
+    p.body.forEach((c, n) => { const [px, py] = this.xy(c); this.burst(px, py, runnerColor(p.color), n ? 4 : 22); }); this.texts.push({ x: hx, y: hy, text: k ? `¡${k.name} +20!` : '¡Pum!', c: k ? runnerColor(k.color) : '#fff', at: performance.now(), z: 1.15 }); p.body = []; Stage.shake(0.45); Sound.crash();
   }
   burst(x, y, color, n) { if (this.sparks.length > 420) return; for (let i = 0; i < n; i++) { const a = Math.random() * TAU, v = (60 + Math.random() * 260) * this.u; this.sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: (3 + Math.random() * 6) * this.u, color, life: 1 }); } }
   over(s) { if (s.scores) this.scores = s.scores; this.phase = 'finished'; this.confetti.rain(this.W, this.H, 0, 240); }
@@ -73,7 +73,11 @@ class SnakeView {
   snake(x, p, t) {
     const { g, ox, oy, C, Rw } = this, f = this.phase === 'playing' ? clamp((viewNow() - this.at) / this.ms) : 1, pts = this.points(p, f), c = runnerColor(p.color), ghost = Clock.now() < p.ghostUntil;
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [a, b] of pts) { x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); }
-    const sx = [0], sy = [0]; if (x0 < 0) sx.push(C); if (x1 > C - 1) sx.push(-C); if (y0 < 0) sy.push(Rw); if (y1 > Rw - 1) sy.push(-Rw);
+    const sx = [0], sy = [0];
+    for (let a = C; x0 + a < C; a += C) sx.push(a);
+    for (let a = -C; x1 + a > -1; a -= C) sx.push(a);
+    for (let b = Rw; y0 + b < Rw; b += Rw) sy.push(b);
+    for (let b = -Rw; y1 + b > -1; b -= Rw) sy.push(b);
     x.globalAlpha = ghost ? 0.45 + 0.3 * Math.sin(t / 70) : 1; x.lineCap = x.lineJoin = 'round';
     for (const a of sx) for (const b of sy) {
       const line = dy => { x.beginPath(); pts.forEach(([px, py], i) => { const qx = ox + (px + a + 0.5) * g, qy = oy + (py + b + 0.5) * g + dy; i ? x.lineTo(qx, qy) : x.moveTo(qx, qy); }); };
@@ -101,13 +105,26 @@ class SnakeView {
     x.restore();
     for (const p of live) { const fresh = this.phase === 'countdown' || t - p.seen < 3200, a = fresh ? 1 : 0.82, w = p.tag.w, ty = p.hy - g * 1.35 - p.tag.h < oy - 10 * u ? p.hy + g * 0.95 : p.hy - g * 1.35 - p.tag.h; x.globalAlpha = a; x.drawImage(p.tag.c, clamp(p.hx - w / 2, ox, ox + this.bw - w), ty, w, p.tag.h); } x.globalAlpha = 1;
     this.texts = this.texts.filter(e => t - e.at < 1000); for (const e of this.texts) { const q = (t - e.at) / 1000; outlined(x, e.text, e.x, e.y - g * (0.8 + q * 1.6), g * 0.95 * e.z, e.c, 1 - q * q); }
-    this.hud(x, t); this.confetti.frame(x, dt, H);
+    this.hud(x, t, dt); this.confetti.frame(x, dt, H);
   }
-  hud(x, t) {
-    const { W, u, k } = this, left = this.phase === 'countdown' ? this.s.endAt - this.s.startAt : Math.max(0, this.s.endAt - Clock.now()), secs = Math.ceil(left / 1000), hot = secs <= 10, list = [...this.snakes.values()].sort((a, b) => b.points - a.points || a.i - b.i);
+  hud(x, t, dt) {
+    const { W, u, k } = this, left = this.phase === 'countdown' ? this.s.endAt - this.s.startAt : this.phase === 'finished' ? 0 : Math.max(0, this.s.endAt - Clock.now()), secs = Math.ceil(left / 1000), hot = secs <= 10, list = [...this.snakes.values()].sort((a, b) => b.points - a.points || a.i - b.i);
     x.fillStyle = hot && left ? '#c2263a' : 'rgba(8,12,38,.85)'; x.beginPath(); x.roundRect(20 * u, 14 * u, 138 * u, 64 * u, 20 * u); x.fill(); x.fillStyle = '#fff'; x.font = `900 ${42 * u}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(`${secs / 60 | 0}:${String(secs % 60).padStart(2, '0')}`, 89 * u, 48 * u);
     let x0 = 174 * u; if (this.teams) { [0, 1].forEach(q => { x.fillStyle = TEAM[q].main; x.beginPath(); x.roundRect(x0, 14 * u, 128 * u, 64 * u, 20 * u); x.fill(); x.fillStyle = '#fff'; fitText(x, String(this.scores[q]), x0 + 64 * u, 48 * u, 116 * u, 40 * u, 900, 'center'); x0 += 138 * u; }); }
-    const n = list.length, end = W - 118 * u, w = Math.min(220 * u, (end - x0) / n), wide = w > 118 * u;
-    list.forEach((p, i) => { p.slot = p.slot === undefined ? i : lerp(p.slot, i, 0.12); const a = x0 + p.slot * w, c = runnerColor(p.color); x.globalAlpha = p.alive || this.phase !== 'playing' ? 1 : 0.5; x.fillStyle = 'rgba(8,12,38,.8)'; x.strokeStyle = this.teams ? TEAM[p.team].main : c; x.lineWidth = 3 * u; x.beginPath(); x.roundRect(a, 16 * u, w - 8 * u, 60 * u, 18 * u); x.fill(); x.stroke(); putFace(x, p, a + 30 * u, 46 * u, 22 * u, k); if (wide) { x.fillStyle = '#cfdaf5'; fitText(x, p.name, a + 58 * u, 32 * u, w - 74 * u, 18 * u, 700); } x.fillStyle = i ? '#fff' : '#ffd166'; fitText(x, String(p.points), a + 58 * u, (wide ? 56 : 47) * u, w - 74 * u, (wide ? 27 : 30) * u, 900); }); x.globalAlpha = 1;
+    const n = Math.max(1, list.length), end = MINI ? W - 20 * u : W - Math.max(196, 200 * u), w = Math.min(220 * u, (end - x0) / n), gap = w < 104 * u ? 4 * u : 8 * u, cw = w - gap, wide = w > 118 * u, stack = cw < 100 * u;
+    list.forEach((p, i) => {
+      p.slot = p.slot === undefined ? i : ease(p.slot, i, dt, 130); const a = x0 + p.slot * w, c = runnerColor(p.color);
+      x.globalAlpha = p.alive || this.phase !== 'playing' ? 1 : 0.5; x.fillStyle = 'rgba(8,12,38,.8)'; x.strokeStyle = this.teams ? TEAM[p.team].main : c; x.lineWidth = 3 * u;
+      x.beginPath(); x.roundRect(a, 16 * u, cw, 60 * u, (stack ? 14 : 18) * u); x.fill(); x.stroke();
+      if (stack) {
+        putFace(x, p, a + cw / 2, 32 * u, 14 * u, k);
+        x.fillStyle = i ? '#fff' : '#ffd166'; fitText(x, String(p.points), a + cw / 2, 61 * u, cw - 10 * u, 22 * u, 900, 'center');
+      } else {
+        const r = wide ? 22 * u : 18 * u, fx = a + r + (wide ? 8 : 6) * u, tx = fx + r + (wide ? 6 : 4) * u, tw = a + cw - tx - 6 * u;
+        putFace(x, p, fx, 46 * u, r, k);
+        if (wide) { x.fillStyle = '#cfdaf5'; fitText(x, p.name, tx, 32 * u, tw, 18 * u, 700); }
+        x.fillStyle = i ? '#fff' : '#ffd166'; fitText(x, String(p.points), tx, (wide ? 56 : 47) * u, tw, (wide ? 27 : 26) * u, 900);
+      }
+    }); x.globalAlpha = 1;
   }
 }

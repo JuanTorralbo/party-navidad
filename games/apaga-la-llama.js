@@ -1,13 +1,13 @@
 // APAGA LA LLAMA: 2 equipos. Cada toque en el móvil resta vida a la llama de tu equipo.
 // Gana el equipo que apague antes su llama. La vida escala con el nº de jugadores del equipo
 // para que sea justo aunque los equipos sean desiguales.
-const { now, clamp, coalesce, stampOf, roster, announce, COUNTDOWN_MS, resultsMs, byTeams } = require('./util');
+const { now, clamp, coalesce, stampOf, roster, createMatch, byTeams } = require('./util');
 
 // Cada pocos segundos pasa algo, a la vez para los dos equipos: agua (cada toque vale doble) o viento
 // (tocar aviva el fuego). Se avisa antes y se juzga con la hora real del toque.
 const WARN_MS = 1000, WATER_MS = 2600, WIND_MS = 2200, WIND_GRACE = 220, WIND_COST = 2;
 const MAX_TAPS_PER_SEC = 20; // anti-trampas básico
-const PUSH_MS = 4;           // junta los toques simultáneos sin que se note la espera
+const PUSH_MS = 16;          // 60 Hz máx: evita inundar la red sin añadir retraso visible
 
 const meta = {
   id: 'apaga-la-llama', name: 'Apaga la llama', emoji: '🔥', minPlayers: 2, mode: 'equipos',
@@ -33,50 +33,54 @@ const meta = {
 };
 
 function create(room, io, opts = {}) {
-  const teamed = byTeams(room, opts), TAPS_PER_PLAYER = opts.time || 120;
-  const startAt = now() + COUNTDOWN_MS;
+  const m = createMatch(io), teamed = byTeams(room, opts), TAPS_PER_PLAYER = opts.time || 120;
+  const startAt = m.startAt;
   const runners = new Map(roster(room).map((p, i) => [p.id, { ...p, fire: teamed ? p.team : i, taps: 0, net: 0, burned: 0, recent: [] }]));
   const gusts = []; // { kind, warn, from, to }
-  for (let t = startAt + 3500, i = 0; i < 40; i++) {
+  for (let t = startAt + 3500, i = 0; i < 64; i++) {
     const kind = i % 2 ? 'viento' : 'agua', from = t + WARN_MS, to = from + (kind === 'agua' ? WATER_MS : WIND_MS);
     gusts.push({ kind, warn: t, from, to }); t = to + 1200 + Math.random() * 1600;
   }
   const gustAt = t => gusts.find(g => t >= g.from && t < g.to);
+  let bucketDone = false;
   // Una chimenea por equipo o, si cada cual va para sí, una por persona.
   const teams = [...Array(teamed ? 2 : runners.size).keys()].map(t => {
     const size = [...runners.values()].filter(r => r.fire === t).length;
     return { taps: 0, size, goal: Math.max(1, size) * TAPS_PER_PLAYER, mark: 100 };
   });
-  let phase = 'countdown';
-  const timers = [];
 
-  const state = () => ({
-    id: meta.id, phase, startAt, teamed, owners: teamed ? null : [...runners.values()].map(({ name, look, color, team, fire }) => ({ name, look, color, team, fire })),
+  const state = (withOwners = false) => ({
+    id: meta.id, phase: m.phase, startAt, teamed,
+    ...(withOwners ? { owners: teamed ? null : [...runners.values()].map(({ name, look, color, team, fire }) => ({ name, look, color, team, fire })) } : {}),
     teams: teams.map(t => ({ taps: t.taps, goal: t.goal, size: t.size, life: Math.max(0, 1 - t.taps / t.goal) })),
   });
-  const push = coalesce(() => io.toHost('game:state', state()), PUSH_MS);
+  const push = coalesce(() => io.toHost('game:state', state(false)), PUSH_MS);
 
-  io.toHost('game:start', { ...state(), gusts });
+  io.toHost('game:start', { ...state(true), gusts });
   io.toPlayers('game:start', { id: meta.id, startAt, gusts, instructions: meta.instructions });
 
-  timers.push(setTimeout(() => {
-    phase = 'playing'; push.flush();
+  m.after(startAt - now(), () => {
+    m.phase = 'playing'; push.flush();
     const bots = [...room.players.values()].filter(p => p.bot); // ~5-9 toques/seg
-    if (bots.length) timers.push(setInterval(() => bots.forEach(b => Math.random() < (gustAt(now())?.kind === 'viento' ? 0.05 : 0.7) && tap(b.id, now())), 110));
-  }, COUNTDOWN_MS));
+    if (bots.length) m.every(110, () => bots.forEach(b => Math.random() < (gustAt(now())?.kind === 'viento' ? 0.05 : 0.7) && tap(b.id, now())));
+    // Tope de seguridad (3 min) por si nadie toca la pantalla
+    m.after(180000, () => {
+      if (m.phase !== 'playing') return;
+      const pcts = teams.map(t => t.taps / Math.max(1, t.goal));
+      finish(teamed ? (pcts[0] === pcts[1] ? null : pcts[0] > pcts[1] ? 0 : 1) : null);
+    });
+  });
 
   function finish(winner) {
-    if (phase === 'finished') return;
-    phase = 'finished';
-    timers.forEach(clearTimeout); push.cancel();
+    if (m.phase === 'finished') return;
+    push.cancel();
     const mvp = [...runners.values()].sort((a, b) => b.net - a.net)[0];
-    const champ = announce(io, teamed ? winner : null, { teams: teamed, sides: teamed && teams.map(t => Math.round(Math.min(1, t.taps / t.goal) * 100)), unit: ' %', host: state(), people: runners, scoreOf: r => Math.max(0, r.net), note: mvp?.taps ? `${mvp.name}, con ${mvp.taps} toques` : '', noteFor: id => `Has dado ${runners.get(id).taps} toques${runners.get(id).burned ? ` y ${runners.get(id).burned} avivaron el fuego` : ''}` });
-    timers.push(setTimeout(() => io.end(champ), resultsMs(io)));
+    m.finish(teamed ? winner : null, { teams: teamed, sides: teamed && teams.map(t => Math.round(Math.min(1, t.taps / t.goal) * 100)), unit: ' %', host: { ...state(), phase: 'finished' }, people: runners, scoreOf: r => Math.max(0, r.net), note: mvp?.taps ? `${mvp.name}, con ${mvp.taps} toques` : '', noteFor: id => `Has dado ${runners.get(id).taps} toques${runners.get(id).burned ? ` y ${runners.get(id).burned} avivaron el fuego` : ''}` });
   }
 
   function tap(id, at) {
     const me = runners.get(id);
-    if (phase !== 'playing' || !me) return;
+    if (m.phase !== 'playing' || !me) return;
     const t = now();
     while (me.recent.length && t - me.recent[0] >= 1000) me.recent.shift();
     if (me.recent.length >= MAX_TAPS_PER_SEC) return;
@@ -93,27 +97,43 @@ function create(room, io, opts = {}) {
       team.mark = step;
       for (const r of runners.values()) if (r.fire === me.fire) io.toPlayer(r.id, 'game:event', { type: 'life', pct: step });
     }
-    if (team.taps >= team.goal) finish(me.fire); else push();
+    if (team.taps >= team.goal) return finish(me.fire);
+    if (teamed && !bucketDone) {
+      const p0 = teams[0].taps / teams[0].goal, p1 = teams[1].taps / teams[1].goal;
+      if (Math.max(p0, p1) >= 0.55 && Math.abs(p0 - p1) >= 0.22) {
+        bucketDone = true;
+        const behind = p0 < p1 ? 0 : 1;
+        teams[behind].taps = Math.min(teams[behind].goal - 1, teams[behind].taps + Math.round(teams[behind].goal * 0.14));
+        io.toHost('game:event', { type: 'bucket', team: behind });
+        for (const r of runners.values()) if (r.fire === behind) io.toPlayer(r.id, 'game:event', { type: 'bucket' });
+      }
+    }
+    push();
   }
 
   return {
     input(id, data) { if (data?.type === 'tap') tap(id, stampOf(room.players.get(id), data.t)); },
-    hostState: () => ({ ...state(), gusts }),
-    playerState: id => runners.has(id) && phase !== 'finished'
+    hostState: () => ({ ...state(true), gusts }),
+    playerState: id => runners.has(id) && m.phase !== 'finished'
       ? { id: meta.id, startAt, gusts, instructions: meta.instructions, taps: runners.get(id).taps } : null,
-    // Alguien se ha ido del todo: su parte de la llama deja de contar para el equipo.
+    // Alguien se ha ido del todo: se reescala la meta conservando el % de llama restante (sin regalar victorias).
     leave(id) {
       const me = runners.get(id);
-      if (!me || phase === 'finished') return;
+      if (!me || m.phase === 'finished') return;
       runners.delete(id);
-      if (!teamed) return runners.size < 2 ? finish(null) : push();
+      if (!teamed) {
+        if (runners.size < 2) return m.phase === 'playing' ? finish(null) : (push.cancel(), m.stop(), io.end(null));
+        return io.toHost('game:state', state(true));
+      }
       const team = teams[me.team];
       team.size--;
-      if (team.size === 0) return finish(1 - me.team);
-      team.goal -= Math.max(0, TAPS_PER_PLAYER - Math.max(0, me.net));
-      if (team.taps >= team.goal) finish(me.team); else push();
+      if (team.size === 0) return m.phase === 'playing' ? finish(1 - me.team) : (push.cancel(), m.stop(), io.end(null));
+      const life = Math.max(0, 1 - team.taps / team.goal);
+      team.goal = Math.max(1, team.size) * TAPS_PER_PLAYER;
+      team.taps = Math.min(team.goal - 1, Math.round(team.goal * (1 - life)));
+      io.toHost('game:state', state(true));
     },
-    stop() { phase = 'finished'; timers.forEach(clearTimeout); push.cancel(); },
+    stop() { push.cancel(); m.stop(); },
   };
 }
 

@@ -12,7 +12,7 @@ const meta = {
 };
 
 function create(room, io) {
-  const m = createMatch(io), taps = [];
+  const m = createMatch(io), taps = [], seen = new Set();
   const beats = Array.from({ length: BEATS }, (_, i) => m.startAt + (i + 1) * EVERY_MS);
   const state = () => ({ id: meta.id, startAt: m.startAt, phase: m.phase, beats, taps: taps.length });
   io.toHost('game:start', state());
@@ -21,15 +21,19 @@ function create(room, io) {
   m.after(beats.at(-1) + 600 - now(), () => {
     const good = taps.filter(t => t.beat >= SKIP).map(t => t.off).sort((a, b) => a - b);
     const lag = good.length >= NEEDED ? Math.round(clamp(good[good.length >> 1], 0, 250)) : null;
-    m.stop();
+    m.phase = 'finished';
+    io._onFinish?.();
     io.toHost('game:over', { lag }); io.toPlayers('game:over', { won: null, title: lag === null ? 'Pocos toques' : '¡Listo!', note: lag === null ? 'Repetidlo tocando en cada golpe' : `Retraso de la tele: ${lag} ms` });
-    m.after(3500, () => io.end(null));
+    m.after(3500, () => { m.stop(); io.end(null); });
   });
   return {
     input(id, data) {
       if (m.phase !== 'playing' || data?.type !== 'tap') return;
-      const t = stampOf(room.players.get(id), data.t), beat = clamp(Math.round((t - 60 - beats[0]) / EVERY_MS), 0, BEATS - 1);
-      taps.push({ beat, off: t - beats[beat] });
+      const t = stampOf(room.players.get(id), data.t), beat = clamp(Math.round((t - 60 - beats[0]) / EVERY_MS), 0, BEATS - 1), off = t - beats[beat];
+      const key = `${id}:${beat}`;
+      if (Math.abs(off) > 350 || seen.has(key)) return;
+      seen.add(key);
+      taps.push({ beat, off });
       io.toHost('game:event', { type: 'tap', t });
     },
     hostState: state,

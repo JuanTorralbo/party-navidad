@@ -16,13 +16,27 @@ class StopView extends WinterPanel {
   ticks(s, n) { for (let i = n; i > 0; i--) if (s.until - i * 1000 > viewNow()) this.later(s.until - i * 1000, () => Sound.tickHot()); }
   write(s) {
     this.box.innerHTML = this.head(s, 'Escribid en el móvil') + `<div class="st-main"><div class="st-let"><b>?</b></div><div class="st-cats">${s.cats.map(([e, n]) => `<div><i>${e}</i><span>${n}</span></div>`).join('')}</div></div><div class="time"><i></i></div><footer>${s.people.map(p => `<div class="st-p ${this.tm(p)}" data-id="${p.id}">${avatarImg(p)}<div><span>${esc(p.name)}</span><em>${s.cats.map(() => '<u></u>').join('')}</em></div></div>`).join('')}</footer>`;
-    const el = this.box.querySelector('.st-let b'), box = this.box.querySelector('.st-let'), all = 'ABCDEFGHIJLMNOPRSTV'; let i = 0;
-    const show = () => { el.textContent = s.letter; box.classList.add('on'); Sound.gold(); Sound.say(`Con la letra ${s.letter}`); this.bar(this.box.querySelector('.time i'), s.from, s.until); };
-    if (viewNow() >= s.from) show(); else { const spin = () => { if (viewNow() >= s.from - 30) return show(); el.textContent = all[(i += 7) % all.length]; if (i % 3 === 0) Sound.flip(); this.timers.push(setTimeout(spin, 60 + 130 * clamp(1 - (s.from - viewNow()) / 1500))); }; spin(); }
-    if (s.caller) this.called({ name: s.caller, from: s.from, until: s.until }); else this.ticks(s, 5);
+    const el = this.box.querySelector('.st-let b'), box = this.box.querySelector('.st-let'), all = 'ABCDEFGHIJLMNOPRSTV', openAt = s.openAt ?? s.from; let i = 0;
+    const show = () => { el.textContent = s.letter; box.classList.add('on'); Sound.gold(); Sound.say(`Con la letra ${s.letter}`); this.bar(this.box.querySelector('.time i'), openAt, s.until); };
+    if (s.caller || viewNow() >= openAt) show();
+    else {
+      const spin = () => {
+        if (viewNow() >= openAt - 30) return show();
+        el.textContent = all[(i += 7) % all.length];
+        if (i % 3 === 0) Sound.flip();
+        this.timers.push(afterGameMs(60 + 130 * clamp(1 - (openAt - viewNow()) / 1500), spin));
+      };
+      if (window.gamePaused) this.timers.push(afterGameMs(0, spin));
+      else spin();
+    }
+    if (s.caller) this.called({ name: s.caller, stopFrom: s.stopFrom || s.from, until: s.until }); else this.ticks(s, 5);
   }
-  marks(s) { for (const p of s.people) { const el = this.box.querySelector(`.st-p[data-id="${p.id}"]`); if (!el) continue; const was = el.querySelectorAll('u.on').length; el.querySelectorAll('u').forEach((u, i) => u.classList.toggle('on', i < p.filled)); el.classList.toggle('full', p.filled === s.cats.length); if (p.filled > was) Sound.pop(); } }
-  called(e) { this.close(); const n = this.box.querySelector('.num'); if (n) n.innerHTML = `<span class="double-pill">✋ ¡${esc(e.name || e.caller)} dice STOP!</span>`; const b = this.box.querySelector('.time i'); if (b) { b.getAnimations().forEach(a => a.cancel()); this.bar(b, e.from, e.until); } this.s.until = e.until; this.ticks({ until: e.until }, 7); this.box.classList.add('hurry'); this.later(e.until, () => this.box.classList.remove('hurry')); }
+  marks(s) {
+    const ids = new Set(s.people.map(p => p.id));
+    this.box.querySelectorAll('.st-p[data-id]').forEach(el => { if (!ids.has(el.dataset.id)) el.remove(); });
+    for (const p of s.people) { const el = this.box.querySelector(`.st-p[data-id="${p.id}"]`); if (!el) continue; const was = el.querySelectorAll('u.on').length; el.querySelectorAll('u').forEach((u, i) => u.classList.toggle('on', i < p.filled)); el.classList.toggle('full', p.filled === s.cats.length); if (p.filled > was) Sound.pop(); }
+  }
+  called(e) { this.close(); const n = this.box.querySelector('.num'), from = e.stopFrom || e.from; if (n) n.innerHTML = `<span class="double-pill">✋ ¡${esc(e.name || e.caller)} dice STOP!</span>`; const b = this.box.querySelector('.time i'); if (b) { b.getAnimations().forEach(a => a.cancel()); this.bar(b, from, e.until); } this.s.until = e.until; this.ticks({ until: e.until }, 7); this.box.classList.add('hurry'); this.later(e.until, () => this.box.classList.remove('hurry')); }
   event(e) { if (e.type === 'stop') { this.called(e); Sound.alert(); Sound.say(`¡Stop! de ${e.name}`); } }
   review(s) {
     this.box.classList.remove('hurry'); const [e, n] = s.cats[s.cat], c = s.items.length <= 4 ? 2 : s.items.length <= 9 ? 3 : 4;
@@ -31,7 +45,9 @@ class StopView extends WinterPanel {
   }
   tally(s) { if (!this.box.querySelector('.st-grid')) this.review(s); const t = this.box.querySelector('.st-tip'); if (t) t.textContent = 'Puntos de esta categoría'; const b = this.box.querySelector('.time i'); if (b) { b.getAnimations().forEach(a => a.cancel()); b.style.transform = 'scaleX(0)'; } const tp = this.box.querySelector('.tps'); if (tp) tp.innerHTML = this.teams(s.scores); s.items.some(o => o.pts) ? Sound.good() : Sound.wrong(); }
   cards(s) {
-    const tip = this.box.querySelector('.st-tip'); if (tip && s.step === 'review') tip.textContent = s.items.some(o => o.text) ? `¿Alguna no vale? Tachadla en el móvil · Listos ${s.ready} de ${s.humans}` : 'Nadie ha puesto nada';
+    const tip = this.box.querySelector('.st-tip'); if (tip && s.step === 'review') tip.textContent = s.items.some(o => o.text) ? `¿Alguna no vale? Tachadla en el móvil · Listos ${s.ready} de ${Math.max(s.humans, s.ready)}` : 'Nadie ha puesto nada';
+    const ids = new Set(s.items.map(o => o.id));
+    this.box.querySelectorAll('.st-c[data-id]').forEach(el => { if (!ids.has(el.dataset.id)) el.remove(); });
     for (const o of s.items) { const el = this.box.querySelector(`.st-c[data-id="${o.id}"]`); if (!el) continue; const done = s.step === 'tally'; el.className = `st-c ${this.tm(this.who(o.id))} ${o.state} ${done ? 'done' : ''}`; el.querySelector('em').innerHTML = done ? (o.text ? `<b class="p${o.pts}">${o.pts ? '+' + o.pts : '0'}</b>` : '') : o.state === 'wrong' ? 'No es con esa letra' : o.votes ? `👎 ${o.votes} de ${o.need}` : ''; }
   }
   table(s) {

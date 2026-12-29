@@ -67,7 +67,7 @@ function create(room, io, opts = {}) {
   const list = () => [...people.values()];
   const ALL = [...Array(teams ? 2 : people.size).keys()], mixed = shuffle([...Array(SIZE).keys()]), secrets = ALL.map(t => mixed[t % SIZE]);
   const sides = ALL.map(() => ({ left: new Set(board.keys()), asked: new Set(), skip: false, last: null, history: [] }));
-  let round = -1, until = 0, from = 0, votes = new Map(), timer = null;
+  let round = -1, until = 0, from = 0, votes = new Map(), timer = null, botTimers = [], ending = false;
 
   // Solo las preguntas que aún descartan al menos una cara de las que siguen en pie (sin usar el secreto).
   const open = t => {
@@ -79,17 +79,19 @@ function create(room, io, opts = {}) {
       return yes > 0 && yes < left.length;
     });
   };
-  const voters = t => { const team = list().filter(p => p.side === t), humans = team.filter(p => !p.bot && !away.is(p)); return humans.length ? humans : team; };
-  const hostState = () => ({
-    id: meta.id, startAt: m.startAt, phase: m.phase, round, until, from, teams, board, voted: [...votes.keys()],
+  const voters = t => { const team = list().filter(p => p.side === t), humans = team.filter(p => !p.bot && !away.is(p)); return humans.length ? humans : team.filter(p => p.bot); };
+  const voteText = v => (v.q ? QUESTIONS.find(q => q.id === v.q).text : `¿Es ${board[v.name].name}?`);
+  const hostState = (withBoard = true) => ({
+    id: meta.id, startAt: m.startAt, phase: m.phase, round, until, from, teams, ...(withBoard ? { board } : {}), voted: [...votes.keys()],
     people: list().map(({ id, name, look, color, team, side }) => ({ id, name, look, color, team, side })),
     sides: sides.map((s, t) => ({ left: [...s.left], skip: s.skip, last: s.last, secret: m.phase === 'finished' || s.last?.win ? secrets[t] : null })),
   });
   const forPlayer = p => {
     const s = sides[p.side];
-    return { type: 'state', phase: m.phase, round, until, from, solo: !teams, left: [...s.left], skip: s.skip, last: s.last, vote: votes.get(p.id) || null, questions: open(p.side).map(q => ({ id: q.id, group: q.group, text: q.text })), mates: voters(p.side).length };
+    const mates = m.phase === 'vote' ? list().filter(o => o.side === p.side && o !== p && votes.has(o.id)).map(o => [o.name, voteText(votes.get(o.id))]) : [];
+    return { type: 'state', phase: m.phase, round, until, from, solo: !teams, left: [...s.left], skip: s.skip, last: s.last, vote: votes.get(p.id) || null, questions: open(p.side).map(q => ({ id: q.id, group: q.group, text: q.text })), mates };
   };
-  const sync = () => { io.toHost('game:state', hostState()); for (const p of list()) io.toPlayer(p.id, 'game:event', forPlayer(p)); };
+  const sync = () => { io.toHost('game:state', hostState(false)); for (const p of list()) io.toPlayer(p.id, 'game:event', forPlayer(p)); };
 
   io.toHost('game:start', hostState());
   io.toPlayers('game:start', { id: meta.id, startAt: m.startAt, instructions: meta.instructions, board });
@@ -104,38 +106,54 @@ function create(room, io, opts = {}) {
       const left = ALL.map(t => sides[t].left.size);
       return finish(!teams || left[0] === left[1] ? null : left[0] < left[1] ? 0 : 1);
     }
-    m.phase = 'vote'; votes = new Map(); from = now(); until = from + VOTE_MS;
-    sync(); timer = m.after(VOTE_MS, settle);
-    for (const t of ALL) for (const p of list()) if (p.bot && p.side === t && !sides[t].skip) m.after(2500 + Math.random() * 7000, () => {
+    const r = round;
+    botTimers.forEach(t => m.cancel(t)); botTimers = [];
+    m.phase = 'vote'; votes = new Map(); from = now();
+    const nonSkipped = active().filter(t => !sides[t].skip);
+    const allVoters = nonSkipped.flatMap(voters);
+    const ms = !nonSkipped.length ? 1500 : !allVoters.length ? 2000 : VOTE_MS;
+    until = from + ms;
+    sync(); timer = m.after(ms, settle);
+    if (nonSkipped.length) for (const t of ALL) for (const p of list()) if (p.bot && p.side === t && !sides[t].skip) botTimers.push(m.after(2500 + Math.random() * 7000, () => {
+      if (m.phase !== 'vote' || round !== r || !people.has(p.id)) return;
       const left = [...sides[t].left], qs = open(t);
       if (left.length <= 1 || !qs.length || (left.length === 2 && Math.random() < 0.5)) return vote(p, { name: pick(left) });
       const ranked = qs.sort((a, b) => quality(t, b) - quality(t, a)); vote(p, { q: pick(ranked.slice(0, 6)).id });
-    });
-    if (active().every(t => sides[t].skip)) { m.cancel(timer); timer = m.after(1500, settle); }
+    }));
   }
   function vote(p, v) {
     if (m.phase !== 'vote' || sides[p.side].skip) return;
     const ok = typeof v.q === 'string' && open(p.side).some(q => q.id === v.q) ? { q: v.q } : Number.isInteger(v.name) && sides[p.side].left.has(v.name) ? { name: v.name } : null;
     if (!ok) return;
     votes.delete(p.id); votes.set(p.id, ok);
-    io.toHost('game:state', hostState());
-    for (const o of list()) if (o.side === p.side && o !== p) io.toPlayer(o.id, 'game:event', { type: 'mate', name: p.name, text: ok.q ? QUESTIONS.find(q => q.id === ok.q).text : `¿Es ${board[ok.name].name}?` });
+    io.toHost('game:state', hostState(false));
+    for (const o of list()) if (o.side === p.side && o !== p) io.toPlayer(o.id, 'game:event', { type: 'mate', name: p.name, text: voteText(ok) });
     checkAll();
   }
   function checkAll() { // con todos los votos quedan 2 s para cambiar de idea
-    const waiting = active().some(t => !sides[t].skip && voters(t).some(p => !votes.has(p.id)));
-    if (m.phase === 'vote' && !waiting && until - now() > 2000) { m.cancel(timer); from = now(); until = from + 2000; timer = m.after(2000, settle); sync(); }
+    if (m.phase !== 'vote') return;
+    const activeSides = active().filter(t => !sides[t].skip);
+    const allVoters = activeSides.flatMap(voters);
+    const done = !allVoters.length || allVoters.every(p => votes.has(p.id));
+    if (done && until - now() > 2000) { m.cancel(timer); from = now(); until = from + 2000; timer = m.after(2000, settle); sync(); }
   }
 
   // Gana la opción más votada; si empatan, la que se votó antes. Los bots solo cuentan si nadie más vota.
   function decide(t) {
-    const all = list().filter(p => p.side === t && votes.has(p.id)), human = all.filter(p => !p.bot), count = new Map();
-    for (const [id, v] of votes) { if (!(human.length ? human : all).some(p => p.id === id)) continue; const k = JSON.stringify(v); count.set(k, (count.get(k) || 0) + 1); }
-    const best = [...count].sort((a, b) => b[1] - a[1])[0];
-    return best && { ...JSON.parse(best[0]), count: best[1], of: (human.length ? human : all).length };
+    const all = list().filter(p => p.side === t && votes.has(p.id)), human = all.filter(p => !p.bot);
+    const group = human.length ? human : all, count = new Map();
+    for (const p of group) {
+      const v = votes.get(p.id);
+      const k = v.q ? `q:${v.q}` : `n:${v.name}`;
+      const cur = count.get(k);
+      if (cur) cur.count++; else count.set(k, { v, count: 1 });
+    }
+    const best = [...count.values()].sort((a, b) => b.count - a.count)[0];
+    return best && { ...best.v, count: best.count, of: group.length };
   }
   function settle() {
     if (m.phase !== 'vote') return;
+    botTimers.forEach(t => m.cancel(t)); botTimers = [];
     for (const p of list()) if (!sides[p.side].skip && !votes.has(p.id)) away.mark(p); // no ha votado: a la próxima no se le espera
     m.cancel(timer); m.phase = 'reveal'; from = now(); until = from + REVEAL_MS;
     const wins = ALL.map(t => {
@@ -157,17 +175,22 @@ function create(room, io, opts = {}) {
       return win;
     });
     sync();
-    if (wins.some(Boolean)) return void m.after(3200, () => finish(!teams || (wins[0] && wins[1]) ? null : wins[0] ? 0 : 1));
+    if (wins.some(Boolean)) {
+      ending = true;
+      const decided = !teams || (wins[0] && wins[1]) ? null : wins[0] ? 0 : 1;
+      return void m.after(3200, () => finish(decided));
+    }
     m.after(REVEAL_MS, next);
   }
 
   function finish(winner) {
-    if (m.phase === 'finished') return;
+    if (['finished', 'done'].includes(m.phase)) return;
+    botTimers.forEach(t => m.cancel(t)); botTimers = [];
     m.phase = 'finished';
     const best = list().sort((a, b) => b.points - a.points)[0], end = hostState();
     m.phase = 'done';
     const near = t => Math.round((SIZE - sides[t].left.size) / (SIZE - 1) * 100); // quien lo encuentra gana, y cuantas menos caras le queden a uno, mejor
-    m.finish(winner, { teams, sides: teams && [near(0), near(1)], unit: ' %', people, scoreOf: p => p.found * 2000 + p.points + (teams ? 0 : near(p.side)), host: end, note: best?.points ? `${best.name}, por sus preguntas` : '', noteFor: id => { const p = people.get(id); return `${teams ? 'Buscabais' : 'Buscabas'} a ${board[secrets[p.side]].name}. ${plural(p.good, 'pregunta muy buena', 'preguntas muy buenas')}`; } });
+    m.finish(winner, { teams, sides: teams && [near(0), near(1)], unit: ' %', people, scoreOf: p => p.found * 1000 + (teams ? Math.min(999, p.points) : near(p.side) * 9 + Math.min(99, Math.round(p.points / 20))), host: end, note: best?.points ? `${best.name}, por sus preguntas` : '', noteFor: id => { const p = people.get(id); return `${teams ? 'Buscabais' : 'Buscabas'} a ${board[secrets[p.side]].name}. ${plural(p.good, 'pregunta muy buena', 'preguntas muy buenas')}`; } });
   }
 
   return {
@@ -177,9 +200,13 @@ function create(room, io, opts = {}) {
     offline: checkAll,
     leave(id) {
       const p = people.get(id);
-      if (!p || ['finished', 'done'].includes(m.phase)) return;
+      if (!p || ending || ['finished', 'done'].includes(m.phase)) return;
       people.delete(id); votes.delete(id);
-      if (teams ? !list().some(o => o.team === p.team) : people.size < 2) return finish(teams ? 1 - p.team : null);
+      if (teams ? !list().some(o => o.team === p.team) : people.size < 2) {
+        if (round < 0 || m.phase === 'countdown') { botTimers.forEach(t => m.cancel(t)); botTimers = []; m.stop(); io.end(null); return; }
+        return finish(teams ? 1 - p.team : null);
+      }
+      io.toHost('game:state', hostState(false));
       checkAll();
     },
     stop: m.stop,

@@ -10,7 +10,7 @@ const LETTERS = 'ABCDEFGHIJKLMNÑOPQRSTUVWXYZ'.split('');
 const BOT_FREQ = 'EAOSRNLIDCTUMPBGVYQHFZJÑXKW'.split('');
 
 // «Pingüino» y «PINGUINO» son lo mismo. Conserva la longitud: cada letra sigue en su sitio.
-const plain = s => String(s || '').toUpperCase()
+const plain = s => String(s || '').normalize('NFC').toUpperCase()
   .replace(/[ÁÀÄÂ]/g, 'A').replace(/[ÉÈËÊ]/g, 'E').replace(/[ÍÌÏÎ]/g, 'I').replace(/[ÓÒÖÔ]/g, 'O').replace(/[ÚÙÜÛ]/g, 'U');
 const norm = s => plain(s).replace(/[^A-ZÑ ]/g, '').replace(/\s+/g, ' ').trim();
 
@@ -36,21 +36,21 @@ function create(room, io, opts = {}) {
   const list = () => [...people.values()];
   const pace = clamp(7 / order.length, 0.62, 1); // con mucha gente, los bots piensan menos
 
-  const cats = PACKS[opts.choice] ? [opts.choice] : Object.keys(PACKS);
+  const cats = Object.hasOwn(PACKS, opts.choice) ? [opts.choice] : Object.keys(PACKS);
   const used = (room.usedHang ||= new Set()); // no se repiten palabras en toda la noche
   let round = 0, word = '', shown = '', category = '', guessed = new Set(), misses = 0;
-  let turnIdx = 0, turnUntil = 0, roundState = 'playing', timer = null, banner = '', idle = 0;
+  let turnIdx = 0, turnUntil = 0, roundState = 'countdown', timer = null, banner = '', idle = 0;
 
   const current = () => list()[turnIdx % list().length];
   const masked = () => [...word].map((ch, i) => (ch === ' ' ? ' ' : guessed.has(ch) || roundState === 'reveal' ? shown[i] : '_')).join('');
   const hiddenCount = () => [...word].filter(ch => ch !== ' ' && !guessed.has(ch)).length;
 
-  const common = () => ({
-    id: meta.id, phase: m.phase, startAt: m.startAt, round, total: ROUNDS, roundState, category,
+  const common = (done = m.phase === 'finished') => ({
+    id: meta.id, phase: done ? 'finished' : m.phase, startAt: m.startAt, round, total: ROUNDS, roundState, category,
     masked: masked(), guessed: [...guessed], wrong: [...guessed].filter(ch => !word.includes(ch)), misses, maxMisses: MAX_MISSES,
-    turn: roundState === 'playing' ? (current()?.id || null) : null, turnUntil, turnMs: TURN_MS, banner,
+    turn: !done && roundState === 'playing' ? (current()?.id || null) : null, turnUntil: done ? 0 : turnUntil, turnMs: TURN_MS, banner,
   });
-  const hostState = () => ({ ...common(), people: list().map(p => ({ id: p.id, name: p.name, look: p.look, color: p.color, team: p.team, points: p.points, solved: p.solved, away: away.is(p) })) });
+  const hostState = (done = m.phase === 'finished') => ({ ...common(done), people: list().map(p => ({ id: p.id, name: p.name, look: p.look, color: p.color, team: p.team, points: p.points, solved: p.solved, away: away.is(p) })) });
   const forPlayer = p => ({ ...common(), instructions: meta.instructions, turnName: current()?.name || '', points: p.points, blockedUntil: p.blockedUntil, away: away.is(p) });
   const pushAll = () => { io.toHost('game:state', hostState()); for (const p of list()) io.toPlayer(p.id, 'game:event', { type: 'sync', ...forPlayer(p) }); };
 
@@ -151,12 +151,13 @@ function create(room, io, opts = {}) {
     timer = m.after(REVEAL_MS, () => (round >= ROUNDS ? finish() : startRound()));
   }
 
-  function finish() {
+  function finish(winOverride) {
     if (m.phase === 'finished') return;
     if (timer) m.cancel(timer);
+    roundState = 'reveal';
     const top = list().sort((a, b) => b.points - a.points)[0];
-    m.finish(undefined, {
-      teams, host: hostState(), people, scoreOf: p => p.points,
+    m.finish(winOverride, {
+      teams, host: hostState(true), people, scoreOf: p => p.points,
       note: top?.points ? `${top.name}, con ${top.points} puntos` : '',
       noteFor: id => { const p = people.get(id); return `${p.points} puntos · ${plural(p.solved, 'palabra resuelta', 'palabras resueltas')}`; },
     });
@@ -171,14 +172,35 @@ function create(room, io, opts = {}) {
       else if (data.type === 'solve') solveWord(p, data.word);
     },
     hostState,
-    playerState: id => (people.has(id) && m.phase !== 'finished' ? forPlayer(people.get(id)) : null),
+    offline(id) {
+      if (m.phase !== 'playing') return;
+      const p = people.get(id);
+      if (!p) return;
+      if (id === current()?.id && roundState === 'playing') arm(p);
+      pushAll();
+    },
+    playerState(id) {
+      const p = people.get(id);
+      if (!p || m.phase === 'finished') return null;
+      if (m.phase === 'playing' && id === current()?.id && roundState === 'playing' && !away.is(p) && turnUntil - now() <= 1500 && p._rearmedAt !== turnUntil) {
+        arm(p); p._rearmedAt = turnUntil; pushAll();
+      } else if (m.phase === 'playing') {
+        io.toHost('game:state', hostState());
+      }
+      return forPlayer(p);
+    },
     leave(id) {
       const idx = list().findIndex(p => p.id === id);
       if (idx < 0 || m.phase === 'finished') return;
-      const wasCurrent = idx === turnIdx % list().length;
-      turnIdx %= list().length;
+      const curIdx = turnIdx % list().length;
+      const wasCurrent = idx === curIdx;
+      turnIdx = curIdx;
       people.delete(id);
-      if (people.size < 2) return finish();
+      const teamEmpty = teams && [0, 1].some(t => !list().some(o => o.team === t));
+      if (people.size < 2 || teamEmpty) {
+        if (m.phase !== 'playing') { m.stop(); io.end(null); return; }
+        return finish(teamEmpty ? (list()[0]?.team ?? null) : undefined);
+      }
       if (idx < turnIdx) turnIdx--;
       turnIdx %= list().length;
       if (wasCurrent && m.phase === 'playing' && roundState === 'playing') startTurn(false); else pushAll();

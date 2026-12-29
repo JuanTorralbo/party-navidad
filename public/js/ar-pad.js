@@ -1,7 +1,7 @@
 // Mando de «Duendes en el salón»: la cámara de fondo y, encima, los duendes colocados según el giroscopio.
 // Si el móvil no da giroscopio (por ejemplo Safari de iPhone con certificado local autofirmado), sigue
 // el movimiento real de la cámara mediante seguimiento óptico ligero (48×36 px) + arrastre táctil opcional.
-// Sin cámara se juega igual en un bosque nevado de 360° deslizando el dedo.
+// Sin cámara se juega igual en un bosque nevado deslizando el dedo.
 const RAD = Math.PI / 180, HALF_FOV = 33 * RAD; // medio campo de visión del lado largo de una cámara normal
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -16,10 +16,11 @@ function jumpToSecure(secure, button) {
   let jumped = false;
   const go = ticket => {
     if (jumped) return; jumped = true;
-    location.href = `${secure}/play${ticket ? `?room=${encodeURIComponent(roomCode)}&handoff=${encodeURIComponent(ticket)}` : ''}#${q}`;
+    location.href = `${secure}/play?room=${encodeURIComponent(roomCode)}${ticket ? `&handoff=${encodeURIComponent(ticket)}` : ''}#${q}`;
   };
+  if (!socket.connected) return go('');
   socket.emit('player:handoff', res => go(res?.ok ? res.ticket : ''));
-  setTimeout(() => { socket.emit('player:moving'); go(''); }, 400);
+  setTimeout(() => { if (!jumped) { socket.emit('player:moving'); go(''); } }, 1500);
 }
 
 // Prioridad de sensores: RelativeOrientationSensor (giroscopio+acelerómetro sin brújula loca en interiores)
@@ -76,13 +77,17 @@ function createOpticalTracker() {
   };
   return {
     reset() { prevX = prevY = null; lastTime = -1; },
-    step(video) {
+    step(video, viewW, viewH) {
       if (!video || video.readyState < 2 || !video.videoWidth) return null;
       if (video.currentTime === lastTime) return null;
       lastTime = video.currentTime;
-      // Recorte central (80%) para evitar distorsión de bordes
+      // Recorte central (80% del área realmente visible con object-fit:cover) para evitar distorsión de bordes y empatar con el FOV en pantalla
       const vw = video.videoWidth, vh = video.videoHeight;
-      cx.drawImage(video, vw * 0.1, vh * 0.1, vw * 0.8, vh * 0.8, 0, 0, W, H);
+      const vAspect = vw / vh, sAspect = (viewW && viewH) ? viewW / viewH : vAspect;
+      const visW = vAspect > sAspect ? vh * sAspect : vw;
+      const visH = vAspect > sAspect ? vh : vw / sAspect;
+      const sw = visW * 0.8, sh = visH * 0.8;
+      cx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
       const data = cx.getImageData(0, 0, W, H).data;
       const cols = new Float32Array(W), rows = new Float32Array(H);
       let total = 0;
@@ -115,17 +120,35 @@ function createOpticalTracker() {
 PADS.duendes = {
   panel: true,
   start(d) {
+    this.gen = (this.gen || 0) + 1;
     this.load(d);
     this.mode = ''; this.ready = false; this.fx = []; this.balls = []; this.note = null;
     this.drag = { yaw: 0, pitch: 0 }; this.axes = axesFrom(0, 0); this.zero = 0;
     this.throwAt = 0; this.sensor = 0; this.goal = null; this.last = 0;
     this.sent = { yaw: 999, pitch: 0, at: 0 };
     this.optical = createOpticalTracker();
+    this.modeConfirm = false; this.reacquiring = false;
   },
   load(d) { Object.assign(this, { phase: d.phase === 'setup' ? 'setup' : 'go', startAt: d.startAt, endAt: d.endAt, secure: d.secure, points: d.points }); this.elves = new Map(d.elves.map(e => [e.n, e])); },
   // Un corte de conexión no debe apagar la cámara ni obligar a empezar otra vez.
-  keep() { this.endAt = 0; }, // partida acabada, pero viene otra: no se apaga nada
-  resume(d) { this.load(d); if (this.ready) send({ type: 'ready', how: this.mode }); },
+  keep() {
+    this.endAt = 0;
+    cancelAnimationFrame(this.loop); this.loop = 0;
+    this.cancelDrag?.();
+    this.optical?.reset();
+    this.balls = []; this.fx = []; this.note = null;
+  }, // partida acabada, pero viene otra: mantiene la cámara sin quemar CPU
+  resume(d) {
+    this.load(d);
+    if (this.ready) {
+      send({ type: 'ready', how: this.mode });
+      if (this.phase === 'go') this.card('');
+      else this.card('<h1>¡Listo!</h1><p>Esperando al resto…</p>');
+    } else if (this.phase === 'go' && !this.mode) {
+      this.layer?.querySelector('.card')?.classList.add('late');
+    }
+    if (this.box && !this.loop) { this.last = 0; this.loop = requestAnimationFrame(() => this.frame()); }
+  },
 
   mount(box) {
     this.box = box; box.className = 'p-elf';
@@ -133,7 +156,7 @@ PADS.duendes = {
     this.video = box.querySelector('video'); this.c = box.querySelector('canvas'); this.x = this.c.getContext('2d'); this.layer = box.querySelector('.over');
     this.video.muted = true; this.video.playsInline = true;
     this.fit = () => {
-      const r = box.getBoundingClientRect(), k = this.k = Math.min(2, devicePixelRatio || 1);
+      const r = box.getBoundingClientRect(), k = this.k = Math.min(window.LOW_POWER ? 1.25 : 2, devicePixelRatio || 1);
       if (!r.width || !r.height) return;
       this.W = r.width; this.H = r.height;
       this.c.width = Math.round(r.width * k); this.c.height = Math.round(r.height * k);
@@ -160,6 +183,7 @@ PADS.duendes = {
       this.goal = axes;
       if (this.sensor === 1) {
         this.axes = this.goal;
+        clearTimeout(this.sensorTimer); this.sensorTimer = 0;
         this.sensorWait?.(); this.sensorWait = null;
         // Si el giroscopio despierta tarde estando en modo visión, actualiza suavemente a giroscopio real
         if (this.mode === 'vision') {
@@ -194,41 +218,95 @@ PADS.duendes = {
     this.skyGrad = layer(2, 256, 1, g => { const s = g.createLinearGradient(0, 0, 0, 256); s.addColorStop(0, '#0b1230'); s.addColorStop(0.6, '#27396f'); s.addColorStop(1, '#7c6fa8'); g.fillStyle = s; g.fillRect(0, 0, 2, 256); });
     this.snowGrad = layer(2, 256, 1, g => { const s = g.createLinearGradient(0, 0, 0, 256); s.addColorStop(0, '#cfdcf5'); s.addColorStop(1, '#8ea6d6'); g.fillStyle = s; g.fillRect(0, 0, 2, 256); });
 
+    this.onVisible = async () => {
+      if (document.hidden || !this.box || !this.stream || (this.mode !== 'camara' && this.mode !== 'vision')) return;
+      const tracks = this.stream.getVideoTracks();
+      if (tracks.some(t => t.readyState === 'live')) { this.video?.play().catch(() => {}); return; }
+      if (this.reacquiring) return;
+      const gen = this.gen;
+      this.reacquiring = true;
+      try {
+        const vw = window.LOW_POWER ? 640 : 1280, vh = window.LOW_POWER ? 360 : 720;
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: vw }, height: { ideal: vh } } });
+        if (gen !== this.gen || !this.box || (this.mode !== 'camara' && this.mode !== 'vision')) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        this.stream?.getTracks().forEach(t => t.stop());
+        this.stream = stream;
+        this.video.muted = true; this.video.playsInline = true;
+        this.video.srcObject = stream;
+        this.optical?.reset();
+        await this.video.play().catch(() => {});
+      } catch {} finally {
+        this.reacquiring = false;
+      }
+    };
+    document.addEventListener('visibilitychange', this.onVisible);
+
     onPress($('eZero'), () => { if (this.center()) { this.say('Centrado', '#fff'); buzz(15); } });
     onPress($('eMode'), () => {
-      if (this.mode === 'camara' || this.mode === 'vision') {
-        this.stopCamera();
-        this.mode = 'dedo'; this.drag = { yaw: 0, pitch: 0 };
-        this.updateButtons();
-        if (this.ready) send({ type: 'ready', how: 'dedo' });
-        this.say('Modo bosque 360°', '#cfe0ff');
+      if (this.mode !== 'camara' && this.mode !== 'vision') return;
+      const btn = $('eMode');
+      if (!this.modeConfirm) {
+        this.modeConfirm = true;
+        if (btn) btn.textContent = '¿Sin cámara?';
+        clearTimeout(this.modeConfirmT);
+        this.modeConfirmT = setTimeout(() => {
+          this.modeConfirm = false; this.modeConfirmT = 0;
+          if (this.box) this.updateButtons();
+        }, 3000);
+        buzz(10);
+        return;
       }
+      clearTimeout(this.modeConfirmT); this.modeConfirmT = 0; this.modeConfirm = false;
+      this.gen = (this.gen || 0) + 1;
+      this.stopCamera();
+      this.mode = 'dedo'; this.drag = { yaw: 0, pitch: 0 };
+      this.updateButtons();
+      if (this.ready) send({ type: 'ready', how: 'dedo' });
+      this.say('Modo bosque', '#cfe0ff');
     });
     this.gestures(); this.intro(); this.loop = requestAnimationFrame(() => this.frame());
   },
   stopCamera() {
+    clearTimeout(this.sensorTimer); this.sensorTimer = 0;
+    this.sensorWait?.(); this.sensorWait = null;
     this.offSensor?.();
     this.stream?.getTracks().forEach(t => t.stop());
     this.stream = null;
     if (this.video) this.video.srcObject = null;
     this.optical?.reset();
   },
+  onPause(on) {
+    this.cancelDrag?.();
+    this.optical?.reset();
+    this.last = performance.now();
+    if (on) {
+      clearTimeout(this.modeConfirmT); this.modeConfirmT = 0; this.modeConfirm = false;
+      if (this.box) this.updateButtons();
+    }
+  },
   stop() {
+    this.gen = (this.gen || 0) + 1;
     cancelAnimationFrame(this.loop);
+    clearTimeout(this.modeConfirmT); this.modeConfirmT = 0; this.modeConfirm = false;
     removeEventListener('resize', this.fit);
     removeEventListener('orientationchange', this.fit);
     visualViewport?.removeEventListener('resize', this.fit);
-    this.sensorWait = null;
+    document.removeEventListener('visibilitychange', this.onVisible);
     this.stopCamera();
   },
 
   // ---------- Preparación ----------
   updateButtons() {
     const showHudBtns = !this.layer?.innerHTML && (this.mode === 'camara' || this.mode === 'vision');
-    $('eZero').style.display = showHudBtns ? 'block' : 'none';
+    const zeroBtn = $('eZero');
+    if (zeroBtn) zeroBtn.style.display = showHudBtns ? 'block' : 'none';
     const modeBtn = $('eMode');
     if (!modeBtn) return;
     modeBtn.style.display = showHudBtns ? 'block' : 'none';
+    clearTimeout(this.modeConfirmT); this.modeConfirmT = 0; this.modeConfirm = false;
     modeBtn.textContent = this.mode === 'camara' ? '🧭 Giro · 🌲 Bosque' : '📷 Cámara AR · 🌲 Bosque';
   },
   card(html) { this.layer.innerHTML = html ? `<div class="card">${html}</div>` : ''; this.updateButtons(); },
@@ -241,9 +319,11 @@ PADS.duendes = {
     if ($('eCam')) $('eCam').onclick = () => this.camera();
     if ($('eJump')) $('eJump').onclick = () => jumpToSecure(this.secure, $('eJump'));
   },
-  byHand(problem) { this.stopCamera(); this.mode = 'dedo'; this.finish(problem); },
+  byHand(problem) { this.gen = (this.gen || 0) + 1; this.stopCamera(); this.mode = 'dedo'; this.finish(problem); },
   async camera() {
-    $('eCam').disabled = true; $('eCam').textContent = 'Activando…';
+    const gen = this.gen = (this.gen || 0) + 1;
+    if ($('eCam')) { $('eCam').disabled = true; $('eCam').textContent = 'Activando…'; }
+    if ($('eHand')) $('eHand').disabled = true;
     // En iPhone el permiso de movimiento debe pedirse directamente en el clic del usuario.
     this.diag = { req: 'none', ev: 0, nulls: 0, gen: '' };
     try {
@@ -252,7 +332,7 @@ PADS.duendes = {
         this.diag.req = String(res);
       }
     } catch (err) { this.diag.req = `err:${err?.name || err}`; }
-    if (!this.box) return;
+    if (gen !== this.gen || !this.box) return;
     this.sensor = 0; this.sensorSrc = ''; this.goal = null;
     this.offSensor();
     addEventListener('deviceorientation', this.onTurn);
@@ -267,19 +347,32 @@ PADS.duendes = {
       } catch (err) { this.diag.gen = `ctor:${err?.name || err}`; }
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
-      if (!this.box) { this.offSensor(); return stream.getTracks().forEach(t => t.stop()); }
+      const vw = window.LOW_POWER ? 640 : 1280, vh = window.LOW_POWER ? 360 : 720;
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: vw }, height: { ideal: vh } } });
+      } catch (err) {
+        if (err?.name === 'NotAllowedError' || err?.name === 'NotFoundError') throw err;
+        stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+      }
+      if (gen !== this.gen || !this.box) { this.offSensor(); stream.getTracks().forEach(t => t.stop()); return; }
       this.stream = stream;
       this.video.muted = true; this.video.playsInline = true;
       this.video.srcObject = stream;
       await this.video.play().catch(() => {});
+      if (gen !== this.gen || !this.box) { this.stopCamera(); return; }
     } catch (e) {
       this.offSensor();
-      if (this.box) this.intro(e.name === 'NotAllowedError' ? 'No has dado permiso para la cámara. Puedes cambiarlo en los ajustes del navegador o jugar sin ella.' : 'No se ha podido abrir la cámara: quizá la esté usando otra aplicación.');
+      if (gen !== this.gen || !this.box) return;
+      this.intro(e.name === 'NotAllowedError' ? 'No has dado permiso para la cámara. Puedes cambiarlo en los ajustes del navegador o jugar sin ella.' : 'No se ha podido abrir la cámara: quizá la esté usando otra aplicación.');
       return;
     }
-    if (!this.sensor) await new Promise(r => { this.sensorWait = r; setTimeout(() => { this.sensorWait = null; r(); }, 1600); });
-    if (!this.box) return;
+    if (!this.sensor) await new Promise(r => {
+      this.sensorWait = r;
+      clearTimeout(this.sensorTimer);
+      this.sensorTimer = setTimeout(() => { this.sensorTimer = 0; this.sensorWait = null; r(); }, 1600);
+    });
+    if (gen !== this.gen || !this.box) { this.stopCamera(); return; }
     keepAwake(true);
     if (!this.sensor) {
       // Sin giroscopio (p.ej. iPhone Safari con certificado local): usamos seguimiento óptico de la cámara
@@ -313,8 +406,13 @@ PADS.duendes = {
   finish(problem) {
     this.ready = true; buzz([20, 30, 20]); send({ type: 'ready', how: this.mode });
     if (this.phase === 'setup') {
-      this.card(`<h2>¡Listo!</h2>${problem ? `<p>${problem}</p>` : (this.mode === 'dedo' ? '<p>Desliza el dedo para mirar a tu alrededor.</p>' : '')}<p>Esperando a los demás…</p>`);
+      const canBegin = typeof boss !== 'undefined' && boss && typeof room !== 'undefined' && room?.noTv;
+      this.card(`<h2>¡Listo!</h2>${problem ? `<p>${problem}</p>` : (this.mode === 'dedo' ? '<p>Desliza el dedo para mirar a tu alrededor.</p>' : '')}<p>Esperando a los demás…</p>${canBegin ? '<button class="btn big" id="eBegin">Empezar ya</button>' : ''}`);
       this.layer.firstChild.classList.add('small');
+      if (canBegin && $('eBegin')) {
+        this.layer.firstChild.style.setProperty('pointer-events', 'auto', 'important');
+        $('eBegin').onclick = () => { $('eBegin').disabled = true; act({ do: 'begin' }); };
+      }
     } else {
       this.card('');
       if (problem) this.say('Desliza para mirar', '#fff');
@@ -328,6 +426,8 @@ PADS.duendes = {
     if (e.type === 'gone') { const f = this.elves.get(e.n); this.elves.delete(e.n); if (f && e.by !== me.id) this.fx.push({ elf: f, at: performance.now(), t: Clock.now(), text: '¡Volando!', color: '#fff' }); }
     if (e.type === 'mine') { this.points = e.total; this.say(`${e.points > 0 ? '+' : '−'}${Math.abs(e.points)}${e.run >= 3 ? ` · racha de ${e.run}` : ''}`, e.points > 0 ? '#ffd166' : '#ff8a8f'); buzz(e.points > 0 ? [15, 25, 40] : 200); pulse(e.points > 0 ? '#ffd166' : '#ff4d5e', 220); }
     if (e.type === 'late') { this.elves.delete(e.n); this.say('¡Se te ha escapado!', '#cfe0ff'); }
+    if (e.type === 'rush') { this.say('🎅 ¡INVASIÓN FINAL!', '#ffd166'); buzz([30, 30, 70]); pulse('#ffd166', 280); }
+    if (e.type === 'restore' && e.elf) this.elves.set(e.elf.n, e.elf);
   },
   say(text, color) { this.note = { text, color, at: performance.now() }; },
   playing() { const t = Clock.now(); return this.ready && this.phase === 'go' && t >= this.startAt && t < this.endAt; },
@@ -354,35 +454,41 @@ PADS.duendes = {
   },
   gestures() {
     const c = this.c; let drag = null;
+    this.cancelDrag = () => { drag = null; };
     c.onpointerdown = e => {
+      if (window.gamePaused) return;
       const r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; e.preventDefault();
       // En modo cámara/giroscopio, disparar al instante al tocar; en dedo/visión, disparar si toca un duende
       // o permitir arrastrar para girar (y si fue un toque corto sin mover, disparar a la mirilla central).
       if (this.mode === 'camara') { this.tap(x, y, true); return; }
       if (this.tap(x, y, false)) return;
       if (drag) return;
-      c.setPointerCapture(e.pointerId);
+      try { c.setPointerCapture(e.pointerId); } catch {}
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: x, sy: y, moved: 0 };
     };
     c.onpointermove = e => {
-      if (drag?.id !== e.pointerId) return;
+      if (drag?.id !== e.pointerId || !this.F) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.moved += Math.hypot(dx, dy);
       const q = 1.25 / this.F / RAD;
       this.drag.yaw -= dx * q;
+      if (this.mode === 'dedo') this.drag.yaw = clamp(this.drag.yaw, -145, 145);
       this.drag.pitch = clamp(this.drag.pitch + dy * q, -48, 48);
       drag.x = e.clientX; drag.y = e.clientY;
     };
-    c.onpointerup = c.onpointercancel = e => {
+    c.onpointerup = e => {
       if (drag?.id !== e.pointerId) return;
-      const shortTap = drag.moved < 10 && this.mode === 'vision';
+      const shortTap = drag.moved < 10 && (this.mode === 'vision' || this.mode === 'dedo');
       const sx = drag.sx, sy = drag.sy;
       drag = null;
       if (shortTap) this.tap(sx, sy, true);
     };
+    c.onpointercancel = c.onlostpointercapture = e => {
+      if (drag?.id === e.pointerId) drag = null;
+    };
   },
   tap(x, y, allowReticle = true) {
-    if (!this.playing() || performance.now() < this.throwAt) return false;
+    if (window.gamePaused || !this.playing() || performance.now() < this.throwAt) return false;
     const t = Clock.now();
     // 1) Tocar directamente sobre un duende.
     let best = this.hitAt(x, y, t, 1), aimX = x, aimY = y;
@@ -392,7 +498,7 @@ PADS.duendes = {
       if (centerHit) { best = centerHit; aimX = centerHit.p.x; aimY = centerHit.p.y; }
     }
     if (!best && !allowReticle) return false;
-    this.throwAt = performance.now() + 260;
+    this.throwAt = performance.now() + 280;
     this.balls.push({ x: aimX, y: aimY, at: performance.now(), hit: !!best });
     buzz(8);
     if (best) {
@@ -406,19 +512,22 @@ PADS.duendes = {
   frame() {
     if (!this.box) return;
     this.loop = requestAnimationFrame(() => this.frame());
-    const rBox = this.box.getBoundingClientRect();
-    if (Math.abs(rBox.width - this.W) > 1 || Math.abs(rBox.height - this.H) > 1) this.fit();
+    if (window.gamePaused || document.hidden) { this.last = performance.now(); return; }
+    if (!this.W || !this.H) { this.fit(); if (!this.W || !this.H) return; }
     const { x, W, H, k } = this, now = performance.now(), t = Clock.now(), q = 1 - Math.exp(-(now - (this.last || now)) / 20);
     this.last = now;
 
-    if (this.mode === 'vision' && this.stream) {
-      const mv = this.optical.step(this.video);
-      if (mv && (mv.dx || mv.dy)) {
-        // Convierte desplazamiento en píxeles de la imagen (80% del encuadre) a grados de giro real.
-        const fovX = (2 * HALF_FOV / RAD) * 0.8 * (W >= H ? 1 : W / H);
-        const fovY = (2 * HALF_FOV / RAD) * 0.8 * (H >= W ? 1 : H / W);
-        this.drag.yaw = ((this.drag.yaw - mv.dx / mv.W * fovX + 540) % 360) - 180;
-        this.drag.pitch = clamp(this.drag.pitch + mv.dy / mv.H * fovY, -48, 48);
+    if (this.mode === 'vision' && this.stream && this.playing()) {
+      if (now - (this.lastOpt || 0) >= (window.LOW_POWER ? 48 : 36)) {
+        this.lastOpt = now;
+        const mv = this.optical.step(this.video, W, H);
+        if (mv && (mv.dx || mv.dy)) {
+          // Convierte desplazamiento en el 80% del área visible a grados que empatan 1:1 con la proyección (this.F).
+          const fovX = (0.8 * W / this.F) / RAD;
+          const fovY = (0.8 * H / this.F) / RAD;
+          this.drag.yaw = (((this.drag.yaw - mv.dx / mv.W * fovX + 540) % 360) + 360) % 360 - 180;
+          this.drag.pitch = clamp(this.drag.pitch + mv.dy / mv.H * fovY, -48, 48);
+        }
       }
       this.zero = 0; this.axes = axesFrom(this.drag.yaw, this.drag.pitch);
     } else if (!this.sensor || this.mode === 'dedo') {
@@ -454,7 +563,7 @@ PADS.duendes = {
       if (!seen && near) this.arrow(x, near.side, now);
       this.radar(x, list, yaw); this.hud(x, t);
     } else if (this.ready && this.phase === 'go' && t < this.startAt) {
-      this.text(x, String(Math.min(3, Math.ceil((this.startAt - t) / 1000))), H * 0.26, 130, '#fff');
+      this.text(x, String(Math.max(1, Math.ceil((this.startAt - t) / 1000))), H * 0.26, 130, '#fff');
     }
     this.effects(x, now);
     if (this.note) {
@@ -500,7 +609,7 @@ PADS.duendes = {
     x.fillText(`${s / 60 | 0}:${String(s % 60).padStart(2, '0')}`, 174, top + 27);
   },
   tv(x) { const p = this.project(0, 0); if (!p.front) return; const w = this.F * 0.36, h = w * 0.56; x.save(); x.translate(p.x, p.y); x.rotate(Math.atan2(this.axes.right[2], this.axes.up[2])); x.globalAlpha = 0.4; x.strokeStyle = '#7fd0ff'; x.lineWidth = 3; x.setLineDash([10, 10]); x.beginPath(); x.roundRect(-w / 2, -h / 2, w, h, 12); x.stroke(); x.restore(); },
-  // Bosque nevado de 360 grados para jugar sin cámara (usa degradados en caché).
+  // Bosque nevado para jugar sin cámara (usa degradados en caché).
   forest(x) {
     const { W, H } = this, hy = this.project(this.heading().yaw - this.zero, 0).y;
     if (hy > H) { x.fillStyle = '#0b1230'; x.fillRect(0, 0, W, hy - H); }

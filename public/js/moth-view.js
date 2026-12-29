@@ -2,7 +2,7 @@
 // Las trampas se ven aquí y en ningún otro sitio: la carta se escurre del abanico. Un amago hace lo
 // mismo al principio y luego vuelve, así que la chinche tiene que esperar a estar segura.
 class MothView {
-  constructor() { this.fx = []; this.slips = new Map(); this.confetti = new Confetti(); this.banner = null; this.shake = 0; }
+  constructor() { this.fx = []; this.slips = new Map(); this.confetti = new Confetti(); this.banner = null; }
   static demo() {
     const people = ['Lucía', 'Mateo', 'Sara', 'Hugo', 'Vera'].map((name, i) => ({ id: i, name, look: i, color: i, team: i % 2, count: 4 + i, guard: i === 3 }));
     return { phase: 'playing', people, piles: [{ n: 1, k: 'num', v: 3 }], turns: [{ id: 1, until: 0 }], turnMs: 1, deck: 20, endAt: 0, special: null };
@@ -23,6 +23,7 @@ class MothView {
       const felt = x.createRadialGradient(cx, cy - b * 0.3, 10, cx, cy, a); felt.addColorStop(0, '#2d8a5f'); felt.addColorStop(1, '#0f4a33'); oval(x, cx, cy, a, b, felt);
       x.strokeStyle = 'rgba(255,209,102,.35)'; x.lineWidth = 4 * u; x.beginPath(); x.ellipse(cx, cy, a * 0.93, b * 0.9, 0, 0, TAU); x.stroke();
     });
+    this.tags = new Map();
     if (this.s) this.seat();
   }
   // Reparte los sitios alrededor de la mesa, empezando por abajo.
@@ -38,29 +39,29 @@ class MothView {
   }
   pile(i) { const n = this.s.piles.length, w = 150 * this.u; return { x: this.W / 2 + (n > 1 ? (i - 0.5) * 210 * this.u : 0), y: this.H * 0.53, w }; }
   deckSpot() { return { x: this.W / 2 - (this.s.piles.length > 1 ? 330 : 220) * this.u, y: this.H * 0.53 }; }
-  say(text, color, ms = 1800) { this.banner = { text, color, at: performance.now(), ms }; }
+  say(text, color, ms = 1800) { this.banner = { text, color, at: viewNow(), ms }; }
   name(id) { return this.s.people.find(p => p.id === id)?.name || ''; }
   event(e) {
-    const now = performance.now(), from = this.spots.get(e.id);
+    const now = viewNow(), from = this.spots.get(e.id);
     if (e.type === 'play' && from) { const p = this.pile(e.pile); this.fx.push({ kind: 'fly', card: e.card, x0: from.ix, y0: from.iy, x1: p.x, y1: p.y, w0: this.cw, w1: p.w, at: now, dur: 260 }); Sound.card(); if (e.fast) this.say(`¡${this.name(e.id)} la suelta!`, '#ffd166'); }
     if (e.type === 'draw') { const d = this.deckSpot(); e.ids.forEach((id, j) => { const s = this.spots.get(id); if (s) for (let i = 0; i < e.n; i++) this.fx.push({ kind: 'fly', card: null, x0: d.x, y0: d.y, x1: s.ix, y1: s.iy, w0: 100 * this.u, w1: this.cw, at: now + j * 25 + i * 120, dur: 340 }); }); Sound.card(); }
     if (e.type === 'give') { const a = this.spots.get(e.from), b = this.spots.get(e.to); if (a && b) this.fx.push({ kind: 'fly', card: null, x0: a.ix, y0: a.iy, x1: b.ix, y1: b.iy, w0: this.cw, w1: this.cw, at: now, dur: 600 }); this.say(`${this.name(e.from)} le regala una carta a ${this.name(e.to)}`, '#d9c2ff'); Sound.toss(); }
     if (e.type === 'slip') this.slips.set(e.id, e); // sin sonido: hay que verlo
-    if (e.type === 'caught') { this.slips.delete(e.id); this.say(`¡Pillado! ${this.name(e.id)} es la nueva chinche`, '#ff8a8f', 2600); this.shake = 1; this.ring(e.id, '#ff4d5e'); Sound.alert(); }
+    if (e.type === 'caught') { this.slips.delete(e.id); const who = this.name(e.id); this.say(`¡Pillado! ${who} es la nueva chinche`, '#ff8a8f', 2600); Stage.shake(0.85); Stage.flash('#ff4d5e', 0.22); this.ring(e.id, '#ff4d5e'); Sound.alert(); if (who) Sound.say(`¡Pillado ${who}!`, { rate: 1.1, priority: true }); }
     if (e.type === 'false') { this.say(`Falsa alarma: ${this.name(e.id)} no hacía nada`, '#ffd166'); this.ring(e.by, '#ffd166'); Sound.wrong(); }
     if (e.type === 'hormiga') { this.say('¡Hormiga! Todos los demás roban una', '#f7b98a'); Sound.chant(0); }
-    if (e.type === 'mosquito') Sound.alert();
-    if (e.type === 'slap') { const s = this.spots.get(e.id), p = this.pile(0), who = this.s.people.find(q => q.id === e.id); this.ring(e.id, '#5ef0c0'); if (s) this.fx.push({ kind: 'hand', x: this.W / 2 + (Math.random() - 0.5) * 260 * this.u, y: p.y + (Math.random() - 0.5) * 170 * this.u, rot: s.a + Math.PI / 2, color: runnerColor(who?.color ?? 0), at: now, dur: 1500 }); Sound.splat(); }
+    if (e.type === 'mosquito') { Sound.alert(); Sound.say('¡Mosquito!', { rate: 1.16, priority: true }); }
+    if (e.type === 'slap') { const s = this.spots.get(e.id), p = this.pile(0), who = this.s.people.find(q => q.id === e.id); this.ring(e.id, '#5ef0c0'); Stage.burst(p.x, p.y, ['#5ef0c0', '#ffd166', '#ffffff'], 14, 4.8); if (s) this.fx.push({ kind: 'hand', x: this.W / 2 + (Math.random() - 0.5) * 260 * this.u, y: p.y + (Math.random() - 0.5) * 170 * this.u, rot: s.a + Math.PI / 2, color: runnerColor(who?.color ?? 0), at: now, dur: 1500 }); Sound.splat(); }
     if (e.type === 'late') { this.say(`${e.ids.map(id => this.name(id)).join(', ')}: ¡dos cartas por llegar tarde!`, '#8fd8cc', 2400); e.ids.forEach(id => this.ring(id, '#ff8a8f')); }
-    if (e.type === 'cucaracha') Sound.go(); if (e.type === 'arana') Sound.chant(1);
+    if (e.type === 'cucaracha') { Sound.go(); Sound.say('¡Cucaracha!', { rate: 1.14, priority: true }); } if (e.type === 'arana') Sound.chant(1);
   }
-  ring(id, color) { const s = this.spots.get(id); if (s) this.fx.push({ kind: 'ring', x: s.x, y: s.y, color, at: performance.now(), dur: 900 }); }
+  ring(id, color) { const s = this.spots.get(id); if (s) this.fx.push({ kind: 'ring', x: s.x, y: s.y, color, at: viewNow(), dur: 900 }); }
   over(s) { this.s = { ...this.s, ...s, special: null }; this.final = true; this.banner = null; this.confetti.rain(this.W, this.H); }
-  card(x, c, px, py, w, rot = 0) { x.save(); x.translate(px, py); if (rot) x.rotate(rot); x.drawImage(cardSprite(c, w, this.k), -w / 2, -w * CARD_H / 2, w, w * CARD_H); x.restore(); }
+  card(x, c, px, py, w, rot = 0) { const sp = cardSprite(c, 150 * this.u, this.k); x.save(); x.translate(px, py); if (rot) x.rotate(rot); x.drawImage(sp, -w / 2, -w * CARD_H / 2, w, w * CARD_H); x.restore(); }
 
   frame(x, dt) {
-    const { W, H, u, s } = this, now = performance.now(), t = viewNow();
-    x.save(); if (this.shake > 0.02) { x.translate((Math.random() - 0.5) * 22 * u * this.shake, (Math.random() - 0.5) * 22 * u * this.shake); this.shake *= Math.exp(-dt / 160); }
+    const { W, H, u, s } = this, now = viewNow(), t = now;
+    x.save();
     x.drawImage(this.back, 0, 0, W, H);
     // Mazo y montones
     const d = this.deckSpot(); if (s.deck > 0) for (let i = Math.min(3, Math.ceil(s.deck / 8)); i > 0; i--) this.card(x, null, d.x - i * 3 * u, d.y - i * 3 * u, 104 * u);
@@ -96,7 +97,7 @@ class MothView {
       const k = (t - slip.at) / (slip.until - slip.at);
       if (k >= 1) this.slips.delete(p.id); else if (k > 0) {
         // Mitad común: asoma y cae hacia fuera. Después, el amago vuelve y la de verdad termina de caer.
-        const go = slip.fake ? (k < 0.45 ? k : Math.max(0, 0.45 - (k - 0.45) * 1.6)) : k, side = Math.sin(q.x * 7) > 0 ? 1 : -1;
+        const go = slip.fake ? (k < 0.45 ? k : 0.45 * Math.max(0, 1 - (k - 0.45) / 0.55)) : k, side = Math.sin(q.x * 7) > 0 ? 1 : -1;
         const ox = Math.cos(q.a), oy = Math.sin(q.a), px = q.ix + side * -oy * w * (0.9 + go * 1.2) + ox * go * R * 3.1, py = q.iy + side * ox * w * (0.9 + go * 1.2) + oy * go * R * 3.1 + go * go * 60 * u;
         x.globalAlpha = slip.fake ? 1 : clamp((1 - k) * 4); this.card(x, null, px, py, w * (1 - go * 0.25), face + side * go * 4.2); x.globalAlpha = 1;
       }
@@ -112,7 +113,7 @@ class MothView {
 
   title(x, t, now) {
     const { W, H, u, s } = this;
-    if (s.endAt && !this.final) { const left = Math.max(0, Math.ceil((s.endAt - t) / 1000)); x.fillStyle = 'rgba(12,6,20,.75)'; x.beginPath(); x.roundRect(22 * u, 20 * u, 150 * u, 62 * u, 20 * u); x.fill(); x.fillStyle = left < 20 ? '#ff9a8f' : '#fff'; x.font = `900 ${38 * u}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(`${left / 60 | 0}:${String(left % 60).padStart(2, '0')}`, 97 * u, 53 * u); }
+    if (s.endAt && s.phase === 'playing' && !this.final) { const left = Math.max(0, Math.ceil((s.endAt - t) / 1000)); x.fillStyle = 'rgba(12,6,20,.75)'; x.beginPath(); x.roundRect(22 * u, 20 * u, 150 * u, 62 * u, 20 * u); x.fill(); x.fillStyle = left < 20 ? '#ff9a8f' : '#fff'; x.font = `900 ${38 * u}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(`${left / 60 | 0}:${String(left % 60).padStart(2, '0')}`, 97 * u, 53 * u); }
     const sp = s.special, mid = H * 0.53 - 190 * u;
     if (sp?.kind === 'mosquito') outlined(x, '¡MOSQUITO! ¡Palmada en el móvil!', W / 2, mid, ((s.people.length > 9 ? 46 : 58) + Math.sin(now / 70) * 4) * u, '#8ff5e6');
     else if (sp?.kind === 'cucaracha') outlined(x, `¡CUCARACHA! ¿Quién tiene otro ${sp.v}?`, W / 2, mid, 52 * u, '#ffd166');

@@ -35,14 +35,14 @@ const KartEngine = {
 class KartView {
   constructor() { this.parts = []; this.cams = new Map(); this.r = []; this.t0 = performance.now(); }
   start(s) {
-    this.s = s; this.T = KartTrack.buildTrack(s.track); this.E = KartEngine.get(); this.people = s.people; this.boxes = this.T.boxes.map((_, i) => (s.boxes[i] ? 0 : viewNow() + 5000));
+    this.s = s; this.T = KartTrack.buildTrack(s.track); this.E = KartEngine.get(); this.people = s.people; this.tail = s.people.some(p => p.time > 0); this.finalLapSaid = false; this.humansKey = ''; this.boxes = this.T.boxes.map((_, i) => (s.boxes[i] ? 0 : viewNow() + 5000));
     this.snap = s.snap; this.next = null; this.ctl = {}; this.sim = null; this.sim = s.snap.k.map((k, n) => this.model(k, n)); this.simT = s.snap.t; this.wheels = s.people.map(() => 0);
     this.own = MINI_ME ? s.people.findIndex(p => p.id === MINI_ME) : -1; this.wheel = null; try { if (MINI && this.own >= 0) this.wheel = parent.kartWheel || null; } catch {} if (!this.wheel) this.own = -1;
     this.r = s.snap.k.map(k => this.fresh(k));
     if (this.E) { this.W3 = this.E.world(this.T); this.E.canvas.style.display = 'block'; $('stage').style.display = 'none'; this.tagTexture(); }
     this.layout(); if (this.W) this.resize(this.W, this.H, this.k);
   }
-  close() { if (this.E) { this.E.canvas.style.display = 'none'; $('stage').style.display = ''; } $('panel').style.cssText = ''; }
+  close() { if (this.E?.canvas) this.E.canvas.style.display = 'none'; $('stage').style.display = ''; $('panel').style.cssText = ''; }
   fresh(k) { return { x: k[0], z: k[1], h: k[2], d: k[3], v: k[4], st: k[6], f: k[7], i: this.T.find(k[0], k[1]), y: 0, lat: 0, roll: 0, pitch: 0, spin: -1e9, turn: Math.random() * 6, squash: 0, ex: 0, ez: 0, eh: 0, ed: 0 }; }
 
   // ---------- Marcador ----------
@@ -50,7 +50,7 @@ class KartView {
     const s = this.s, box = $('panel'); box.className = 'kart'; this.cells = [];
     if (s.phase === 'setup') return this.setup();
     if (s.phase === 'finished') { box.innerHTML = ''; return; }
-    const all = s.people.filter(p => !p.bot && !p.gone), own = all.filter(p => p.id === MINI_ME), humans = own.length ? own : all, show = humans.length ? humans : [null], [cols, rows] = kartGrid(show.length); this.grid = [cols, rows]; this.solo = !humans.length;
+    const all = s.people.filter(p => !p.bot && !p.gone), own = all.filter(p => p.id === MINI_ME), humans = own.length ? own : all, show = humans.length ? humans : [null], [cols, rows] = kartGrid(show.length); this.grid = [cols, rows]; this.solo = !humans.length; this.humansKey = humans.map(p => p.id).join();
     this.cells = show.map((p, i) => ({ n: p ? p.n : -1, col: i % cols, row: Math.floor(i / cols) }));
     if (!this.E) { // desde arriba no hay ventanas: solo la clasificación
       this.cells = []; box.innerHTML = '<div class="kv-map flat"><ol></ol></div><div class="kart-clock" hidden></div>'; this.map = null; this.board = box.querySelector('ol'); this.clock = box.querySelector('.kart-clock'); return this.hud();
@@ -63,7 +63,7 @@ class KartView {
     this.hud();
   }
   setup() {
-    const s = this.s, box = $('panel'), text = { giro: 'Listo', dedo: 'Listo (con el dedo)', bot: 'Bot', '': 'Preparando…' }, ok = s.people.filter(p => p.ready && !p.bot).length, all = s.people.filter(p => !p.bot).length;
+    const s = this.s, box = $('panel'), text = { giro: 'Listo', dedo: 'Listo (con el dedo)', bot: 'Bot', '': 'Preparando…' }, ok = s.people.filter(p => p.ready && !p.bot && !p.gone).length, all = s.people.filter(p => !p.bot && !p.gone).length;
     const key = s.people.map(p => p.id + p.ready + p.gone).join(); if (key === this.setupKey) return; this.setupKey = key;
     box.innerHTML = `<div class="card kart-setup"><h1>Coged el volante</h1><p>${esc(this.T.name)} · ${s.laps} ${s.laps === 1 ? 'vuelta' : 'vueltas'}</p><ol><li>Seguid los pasos del móvil para activar el volante.</li><li>Cogedlo <b>tumbado, con las dos manos</b>, y probad a girarlo: aquí veis si responde.</li><li>Tocad <b>¡Listo!</b> con el móvil recto.</li></ol><div class="kart-crew">${s.people.filter(p => !p.gone).map(p => `<div class="${p.ready ? 'ok' : ''}" style="--c:${runnerColor(p.color)}"><i data-w="${p.n}">${p.bot ? avatarImg(p) : WHEEL_SVG}</i><b>${esc(p.name)}</b><small>${text[p.ready]}</small></div>`).join('')}</div><button class="btn big" id="kartGo">Empezar ya${all ? ` (${ok}/${all} listos)` : ''}</button><small class="kart-note">Quien no esté listo irá en piloto automático hasta que coja el volante.</small></div>`;
     $('kartGo').onclick = () => socket.emit('host:input', { type: 'begin' });
@@ -81,15 +81,22 @@ class KartView {
   }
   say(n, text, ms = 1300, cls = '') {
     const c = this.cells.find(q => q.n === n); if (!c) return;
-    if (cls === 'soft' && c.until > performance.now()) return;
-    if (c.msg.dataset.v !== text) { c.msg.dataset.v = text; c.msg.textContent = text; } c.msg.className = `kv-msg on ${cls}`; c.until = performance.now() + ms;
+    const now = viewNow();
+    if (cls === 'soft' && c.until > now) return;
+    if (c.msg.dataset.v !== text) { c.msg.dataset.v = text; c.msg.textContent = text; } c.msg.className = `kv-msg on ${cls}`; c.until = now + ms;
   }
   star() { let best = 0; this.people.forEach(p => { if (!p.gone && p.place < this.people[best].place || this.people[best].gone) best = p.n; }); return best; }
 
   state(s) {
-    const old = this.s.phase; Object.assign(this.s, s); this.people = s.people; if (s.snap && s.snap.t >= (this.next || this.snap).t) this.next = s.snap;
+    const old = this.s.phase; Object.assign(this.s, s); this.people = s.people; if (s.people.some(p => p.time > 0)) this.tail = true;
+    if (s.snap && s.snap.t >= (this.next || this.snap).t) this.next = s.snap;
     if (old !== 'playing' && s.phase === 'playing') this.cold = true; // la salida: la foto que había es de antes de la cuenta atrás
-    if (s.phase === 'setup') this.setup(); else if (old !== s.phase && s.phase === 'playing') { this.hud(); } else if (this.board || this.cells.length) this.hud();
+    if (s.phase === 'setup') return this.setup();
+    if (s.phase === 'countdown' || s.phase === 'playing') {
+      const all = s.people.filter(p => !p.bot && !p.gone), own = all.filter(p => p.id === MINI_ME), humans = own.length ? own : all, hKey = humans.map(p => p.id).join();
+      if (old === 'setup' || hKey !== this.humansKey) { this.layout(); if (this.W) this.resize(this.W, this.H, this.k); return; }
+    }
+    if (old !== s.phase && s.phase === 'playing') { this.hud(); } else if (this.board || this.cells.length) this.hud();
   }
   event(e) {
     if (e.type === 'snap') { this.next = e; return; }
@@ -98,12 +105,12 @@ class KartView {
     if (e.type === 'box') { const b = this.T.boxes[e.b]; this.boxes[e.b] = viewNow() + 5000; this.burst(b.x, b.y + 1, b.z, 14, [1, 0.85, 0.4], 5, 0.3); if (mine) Sound.pop(); }
     else if (e.type === 'boost') { if (mine) Sound.noise({ dur: 0.5, vol: 0.16, freq: 500, to: 3200, q: 0.7 }); if (r) r.kick = 1; }
     else if (e.type === 'use') { if (e.item === 'nieve' && mine) Sound.toss(); else if (e.item === 'estrella') Sound.streak(4); else if (e.item === 'carbon' && mine) Sound.splat(); }
-    else if (e.type === 'hit' && r) { r.spin = performance.now(); this.burst(r.x, r.y + 0.9, r.z, 26, e.how === 'carbon' ? [0.55, 0.5, 0.55] : [0.95, 0.97, 1], 7, 0.45, 0.8); Sound.freeze(); this.shake(e.n, 1); this.say(e.n, { nieve: '¡Bolazo!', carbon: '¡Carbón!', estrella: '¡Arrollado!' }[e.how], 1100, 'bad'); if (e.by >= 0 && e.by !== e.n) this.say(e.by, '¡En el blanco!', 1000, 'good'); }
+    else if (e.type === 'hit' && r) { r.spin = viewNow(); this.burst(r.x, r.y + 0.9, r.z, 26, e.how === 'carbon' ? [0.55, 0.5, 0.55] : [0.95, 0.97, 1], 7, 0.45, 0.8); Sound.freeze(); this.shake(e.n, 1); this.say(e.n, { nieve: '¡Bolazo!', carbon: '¡Carbón!', estrella: '¡Arrollado!' }[e.how], 1100, 'bad'); if (e.by >= 0 && e.by !== e.n) this.say(e.by, '¡En el blanco!', 1000, 'good'); }
     else if (e.type === 'splat') this.burst(e.x, (this.T.point(this.T.where(e.x, e.z).s).y) + 0.8, e.z, 18, [0.95, 0.97, 1], 6, 0.4, 0.8);
     else if (e.type === 'wall' && r) { this.burst(r.x, r.y + 0.6, r.z, 12, [0.95, 0.97, 1], 5, 0.45, 0.8); this.shake(e.n, e.k); if (mine) Sound.splat(); }
     else if (e.type === 'touch') { this.shake(e.n, 0.35); this.shake(e.o, 0.35); if (mine || !this.people[e.o]?.bot) Sound.tone(150, { dur: 0.1, vol: 0.16, type: 'square', to: 70 }); }
-    else if (e.type === 'lap') { if (mine) { const last = e.lap === this.s.laps; this.say(e.n, last ? '¡Última vuelta!' : `Vuelta ${e.lap}`, 1700, 'good'); Sound.bell(last ? 1175 : 880, 0, 0.16); if (last) Sound.bell(1568, 0.12, 0.16); } }
-    else if (e.type === 'goal') { if (r) this.confetti(r); if (mine) { this.say(e.n, `¡Meta! ${e.place}º`, 1e7, 'goal'); Sound.gold(); } if (e.place === 1) this.tail = true; }
+    else if (e.type === 'lap') { const last = !!(e.final || e.lap === this.s.laps); if (mine) { this.say(e.n, last ? '¡Última vuelta!' : `Vuelta ${e.lap}`, 1700, 'good'); Sound.bell(last ? 1175 : 880, 0, 0.16); if (last) Sound.bell(1568, 0.12, 0.16); } if (last && !this.finalLapSaid && !this.bare) { this.finalLapSaid = true; Sound.say('¡Última vuelta!', { rate: 1.14, priority: true }); } }
+    else if (e.type === 'goal') { if (r) this.confetti(r); if (mine) { this.say(e.n, `¡Meta! ${e.place}º`, 1e7, 'goal'); Sound.gold(); } if (e.place === 1) { this.tail = true; if (!this.bare && p) Sound.say(`¡${p.name} cruza la meta primero!`, { rate: 1.1, priority: true }); } }
     else if (e.type === 'reset') { const q = this.snap.k[e.n]; if (r && q) r.jump = true; }
   }
   over(s) { this.state({ ...s, phase: 'finished' }); this.s.phase = 'finished'; this.cells = []; this.map = this.board = this.clock = null; $('panel').innerHTML = ''; this.champ = this.star(); }
@@ -132,7 +139,7 @@ class KartView {
   control(n, p, t) {
     const f = p.f, who = this.people[n], age = t - this.snap.t, c = this.ctl; c.boost = !!(f & 2) && age < 700; c.star = !!(f & 4); c.spin = !!(f & 1) && age < 900; c.done = who.time > 0; c.gas = who.bot ? 0.93 : 1; c.help = 1; c.ai = false;
     // En el móvil de cada uno, su kart usa el volante que tiene en la mano: responde sin esperar al servidor.
-    if (n === this.own && !(f & 128)) { const w = this.wheel.trail; let i = w.length - 1; while (i > 0 && w[i].t > t) i--; if (w[i]) { c.want = w[i].a; c.brake = !!w[i].b; return c; } }
+    if (n === this.own && !(f & 128)) { const w = this.wheel.trail; let i = w.length - 1; while (i > 0 && w[i].t > t) i--; if (w[i] && w[i].t <= t) { c.want = w[i].a; c.brake = !!w[i].b; return c; } }
     // De los demás no se sabe qué harán: siguen girando igual un momento y luego acompañan la pista.
     c.want = this.snap.k[n][6] * clamp(1 - (age - 150) / 350); c.brake = !!(f & 32) && age < 250; c.ai = !!(f & 128) && age < 150; return c;
   }
@@ -172,15 +179,18 @@ class KartView {
   frame(x, dt) {
     if (!this.r.length) return;
     this.advance(dt); this.panel(dt);
-    if (!this.E || this.E.gl.g.isContextLost()) return this.flat(x);
+    if (!this.E || !this.E.gl || this.E.gl.g.isContextLost()) {
+      if (this.E) { this.E = null; if (this.cells.length) this.layout(); Stage.resize(); }
+      return this.flat(x);
+    }
     this.fill(); this.render(dt);
   }
   // Rellena los lotes de dibujo: se hace una vez y sirve para todas las ventanas.
   fill() {
-    const { b, drivers } = this.E, t = performance.now(), look = this.W3.look, tint = [], people = this.people; for (const q of Object.values(b)) q.reset(); drivers.forEach(q => q.reset());
+    const { b, drivers } = this.E, t = performance.now(), now = viewNow(), look = this.W3.look, tint = [], people = this.people; for (const q of Object.values(b)) q.reset(); drivers.forEach(q => q.reset());
     this.r.forEach((r, n) => {
       const p = people[n]; if (!p || p.gone || r.f & 64) return;
-      const [R, G, B] = this.rgb(p.color), sp = (t - r.spin) / 1100, spin = sp < 1 ? (1 - (1 - sp) ** 2) * TAU * 2 : 0, yaw = r.h + spin, glow = r.f & 4 ? 1 : 0, y = r.y + (r.bob || 0) + (sp < 1 ? Math.sin(sp * Math.PI) * 0.7 : 0), s = Math.sin(yaw), c = Math.cos(yaw), tilt = r.pitch;
+      const [R, G, B] = this.rgb(p.color), sp = (now - r.spin) / 1100, spin = sp < 1 ? (1 - (1 - sp) ** 2) * TAU * 2 : 0, yaw = r.h + spin, glow = r.f & 4 ? 1 : 0, y = r.y + (r.bob || 0) + (sp < 1 ? Math.sin(sp * Math.PI) * 0.7 : 0), s = Math.sin(yaw), c = Math.cos(yaw), tilt = r.pitch;
       b.body.add(r.x, y, r.z, 1, yaw, tilt, r.roll, 0, R, G, B, glow);
       drivers[p.look % drivers.length].add(r.x, y, r.z, 1, yaw, tilt, r.roll * 0.4 + r.st * 0.1, 0, R, G, B, glow);
       for (const [lx, lz, front] of [[0.82, 0.86, 1], [-0.82, 0.86, 1], [0.86, -0.82, 0], [-0.86, -0.82, 0]]) b.wheel.add(r.x + c * lx + s * lz, y + 0.36 - Math.sin(tilt) * lz, r.z - s * lx + c * lz, front ? 0.94 : 1.08, yaw - (front ? r.st * 0.42 : 0), r.turn, 0, 0, 1, 1, 1, glow);
@@ -189,7 +199,7 @@ class KartView {
       if (glow) b.dots.add(r.x, y + 1, r.z, 3, 0, 0, 1, 0, 0.55, 0.45, 0.2);
       b.tags.add(r.x, y + 2.55, r.z, n, this.tagW[n] * 4, this.tagW[n], 0, 0);
     });
-    const now = viewNow(), cs = [[0.95, 0.25, 0.3], [0.3, 0.75, 0.42], [0.98, 0.72, 0.2], [0.3, 0.55, 0.95], [0.75, 0.4, 0.9]];
+    const cs = [[0.95, 0.25, 0.3], [0.3, 0.75, 0.42], [0.98, 0.72, 0.2], [0.3, 0.55, 0.95], [0.75, 0.4, 0.9]];
     this.T.boxes.forEach((q, i) => { const back = now - this.boxes[i]; if (back < 0) return; const z = Math.min(1, back / 300), y = q.y + 1.05 + Math.sin(t / 420 + i) * 0.14; b.gift.add(q.x, y, q.z, z, t / 900 + i, 0, 0.12, 0, ...cs[i % 5]); b.dots.add(q.x, q.y + 0.08, q.z, 0.9, 1, 0, 1, 0.45, 0, 0, 0); b.dots.add(q.x, y, q.z, 1.9, 0, 0, 1, 0, 0.3, 0.24, 0.1); });
     const h = (x, z) => { const q = this.T.where(x, z), P = this.T.point(q.s); return P.y + kartBank(q.lat, P.w); };
     for (const [n, px, pz] of this.snap.c) { const y = h(px, pz); b.coal.add(px, y, pz, 1.15, n, 0, 0, 0); b.dots.add(px, y + 0.06, pz, 1, 1, 0, 1, 0.55, 0, 0, 0); b.dots.add(px, y + 0.6, pz, 1.5, 0, 0, 1, 0, 0.35, 0.12, 0.03); }
@@ -231,21 +241,28 @@ class KartView {
 
   // ---------- Mapa, reloj y avisos ----------
   panel(dt) {
-    const now = performance.now(), { s } = this;
+    const now = performance.now(), vNow = viewNow(), { s } = this;
     for (const c of this.cells) {
-      if (c.until && now > c.until) { c.until = 0; c.msg.className = 'kv-msg'; }
+      if (c.until && vNow > c.until) { c.until = 0; c.msg.className = 'kv-msg'; }
       const k = this.snap.k[c.n]; if (k && k[7] & 16) this.say(c.n, '¡Al revés!', 400, 'bad');
     }
     if (this.solo && now > (this.nextHud || 0)) { this.nextHud = now + 300; this.hud(); }
     if (this.clock && now > (this.nextClock || 0)) {
-      this.nextClock = now + 100; const t = viewNow(), left = Math.ceil((s.endAt - t) / 1000), show = s.phase === 'playing' && this.tail && left > 2;
+      this.nextClock = now + 100; const left = Math.ceil((s.endAt - vNow) / 1000), show = s.phase === 'playing' && s.endAt && left > 0 && (this.tail || left <= 25);
       this.clock.hidden = !show; if (show) this.clock.textContent = `¡Quedan ${left} s!`;
     }
     if (this.map) this.drawMap();
   }
   drawMap() {
-    const c = this.map, { T } = this;
-    if (!this.sized) { const r = c.getBoundingClientRect(); if (!r.width) return; this.sized = true; this.mk = Math.min(2, devicePixelRatio || 1); c.width = r.width * this.mk; c.height = r.height * this.mk; this.mapBack = layer(r.width, r.height, this.mk, x => { this.mapAt = this.fit(r.width, r.height, 16); this.path(x, this.mapAt, r.width, 1); }); this.mw = r.width; this.mh = r.height; }
+    const c = this.map;
+    if (this.sized === 'hidden') return;
+    if (!this.sized) {
+      const r = c.getBoundingClientRect();
+      if (!r.width || !r.height) { this.sized = 'hidden'; return; }
+      this.sized = true; this.mk = Math.min(2, devicePixelRatio || 1); c.width = r.width * this.mk; c.height = r.height * this.mk;
+      this.mapBack = layer(r.width, r.height, this.mk, x => { this.mapAt = this.fit(r.width, r.height, 16); this.path(x, this.mapAt, r.width, 1); });
+      this.mw = r.width; this.mh = r.height;
+    }
     const x = c.getContext('2d'), f = this.mapAt; x.setTransform(this.mk, 0, 0, this.mk, 0, 0); x.clearRect(0, 0, this.mw, this.mh); x.drawImage(this.mapBack, 0, 0, this.mw, this.mh);
     this.dots(x, f, clamp(Math.min(this.mw, this.mh) * 0.032, 4, 11));
   }
@@ -258,7 +275,7 @@ class KartView {
   dots(x, f, R) { [...this.people].sort((a, b) => b.place - a.place).forEach(p => { const r = this.r[p.n]; if (p.gone || !r) return; const px = f.ox + r.x * f.k, py = f.oy + r.z * f.k; dot(x, px, py, R * 1.25, p.bot ? 'rgba(20,24,50,.7)' : '#fff'); dot(x, px, py, R, runnerColor(p.color)); }); }
   // Sin 3D: el circuito entero desde arriba.
   flat(x) {
-    const { W, H, u } = this; if (!this.back2 || this.back2.w !== W * H) { this.at2 = this.fit(W - 380 * u, H, 90 * u); this.back2 = { w: W * H, c: layer(W, H, this.k, q => { q.fillStyle = '#dfe8fb'; q.fillRect(0, 0, W, H); const r = seeded(9); for (let i = 0; i < 120; i++) { const px = r() * W, py = r() * H, wx = (px - this.at2.ox) / this.at2.k, wz = (py - this.at2.oy) / this.at2.k, n = this.T.where(wx, wz); if (Math.hypot(n.c.x - wx, n.c.z - wz) > n.c.w + 10) drawPine(q, px, py, (40 + r() * 40) * u, '#2b6b4a', 'rgba(255,255,255,.7)'); } this.path(q, this.at2, W); }) }; }
+    const { W, H, u } = this, key = `${W}x${H}|${this.k}`; if (!this.back2 || this.back2.key !== key) { this.at2 = this.fit(W - 380 * u, H, 90 * u); this.back2 = { key, c: layer(W, H, this.k, q => { q.fillStyle = '#dfe8fb'; q.fillRect(0, 0, W, H); const r = seeded(9); for (let i = 0; i < 120; i++) { const px = r() * W, py = r() * H, wx = (px - this.at2.ox) / this.at2.k, wz = (py - this.at2.oy) / this.at2.k, n = this.T.where(wx, wz); if (Math.hypot(n.c.x - wx, n.c.z - wz) > n.c.w + 10) drawPine(q, px, py, (40 + r() * 40) * u, '#2b6b4a', 'rgba(255,255,255,.7)'); } this.path(q, this.at2, W); }) }; }
     x.drawImage(this.back2.c, 0, 0, W, H); const f = this.at2, now = viewNow();
     this.T.boxes.forEach((b, i) => { if (now > this.boxes[i]) { x.font = `${20 * u}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('🎁', f.ox + b.x * f.k, f.oy + b.z * f.k); } });
     for (const [, a, b] of this.snap.c) dot(x, f.ox + a * f.k, f.oy + b * f.k, 7 * u, '#23222b'); for (const [, a, b] of this.snap.b) dot(x, f.ox + a * f.k, f.oy + b * f.k, 7 * u, '#fff');

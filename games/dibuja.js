@@ -26,7 +26,9 @@ const meta = {
 // «El Árbol!» y «arbol» son la misma respuesta.
 const clean = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .replace(/[^a-z0-9 ]/g, ' ').replace(/\b(un|una|unos|unas|el|la|los|las|de|del)\b/g, ' ').replace(/\s+/g, ' ').trim();
-const stem = s => s.replace(/(es|s)\b/g, '');
+const stem = s => s.replace(/ces\b/g, 'z').replace(/([a-z]{2,}[djlnry])es\b/g, '$1').replace(/s\b/g, '');
+const sameWord = (a, b) => a === b || a.replace(/s$/, '') === b.replace(/s$/, '') || stem(a) === stem(b);
+const samePhrase = (g, w) => { const A = g.split(' '), B = w.split(' '); return A.length === B.length && A.every((a, i) => sameWord(a, B[i])); };
 function distance(a, b) {
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); row = next; }
@@ -35,10 +37,11 @@ function distance(a, b) {
 // 'yes' | 'close' | 'no'. Perdona una errata en palabras de 6 letras o más.
 function check(guess, word) {
   const g = clean(guess);
+  if (!g) return 'no';
   let best = 'no';
   for (const w of word.map(clean)) {
     const d = distance(g, w);
-    if (d === 0 || (g && stem(g) === stem(w)) || (w.length >= 6 && d === 1)) return 'yes';
+    if (d === 0 || samePhrase(g, w) || (w.length >= 6 && d === 1)) return 'yes';
     if (d <= 2 && w.length >= 5) best = 'close';
   }
   return best;
@@ -73,7 +76,7 @@ function create(room, io, opts = {}) {
   const rounds = opts.rounds || clamp(queues.length * Math.max(...queues.map(q => q.length)), MIN_ROUNDS, big ? BIG_ROUNDS : MAX_ROUNDS), first = Math.random() * 2 | 0;
   const used = (room.usedWords ||= new Set());
 
-  let round = -1, word = null, drawer = null, startsAt = 0, endsAt = 0, strokes = [], count = 0, hint = '', feed = [], roundTimers = [], started = false, swapped = false, idx = [], shown = new Set();
+  let round = -1, word = null, drawer = null, startsAt = 0, endsAt = 0, strokes = [], count = 0, hint = '', feed = [], roundTimers = [], startTimer = null, started = false, swapped = false, idx = [], shown = new Set();
   const scores = () => teams && [0, 1].map(t => Math.round(mean(list().filter(p => p.team === t).map(p => p.points))));
   const base = () => ({ id: meta.id, startAt: m.startAt, phase: m.phase, total: rounds, scores: scores() });
   const hostState = () => ({
@@ -96,10 +99,10 @@ function create(room, io, opts = {}) {
   }
   const letters = shown => [...word[0]].map((c, i) => (c === ' ' ? '  ' : shown.has(i) ? c : '_')).join(' ');
   const slots = () => { idx = shuffle([...word[0]].map((c, i) => (c === ' ' ? -1 : i)).filter(i => i >= 0)); shown = new Set(); };
-  const later = (ms, fn) => roundTimers.push(m.after(ms, fn));
+  const later = (ms, fn) => { const t = m.after(ms, fn); roundTimers.push(t); return t; };
 
   function next() {
-    roundTimers.forEach(m.cancel); roundTimers = [];
+    roundTimers.forEach(m.cancel); roundTimers = []; startTimer = null;
     if (++round >= rounds) return end();
     const q = queues[(first + round) % queues.length];
     do { drawer = q.shift(); q.push(drawer); } while (!people.has(drawer)); // los que se van salen de la cola
@@ -107,30 +110,40 @@ function create(room, io, opts = {}) {
     for (let k = 0; k < q.length && !room.players.get(drawer)?.connected; k++) { drawer = q.shift(); q.push(drawer); }
     const d = people.get(drawer);
     drawn.set(drawer, (drawn.get(drawer) || 0) + 1);
-    word = pickWord(d.bot); strokes = []; count = 0; feed = []; started = swapped = false; slots();
+    word = pickWord(d.bot); strokes = []; count = 0; feed = []; started = swapped = botGuessArmed = false; slots();
     for (const p of list()) { p.ok = false; p.gained = 0; }
     startsAt = now() + READY_MS; endsAt = startsAt + DRAW_MS; hint = letters(new Set());
     m.phase = 'draw';
     push(); for (const p of list()) io.toPlayer(p.id, 'game:event', turnFor(p));
     [0.45, 0.7, 0.85].forEach((k, i) => later(READY_MS + DRAW_MS * k, () => { if (shown.size >= idx.length / 2) return; shown.add(i === 0 ? 0 : idx.find(j => !shown.has(j))); hint = letters(shown); io.toHost('game:event', { type: 'hint', hint }); for (const p of list()) if (p.id !== drawer) io.toPlayer(p.id, 'game:event', { type: 'hint', hint }); }));
     later(READY_MS + DRAW_MS, reveal);
-    if (d.bot) botDraw(); else later(READY_MS + START_MS, () => { if (!strokes.length && !started) reveal(); });
-    for (const p of list()) if (p.bot && p.id !== drawer) {
-      later(READY_MS + 6000 + Math.random() * 14000, () => guess(p, shuffle(WORDS)[0][0]));
-      if (Math.random() < 0.7) later(READY_MS + 16000 + Math.random() * 34000, () => guess(p, word[0]));
-    }
+    if (d.bot) botDraw(); else startTimer = later(READY_MS + START_MS, () => { if (!strokes.length && !started) reveal(); });
   }
 
   // Trazos: [color, grosor, x, y, x, y...] con coordenadas 0-1000. `more` continúa el último.
+
+  let botGuessArmed = false;
+  function armBotGuesses() {
+    if (botGuessArmed || m.phase !== 'draw') return;
+    botGuessArmed = true;
+    const left = Math.max(4000, endsAt - now());
+    for (const p of list()) if (p.bot && p.id !== drawer) {
+      later(Math.min(left * 0.45, left * (0.14 + Math.random() * 0.25)), () => { if (started) guess(p, shuffle(WORDS)[0][0]); });
+      if (Math.random() < 0.72) later(Math.min(left * 0.85, left * (0.28 + Math.random() * 0.50)), () => { if (started) guess(p, word[0]); });
+    }
+  }
   function draw(data) {
     if (m.phase !== 'draw') return;
     if (data.op === 'swap') { // una vez por turno, y solo antes de empezar a dibujar
       if (started || swapped) return;
-      swapped = true; word = pickWord(false); slots(); hint = letters(shown); push();
+      swapped = true; word = pickWord(false); slots(); hint = letters(shown);
+      if (startTimer) { m.cancel(startTimer); startTimer = null; }
+      startTimer = later(Math.min(START_MS, Math.max(4000, endsAt - now())), () => { if (!strokes.length && !started) reveal(); });
+      push();
       for (const p of list()) io.toPlayer(p.id, 'game:event', p.id === drawer ? turnFor(p) : { type: 'hint', hint });
       return;
     }
-    if (data.op === 'undo') { const s = strokes.pop(); if (s) count -= s.length; return io.toHost('game:event', { type: 'undo' }); }
+    if (data.op === 'undo') { const s = strokes.pop(); if (s) count = Math.max(0, count - (s.length - 2)); return io.toHost('game:event', { type: 'undo' }); }
     if (data.op === 'clear') { strokes = []; count = 0; return io.toHost('game:event', { type: 'clear' }); }
     const pts = data.pts;
     if (!Array.isArray(pts) || pts.length < 2 || pts.length > 600 || pts.length % 2 || count + pts.length > MAX_POINTS * 2 || !pts.every(Number.isFinite)) return;
@@ -138,12 +151,13 @@ function create(room, io, opts = {}) {
     const more = !!data.more && strokes.length > 0;
     if (more) for (const v of safe) strokes.at(-1).push(v); else strokes.push([c, w, ...safe]);
     started = true;
+    armBotGuesses();
     count += safe.length;
     io.toHost('game:event', { type: 'ink', c, w, more, pts: safe });
   }
 
   function guess(p, text) {
-    if (m.phase !== 'draw' || p.id === drawer || p.ok || now() < startsAt) return;
+    if (m.phase !== 'draw' || p.id === drawer || p.ok) return;
     const said = String(text || '').trim().slice(0, 30);
     if (!said) return;
     const verdict = check(said, word);
@@ -167,10 +181,12 @@ function create(room, io, opts = {}) {
 
   function reveal() {
     if (m.phase !== 'draw') return;
-    roundTimers.forEach(m.cancel); roundTimers = [];
+    roundTimers.forEach(m.cancel); roundTimers = []; startTimer = null;
     m.phase = 'reveal';
     const d = people.get(drawer), others = list().filter(p => p.id !== drawer), ok = others.filter(p => p.ok);
-    if (d && ok.length) { d.gained = Math.round(300 + 500 * ok.length / others.length); d.points += d.gained; }
+    const active = others.filter(o => !o.bot && room.players.get(o.id)?.connected);
+    const denom = Math.max(1, ok.length, active.length || others.length);
+    if (d && ok.length) { d.gained = Math.round(300 + 500 * ok.length / denom); d.points += d.gained; }
     push();
     for (const p of list()) io.toPlayer(p.id, 'game:event', { type: 'reveal', word: word[0], gained: p.gained, points: p.points, ok: p.ok, drew: p.id === drawer });
     m.after(REVEAL_MS, next);
@@ -179,7 +195,14 @@ function create(room, io, opts = {}) {
   function botDraw() {
     const doodle = DOODLES[word[0]], steps = [];
     for (const [c, pts] of doodle) pts.forEach((p, i) => { if (i) for (let k = 1; k <= 4; k++) { const a = pts[i - 1]; steps.push({ c, w: 1, more: !(i === 1 && k === 1), pts: i === 1 && k === 1 ? [...a, a[0] + (p[0] - a[0]) / 4, a[1] + (p[1] - a[1]) / 4] : [a[0] + (p[0] - a[0]) * k / 4, a[1] + (p[1] - a[1]) * k / 4] }); } });
-    steps.forEach((s, i) => later(READY_MS + 800 + i * Math.min(60, 14000 / steps.length), () => draw(s)));
+    const gap = Math.min(60, 14000 / Math.max(1, steps.length));
+    let i = 0;
+    const stepNext = () => {
+      if (m.phase !== 'draw' || i >= steps.length) return;
+      draw(steps[i++]);
+      if (i < steps.length) later(gap, stepNext);
+    };
+    later(READY_MS + 800, stepNext);
   }
 
   function end() {
@@ -205,9 +228,20 @@ function create(room, io, opts = {}) {
       people.delete(id);
       queues.forEach(q => { const i = q.indexOf(id); if (i >= 0) q.splice(i, 1); });
       const mates = list().filter(o => !teams || o.team === p.team), mine = queues[teams ? p.team : 0];
-      if (mates.length < (teams ? 1 : 2)) return m.finish(teams ? 1 - p.team : null, { teams, host: base(), people, scoreOf: p => p.points, noteFor: () => 'Los demás se han ido' });
+      if (mates.length < (teams ? 1 : 2)) {
+        if (round < 0 || m.phase === 'countdown') { m.stop(); io.end(null); return; }
+        return m.finish(teams ? 1 - p.team : null, { teams, host: base(), people, scoreOf: p => p.points, noteFor: () => 'Los demás se han ido' });
+      }
       if (!mine.length) mine.push(...mates.map(o => o.id));
-      if (id === drawer) reveal(); else checkAll();
+      if (id === drawer) reveal();
+      else {
+        checkAll();
+        if (m.phase === 'draw') {
+          push();
+          const guessers = list().filter(o => o.id !== drawer);
+          io.toPlayer(drawer, 'game:event', { type: 'progress', guessed: guessers.filter(o => o.ok).length, guessers: Math.max(1, guessers.length) });
+        } else if (m.phase === 'countdown' || m.phase === 'reveal') push();
+      }
     },
     stop: m.stop,
   };

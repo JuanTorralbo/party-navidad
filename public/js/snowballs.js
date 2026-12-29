@@ -4,12 +4,13 @@ const ICE = ['#e8f7ff', '#a9dcff', '#ffffff'];
 const BIG = 1.55; // tamaño de los personajes respecto a people.js
 
 class SnowballView {
-  constructor() { this.bits = []; this.notes = []; this.confetti = new Confetti(); this.flakes = new Flakes(50); this.shake = 0; }
+  constructor() { this.bits = []; this.notes = []; this.confetti = new Confetti(); this.flakes = new Flakes(50); }
   resize(W, H, k) { this.W = W; this.H = H; this.k = k; if (this.s) this.build(); }
   start(s) {
-    this.s = s; this.phase = s.phase; this.scores = s.scores; this.endAt = s.endAt; this.sudden = s.sudden;
+    this.s = s; this.phase = s.phase; this.scores = s.scores; this.endAt = s.endAt; this.sudden = s.sudden; this.blizzard = !!s.blizzard;
     this.balls = new Map(); this.sleighs = s.sleighs.map(p => ({ ...p }));
     this.people = new Map(s.people.map((p, n) => [p.id, { ...p, n: s.people.filter((o, i) => i < n && o.team === p.team).length, lift: 0, up: false, a: p.team ? Math.PI - 0.7 : 0.7, pw: 0, kick: 0 }]));
+    if (s.points) for (const [id, pts] of s.points) { const p = this.people.get(id); if (p) p.points = pts; }
     this.aims(s.aims); this.build();
   }
   px(x) { return this.ox + x * this.m; }
@@ -45,7 +46,7 @@ class SnowballView {
     const fs = clamp(m * 0.36, 12, 24); for (const p of this.people.values()) p.tag = nameTag(p.name, runnerColor(p.color), fs, k);
   }
   aims(a) { for (const [id, [up, ang, pw]] of Object.entries(a)) { const p = this.people.get(id); if (p) { p.up = !!up; p.a = ang; p.pw = pw; } } }
-  state(s) { this.phase = s.phase; this.scores = s.scores; this.endAt = s.endAt; this.sudden = s.sudden; this.aims(s.aims); for (const [id, n] of s.points || []) { const p = this.people.get(id); if (p) p.points = n; } }
+  state(s) { this.phase = s.phase; this.scores = s.scores; this.endAt = s.endAt; this.sudden = s.sudden; this.blizzard = !!s.blizzard; this.aims(s.aims); for (const [id, n] of s.points || []) { const p = this.people.get(id); if (p) p.points = n; } }
   event(e) {
     const p = this.people.get(e.id);
     if (e.type === 'throw') { this.balls.set(e.ball.n, e.ball); const o = this.people.get(e.ball.owner); if (o) { o.kick = 1; o.giant = false; } Sound.toss(); }
@@ -54,22 +55,22 @@ class SnowballView {
     else if (e.type === 'score' && p) { const gold = e.how === 'sleigh'; this.notes.push({ text: `+${e.points}`, x: p.x, y: 3.7, life: 1, color: gold ? '#ffd166' : '#fff', size: gold ? 1.1 : 0.75 }); if (gold) Sound.gold(); }
     else if (e.type === 'leave') this.people.delete(e.id);
     else if (e.type === 'giant' && p) { p.giant = true; this.notes.push({ text: '¡Bola gigante!', x: p.x, y: 4.6, life: 1.5, color: '#a9dcff', size: 0.62 }); Sound.streak(3); }
-    else if (e.type === 'sudden') Sound.go();
+    else if (e.type === 'blizzard') { this.blizzard = true; Stage.flash('#a9dcff', 0.24); Stage.shake(0.35); Sound.gold(); Sound.say('¡Ventisca final! ¡Puntos dobles!', { rate: 1.12, priority: true }); }
+    else if (e.type === 'sudden') { Sound.go(); Sound.say('¡Muerte súbita!', { rate: 1.12, priority: true }); }
   }
   land(e) {
     const b = this.balls.get(e.n); this.balls.delete(e.n);
     const hit = e.how === 'hit', n = e.big ? 60 : hit ? 26 : e.how === 'sleigh' ? 40 : 11;
     for (let i = 0; i < n; i++) { const a = Math.random() * TAU, v = Math.random() * (hit ? 6 : 3.4); this.bits.push({ x: e.x, y: Math.max(0.08, e.y), vx: Math.cos(a) * v + (b ? b.vx * 0.06 : 0), vy: Math.abs(Math.sin(a)) * v, r: 0.06 + Math.random() * (hit ? 0.16 : 0.11), life: 1, gold: e.how === 'sleigh' }); }
-    if (e.big) { this.shake = 0.8; Sound.crash(); }
-    if (hit) { Sound.freeze(); const v = this.people.get(e.victim); if (v) this.notes.push({ text: '¡Zas!', x: v.x, y: 4, life: 1, color: '#a9dcff', size: 0.8 }); } else Sound.splat();
-    if (e.how === 'sleigh') { this.sleighs[e.pass].gone = true; this.shake = 1; }
+    if (e.big) { Stage.shake(0.75); Stage.flash('#a9dcff', 0.2); Sound.crash(); }
+    if (hit) { Sound.freeze(); const v = this.people.get(e.victim); if (v) { this.notes.push({ text: '¡Zas!', x: v.x, y: 4, life: 1, color: '#a9dcff', size: 0.8 }); Stage.burst(this.px(v.x), this.py(2), ['#c8f2ff', '#ffffff'], 14, 4.8); } } else Sound.splat();
+    if (e.how === 'sleigh') { this.sleighs[e.pass].gone = true; Stage.shake(0.95); Stage.flash('#ffd166', 0.2); Stage.burst(this.px(e.x), this.py(e.y), ['#ffd166', '#fff5cc', '#ffffff'], 28, 6.2); Sound.say('¡Trineo dorado!', { rate: 1.12, priority: true }); }
   }
   over(s) { this.state(s); this.phase = 'finished'; if (s.free) this.confetti.rain(this.W, this.H); else if (s.winner !== null) this.confetti.rain(this.W / 2, this.H, s.winner * this.W / 2, 170); }
 
   frame(x, dt) {
     const { m, W, H } = this, sec = dt / 1000, t = viewNow();
     x.save();
-    if (this.shake > 0.02) { x.translate((Math.random() - 0.5) * 0.45 * m * this.shake, (Math.random() - 0.5) * 0.45 * m * this.shake); this.shake *= Math.exp(-dt / 150); }
     x.drawImage(this.back, 0, 0, W, H);
     this.flakes.frame(x, dt, W, H);
     for (const s of this.sleighs) {
@@ -98,8 +99,8 @@ class SnowballView {
     for (const n of this.notes) outlined(x, n.text, this.px(n.x), this.py(n.y), n.size * m, n.color, clamp(n.life * 2));
     x.restore();
     this.confetti.frame(x, dt, H);
-    const left = this.phase === 'countdown' ? this.s.endAt - this.s.startAt : this.endAt - Clock.now();
-    if (!this.bare) scoreBar(x, W, H / 1080, this.scores, left, this.sudden && this.phase === 'playing' ? '¡Punto de oro!' : '');
+    const left = this.phase === 'countdown' ? this.s.endAt - this.s.startAt : this.phase === 'finished' ? 0 : this.endAt - Clock.now();
+    if (!this.bare) scoreBar(x, W, H / 1080, this.scores, left, this.sudden && this.phase === 'playing' ? '¡Punto de oro!' : this.blizzard && this.phase === 'playing' ? '❄️ ¡VENTISCA ×2!' : '');
     if (!this.bare && !this.scores && this.phase === 'playing') rankRow(x, W, H / 1080, [...this.people.values()].map(p => ({ name: p.name, color: p.color, points: p.points || 0 })));
   }
   person(x, p, t, dt, cheer) {

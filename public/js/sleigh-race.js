@@ -14,7 +14,7 @@ class RaceView {
   resize(W, H, k) { this.W = W; this.H = H; this.k = k; if (this.s) this.build(); }
 
   start(s) {
-    this.s = s; this.phase = s.phase; this.coast = false; this.particles.length = 0;
+    this.s = s; this.phase = s.phase; this.points = s.points; this.coast = false; this.turboAt = []; this.particles.length = 0;
     this.runners = new Map(s.runners.map(r => [r.id, { ...r, takeoff: -1e9, trippedAt: -1e9, flashAt: -1e9, perfect: false }]));
     this.bumps = [new Map(), new Map()]; // obstáculo -> cuándo lo golpearon
     this.teams = s.teams.map(t => ({ d: t.d, v: t.v, magic: t.m || 0, glow: t.m || 0, turbo: t.u || 0, t: s.t, err: 0, pos: t.d }));
@@ -68,15 +68,20 @@ class RaceView {
   predict(t) { return t.d + t.v * clamp(viewNow() - t.t, 0, 300 + displayLag) / 1000; }
 
   event(e) {
-    if (e.type === 'turbo') { this.turboAt = this.turboAt || []; this.turboAt[e.team] = performance.now(); Sound.sleigh(); return; }
+    if (e.type === 'turbo') {
+      this.turboAt = this.turboAt || []; this.turboAt[e.team] = performance.now();
+      Stage.flash('#ffd166', 0.18);
+      if (this.W && this.lh) Stage.burst(this.leadX || this.W * 0.4, e.team * this.lh + this.gy - this.m * 1.2, ['#ffd166', '#fff5cc', '#ffffff'], 22, 6);
+      Sound.sleigh(); return;
+    }
     const r = this.runners.get(e.id);
     if (!r) return;
     if (e.type === 'leave') { this.runners.delete(e.id); return; }
     if (e.type === 'jump') { r.takeoff = e.t; this.burst(r, 5, 2); Sound.jump(); }
     if (e.type === 'clear') { r.flashAt = performance.now(); r.perfect = e.perfect; if (e.perfect) this.sparkle(r); Sound.clear(e.perfect); }
-    if (e.type === 'hit') { r.trippedAt = performance.now(); r.takeoff = -1e9; this.bumps[r.team].set(e.index, performance.now()); this.burst(r, 22, 5); Sound.crash(); }
+    if (e.type === 'hit') { r.trippedAt = performance.now(); r.takeoff = -1e9; this.bumps[r.team].set(e.index, performance.now()); this.burst(r, 22, 5); Stage.shake(0.45); Sound.crash(); }
   }
-  over(s) { this.state(s); this.phase = 'finished'; this.coast = true; this.winner = s.sled ?? s.winner; this.confetti(this.winner); }
+  over(s) { this.state(s); this.phase = 'finished'; this.coast = true; this.winner = s.sled ?? s.winner; if (this.winner === 0 || this.winner === 1) this.confetti(this.winner); else { this.confetti(0); this.confetti(1); } }
 
   runnerX(r) { return this.leadX - r.slot * this.s.gap * this.m; }
   burst(r, n, power) {
@@ -100,7 +105,7 @@ class RaceView {
       if (this.coast) { t.v = ease(t.v, 0, dt, 1100); t.pos += t.v * s; return; } // deslizarse tras la meta
       t.err = ease(t.err, 0, dt, 80); t.pos = Math.max(t.pos, this.predict(t) + t.err);
     });
-    for (let i = 0; i < 2; i++) { x.save(); x.beginPath(); x.rect(0, i * this.lh, this.W, this.lh); x.clip(); x.translate(0, i * this.lh); this.lane(x, i, now, s); x.restore(); }
+    for (let i = 0; i < 2; i++) { x.save(); x.beginPath(); x.rect(0, i * this.lh, this.W, this.lh); x.clip(); x.translate(0, i * this.lh); this.lane(x, i, now, s, dt); x.restore(); }
     advance(this.particles, p => { p.vy += p.g * s; p.x += p.vx * s; p.y += p.vy * s; p.life -= p.decay * s; });
     for (const p of this.particles) {
       x.globalAlpha = clamp(p.life);
@@ -118,7 +123,7 @@ class RaceView {
     x.drawImage(img, -o, y, W, h); if (o > 0) x.drawImage(img, W - o, y, W, h);
   }
 
-  lane(x, i, now, s) {
+  lane(x, i, now, s, dt) {
     const { W, lh, gy, m } = this, L = this.layers[i], T = this.teams[i], pos = T.pos, moving = T.v > 0.4 && this.phase !== 'countdown';
     x.drawImage(L.sky, 0, 0, W, gy + 4);
     this.scroll(x, L.far, gy - lh * 0.42, lh * 0.5, pos * m * 0.08);
@@ -155,7 +160,7 @@ class RaceView {
 
     const turbo = moving && server < T.turbo;
     if (turbo && Math.random() < s * 60) this.particles.push({ x: sx - 1.4 * m, y: i * lh + gy - (0.4 + Math.random() * 1.6) * m, vx: -(2 + Math.random() * 5) * m, vy: (Math.random() - 0.6) * 1.4 * m, g: 1.2 * m, r: m * (0.12 + Math.random() * 0.2), life: 1, decay: 1.5, gold: true });
-    this.magic(x, i, T, turbo ? (T.turbo - server) / 3000 : 0);
+    this.magic(x, i, T, turbo ? (T.turbo - server) / 3000 : 0, dt);
     const lead = Math.min(...mine.map(r => r.slot));
     for (const r of mine) {
       const px = this.runnerX(r), tripped = now - r.trippedAt < 420, y = gy - r.y * m;
@@ -180,9 +185,9 @@ class RaceView {
   }
 
   // Barra de magia de cada trineo, arriba a la izquierda de su pista.
-  magic(x, i, T, turbo) {
-    const u = this.H / 1080, px = 34 * u, py = 30 * u, w = 330 * u, h = 30 * u, since = performance.now() - (this.turboAt?.[i] ?? -1e9);
-    T.glow += ((turbo || T.magic) - T.glow) * 0.2;
+  magic(x, i, T, turbo, dt) {
+    const u = this.H / 1080, px = 34 * u, py = (i === 0 && this.s.teamed === false ? 72 : 30) * u, w = 330 * u, h = 30 * u, since = performance.now() - (this.turboAt?.[i] ?? -1e9);
+    T.glow = ease(T.glow, turbo || T.magic, dt, 75);
     x.fillStyle = 'rgba(12,10,28,.6)'; x.beginPath(); x.roundRect(px, py, w, h, h / 2); x.fill();
     const len = clamp(T.glow) * (w - 8 * u); if (len > h * 0.6) { x.fillStyle = turbo ? '#fff0a8' : '#ffc93d'; x.beginPath(); x.roundRect(px + 4 * u, py + 4 * u, len, h - 8 * u, h / 2); x.fill(); }
     x.font = `800 ${22 * u}px ${FONT}`; x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillStyle = '#fff'; x.fillText(turbo ? '✨ ¡Turbo!' : '✨ Magia', px + w + 14 * u, py + h / 2);

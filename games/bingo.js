@@ -42,14 +42,14 @@ function create(room, io, opts = {}) {
   const people = new Map(roster(room).map(p => [p.id, { ...p, card: newCard(), marks: new Set(), points: 0, won: [] }]));
   const list = () => [...people.values()];
   const order = shuffle(Array.from({ length: 90 }, (_, i) => i + 1)), balls = [], out = new Set();
-  let stage = 0, showAt = 0, drawTimer = null, claims = null, winners = null, paused = false;
+  let stage = 0, showAt = 0, drawTimer = null, claims = null, winners = null, paused = false, pausedUntil = 0;
 
   const rowLeft = p => p.card.map(r => r.filter(n => !p.marks.has(n)).length);
   const rowsDone = p => rowLeft(p).filter(n => !n).length;
   const need = p => rowLeft(p).sort((a, b) => a - b).slice(0, (PRIZES[stage] || PRIZES[2]).rows).reduce((a, b) => a + b, 0); // cuántos le faltan para el premio en juego
   const scores = () => (teams ? teamTotals(list(), p => p.points) : null);
 
-  const common = () => ({ id: meta.id, phase: m.phase, startAt: m.startAt, teams, balls, showAt, stage, prizes: PRIZES, winners });
+  const common = () => ({ id: meta.id, phase: m.phase, startAt: m.startAt, teams, balls, showAt, stage, prizes: PRIZES, winners, pausedUntil: paused ? pausedUntil : 0 });
   const hostState = () => ({ ...common(), scores: scores(), people: list().map(p => ({ id: p.id, name: p.name, look: p.look, color: p.color, team: p.team, bot: p.bot, points: p.points, need: need(p), dots: p.card.map(r => r.map(n => (p.marks.has(n) ? 1 : 0))) })) });
   const forPlayer = p => ({ ...common(), instructions: meta.instructions, card: p.card, marks: [...p.marks], points: p.points });
   const push = coalesce(() => io.toHost('game:state', hostState()), 120);
@@ -60,7 +60,11 @@ function create(room, io, opts = {}) {
 
   function draw() {
     if (m.phase !== 'playing' || paused) return;
-    if (balls.length >= order.length) { drawTimer = m.after(LAST_MS, finish); return; }
+    if (balls.length >= order.length) {
+      for (const p of list()) if (p.bot && ready(p)) m.after(900 + Math.random() * 1700, () => claim(p));
+      drawTimer = m.after(LAST_MS, finish);
+      return;
+    }
     const n = order[balls.length]; balls.push(n); out.add(n); showAt = now() + ROLL_MS;
     const e = { type: 'ball', n, i: balls.length, showAt };
     io.toHost('game:event', e); io.toPlayers('game:event', e);
@@ -83,20 +87,23 @@ function create(room, io, opts = {}) {
   }
   function award() {
     const prize = PRIZES[stage], who = claims.filter(p => people.has(p.id)); claims = null;
-    if (!who.length) { paused = false; return draw(); }
+    if (!who.length) { paused = false; pausedUntil = 0; return draw(); }
     who.forEach(p => { p.points += prize.points; p.won.push(prize.name); });
     winners = { prize: prize.id, name: prize.name, points: prize.points, ids: who.map(p => p.id), names: who.map(p => p.name) };
     stage++;
-    const e = { type: 'prize', ...winners, stage };
+    pausedUntil = now() + SHOW_MS;
+    const e = { type: 'prize', ...winners, stage, pausedUntil };
     io.toHost('game:event', { ...e, scores: scores() });
     for (const p of list()) io.toPlayer(p.id, 'game:event', { ...e, mine: who.includes(p), total: p.points });
     push.flush();
-    m.after(SHOW_MS, () => { winners = null; if (stage >= PRIZES.length) return finish(); paused = false; push(); draw(); });
+    m.after(SHOW_MS, () => { winners = null; pausedUntil = 0; if (stage >= PRIZES.length) return finish(); paused = false; push(); draw(); });
   }
 
-  function finish() {
+  function finish(winnerOverride) {
+    push.cancel();
     const best = [...list()].sort((a, b) => b.points - a.points || b.marks.size - a.marks.size)[0];
-    m.finish(teams ? leader(scores()) : null, {
+    const winner = winnerOverride !== undefined ? winnerOverride : (teams ? leader(scores()) : null);
+    m.finish(winner, {
       free: !teams, host: hostState(), people, scoreOf: p => p.points * 10 + p.marks.size, ptsOf: p => p.points,
       note: best?.points ? `${best.name}: ${best.won.join(', ').toLowerCase()}` : '',
       noteFor: id => { const p = people.get(id); return p.won.length ? `Has cantado: ${p.won.join(', ').toLowerCase()}` : `Tachaste ${plural(p.marks.size, 'número', 'números')} de 15`; },
@@ -111,7 +118,12 @@ function create(room, io, opts = {}) {
     },
     hostState,
     playerState: id => (people.has(id) && m.phase !== 'finished' ? forPlayer(people.get(id)) : null),
-    leave(id) { if (!people.delete(id) || m.phase === 'finished') return; if (people.size < 1) return finish(); push(); },
+    leave(id) {
+      if (!people.delete(id) || m.phase === 'finished') return;
+      if (people.size < 2) return m.phase === 'playing' ? finish() : (push.cancel(), m.stop(), io.end(null));
+      if (teams && [0, 1].some(t => !list().some(o => o.team === t))) return m.phase === 'playing' ? finish(list()[0]?.team ?? null) : (push.cancel(), m.stop(), io.end(null));
+      push();
+    },
     stop() { push.cancel(); m.stop(); },
     test: { people, balls, order }, // para las pruebas
   };

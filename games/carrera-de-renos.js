@@ -5,7 +5,7 @@
 // Latencia: el móvil manda la hora exacta del toque (reloj del servidor) y aquí se juzga el salto
 // con esa hora, no con la de llegada. Cada tropiezo se decide un instante después de pasar el obstáculo:
 // 100 ms, o algo más para quien tenga mala WiFi (ver graceOf en util.js).
-const { now, graceOf, stampOf, roster, COUNTDOWN_MS, resultsMs, byTeams, evenSides, announce } = require('./util');
+const { now, graceOf, stampOf, roster, createMatch, byTeams, evenSides } = require('./util');
 
 const GAP = 3;             // metros entre renos
 const BASE_SPEED = 8;      // m/s con ánimo 1
@@ -49,8 +49,8 @@ function makeCourse(LENGTH) {
 }
 
 function create(room, io, opts = {}) {
-  const teamed = byTeams(room, opts), LENGTH = Math.round((opts.time || 40) * 8.5); // metros hasta la meta
-  const startAt = now() + COUNTDOWN_MS;
+  const m = createMatch(io), teamed = byTeams(room, opts), LENGTH = Math.round((opts.time || 40) * 8.5); // metros hasta la meta
+  const startAt = m.startAt;
   const course = makeCourse(LENGTH);
   const teams = [0, 1].map(() => ({ dist: 0, speed: 0, magic: 0, turbo: 0 }));
   const runners = new Map();
@@ -65,12 +65,11 @@ function create(room, io, opts = {}) {
       clean: 0, perfect: 0, hits: 0, lead: 0.33,
     });
   }
-  let phase = 'countdown', last = 0, lastPush = 0, loop = null;
-  const timers = [];
+  let last = 0, lastPush = 0;
 
   const list = () => [...runners.values()];
   const jumps = r => Math.max(0, r.clean * 10 + r.perfect * 5 - r.hits * 10); // lo que ha hecho cada reno
-  const snapshot = () => ({ phase, t: now(), teams: teams.map(t => ({ d: +t.dist.toFixed(3), v: +t.speed.toFixed(3), m: +t.magic.toFixed(2), u: t.turbo })), points: teamed ? null : [...runners.values()].map(r => [r.id, jumps(r)]) });
+  const snapshot = () => ({ phase: m.phase, t: now(), teams: teams.map(t => ({ d: +t.dist.toFixed(3), v: +t.speed.toFixed(3), m: +t.magic.toFixed(2), u: t.turbo })), points: teamed ? null : [...runners.values()].map(r => [r.id, jumps(r)]) });
   const hostState = () => ({
     id: meta.id, startAt, teamed, length: LENGTH, gap: GAP, jumpMs: JUMP_MS, course,
     runners: list().map(r => ({ id: r.id, name: r.name, team: r.team, slot: r.slot, color: r.color })), ...snapshot(),
@@ -80,11 +79,11 @@ function create(room, io, opts = {}) {
   io.toHost('game:start', hostState());
   for (const r of runners.values()) io.toPlayer(r.id, 'game:start', forPlayer(r));
 
-  timers.push(setTimeout(() => {
-    phase = 'playing'; last = now();
-    loop = setInterval(step, STEP_MS);
+  m.after(startAt - now(), () => {
+    m.phase = 'playing'; last = now();
+    m.every(STEP_MS, step);
     pushState();
-  }, COUNTDOWN_MS));
+  });
 
   function pushState() { lastPush = now(); io.toHost('game:state', snapshot()); }
 
@@ -112,8 +111,9 @@ function create(room, io, opts = {}) {
       r.pull = Math.min(MAX_PULL, r.pull + (perfect ? 0.11 : 0.07));
       magic(r, perfect ? 2 : 1); report(r, { type: 'clear', perfect, index });
     } else {
-      r.hits++; r.pull = MIN_PULL; r.stunUntil = now() + STUN_MS;
-      magic(r, -1.5); report(r, { type: 'hit', index });
+      r.hits++; r.pull = MIN_PULL; r.stunUntil = now() + STUN_MS; r.takeoff = -Infinity; r.landed = true;
+      if (room.players.get(r.id)?.connected !== false) magic(r, -1.5);
+      report(r, { type: 'hit', index });
     }
   }
   function report(r, ev) {
@@ -122,26 +122,29 @@ function create(room, io, opts = {}) {
   }
 
   function step() {
-    const t = now(), dt = (t - last) / 1000, from = last;
+    const t = now(), dt = Math.min(0.1, Math.max(0, (t - last) / 1000)), from = last;
     last = t;
     for (const [i, team] of teams.entries()) {
       const all = list().filter(r => r.team === i);
-      const active = all.filter(r => room.players.get(r.id)?.connected !== false);
+      const active = all.filter(r => r.bot || room.players.get(r.id)?.connected !== false);
       const pulling = active.length ? active : all;
       for (const r of all) {
         if (r.pull < 1) r.pull = Math.min(1, r.pull + 0.4 * dt); else r.pull = Math.max(1, r.pull - 0.02 * dt);
       }
-      team.speed = BASE_SPEED * pulling.reduce((s, r) => s + r.pull, 0) / Math.max(1, pulling.length) * (t < team.turbo ? TURBO : 1);
+      const offlineDrag = active.length ? 1 : 0.55;
+      team.speed = BASE_SPEED * offlineDrag * pulling.reduce((s, r) => s + r.pull, 0) / Math.max(1, pulling.length) * (t < team.turbo ? TURBO : 1);
       const before = team.dist;
       team.dist += team.speed * dt;
 
       for (const r of all) {
+        const connected = r.bot || room.players.get(r.id)?.connected !== false;
         const grace = graceOf(room.players.get(r.id));
         const x0 = before - r.slot * GAP, x1 = team.dist - r.slot * GAP;
         if (r.bot) botThink(r, x1, team.speed, t);
         while (r.next < course.length && course[r.next] <= x1) {
           const at = from + (x1 > x0 ? (course[r.next] - x0) / (x1 - x0) : 1) * (t - from);
-          r.pending.push({ index: r.next++, at });
+          if (connected || !active.length) r.pending.push({ index: r.next++, at });
+          else r.next++;
         }
         while (r.pending.length && t >= r.pending[0].at + grace) judge(r, r.pending.shift());
         if (!r.landed && t >= r.takeoff + JUMP_MS + grace) { // saltar sin obstáculo cansa
@@ -150,8 +153,12 @@ function create(room, io, opts = {}) {
         }
       }
     }
-    const done = teams.map((tm, i) => ({ i, late: (tm.dist - LENGTH) / tm.speed })).filter(d => d.late >= 0);
-    if (done.length) return finish(done.sort((a, b) => b.late - a.late)[0].i);
+    const done = teams.map((tm, i) => ({ i, late: (tm.dist - LENGTH) / Math.max(0.01, tm.speed) })).filter(d => d.late >= 0);
+    if (done.length) {
+      done.sort((a, b) => b.late - a.late);
+      const win = done.length >= 2 && Math.abs(done[0].late - done[1].late) < 0.005 ? null : done[0].i;
+      return finish(win);
+    }
     if (t - lastPush >= PUSH_MS) pushState();
   }
 
@@ -165,31 +172,32 @@ function create(room, io, opts = {}) {
   }
 
   function finish(winner) {
-    if (phase === 'finished') return;
-    phase = 'finished';
-    clearInterval(loop); timers.forEach(clearTimeout);
+    if (m.phase === 'finished') return;
     const best = list().sort((a, b) => a.hits - b.hits || b.clean - a.clean)[0];
-    const jumps = n => `${n} ${n === 1 ? 'salto limpio' : 'saltos limpios'}`;
+    const fmtJumps = n => `${n} ${n === 1 ? 'salto limpio' : 'saltos limpios'}`;
     const trips = n => n === 0 ? 'sin tropezar' : `${n} ${n === 1 ? 'tropiezo' : 'tropiezos'}`;
-    const pts = jumps, champ = announce(io, winner, { teams: teamed, sides: teamed && teams.map(t => Math.min(LENGTH, Math.round(t.dist))), unit: ' m', host: { ...snapshot(), sled: winner }, people: runners, scoreOf: pts, note: best ? `${best.name}, ${jumps(best.clean)} y ${trips(best.hits)}` : '', noteFor: id => { const r = runners.get(id); return `${jumps(r.clean)}, ${trips(r.hits)}`; } });
-    timers.push(setTimeout(() => io.end(champ), resultsMs(io)));
+    m.finish(winner, { teams: teamed, sides: teamed && teams.map(t => Math.min(LENGTH, Math.round(t.dist))), unit: ' m', host: { ...snapshot(), phase: 'finished', sled: winner }, people: runners, scoreOf: jumps, note: best ? `${best.name}, ${fmtJumps(best.clean)} y ${trips(best.hits)}` : '', noteFor: id => { const r = runners.get(id); return `${fmtJumps(r.clean)}, ${trips(r.hits)}`; } });
   }
 
   return {
     input(id, data) {
       const r = runners.get(id);
-      if (phase === 'playing' && r && data?.type === 'tap') jump(r, stampOf(room.players.get(id), data.t));
+      if (m.phase === 'playing' && r && data?.type === 'tap') jump(r, stampOf(room.players.get(id), data.t));
     },
     hostState,
-    playerState: id => runners.has(id) && phase !== 'finished' ? forPlayer(runners.get(id)) : null,
+    playerState: id => runners.has(id) && m.phase !== 'finished' ? forPlayer(runners.get(id)) : null,
     leave(id) {
       const r = runners.get(id);
-      if (!r || phase === 'finished') return;
+      if (!r || m.phase === 'finished') return;
       runners.delete(id);
       io.toHost('game:event', { type: 'leave', id });
-      if (!list().some(o => o.team === r.team)) finish(1 - r.team);
+      if (!teamed) {
+        if (runners.size < 2) return m.phase === 'playing' ? finish(null) : (m.stop(), io.end(null));
+        return;
+      }
+      if (!list().some(o => o.team === r.team)) return m.phase === 'playing' ? finish(1 - r.team) : (m.stop(), io.end(null));
     },
-    stop() { phase = 'finished'; clearInterval(loop); timers.forEach(clearTimeout); },
+    stop: m.stop,
   };
 }
 

@@ -28,10 +28,10 @@ function drawFace(x, f) {
     x.strokeStyle = f.bald || f.hair === 4 || f.hair === 2 ? '#8a6a4a' : hairDark; x.lineWidth = 2.6; x.beginPath(); x.moveTo(50 + k * 7, 45); x.quadraticCurveTo(50 + k * 12, 42, 50 + k * 17, 45.5); x.stroke();
     oval(x, 50 + k * 12, 53, 6, 5.4, '#fff'); dot(x, 50 + k * 11.5, 53.4, 4, f.blue ? '#2f8df0' : '#5a3417'); dot(x, 50 + k * 11.5, 53.4, 1.9, '#140c10'); dot(x, 50 + k * 10.4, 52, 1.1, '#fff');
   }
-  if (f.freckles) for (const [a, b] of [[30, 60], [34, 63], [37, 59], [39, 64], [70, 60], [66, 63], [63, 59], [61, 64]]) dot(x, a, b, 1.35, 'rgba(150,70,30,.85)');
-  // Barba, bigote y boca
+  // Barba, pecas, bigote y boca
   const beard = f.bald || f.hair === 4 ? (f.hair === 4 ? ['#ececf0', '#c0c5cf'] : [hair, hairDark]) : [hair, hairDark];
   if (f.beard) { const b = x.createLinearGradient(0, 60, 0, 92); b.addColorStop(0, beard[0]); b.addColorStop(1, beard[1]); x.fillStyle = b; path(x, [[22, 60], [24, 82, 36, 93, 50, 93], [64, 93, 76, 82, 78, 60], [74, 68, 66, 68, 60, 68], [54, 66, 46, 66, 40, 68], [34, 68, 26, 68, 22, 60]], true); x.fill(); }
+  if (f.freckles) { const fc = f.skin === 4 ? 'rgba(38,16,8,.95)' : f.skin === 3 ? 'rgba(74,34,14,.9)' : 'rgba(148,66,26,.88)'; for (const [a, b] of [[31, 60], [35, 62.5], [38, 59.5], [41, 63.5], [69, 60], [65, 62.5], [62, 59.5], [59, 63.5]]) dot(x, a, b, 1.45, fc); }
   const my = 74;
   if (f.teeth) { x.fillStyle = '#8c2430'; path(x, [[40, my - 2], [44, my + 9, 56, my + 9, 60, my - 2]], true); x.fill(); x.fillStyle = '#fff'; x.beginPath(); x.roundRect(41.5, my - 2, 17, 4.6, 1.4); x.fill(); } else { x.strokeStyle = '#a8423c'; x.lineWidth = 2.6; x.beginPath(); x.moveTo(43, my); x.quadraticCurveTo(50, my + 4.5, 57, my); x.stroke(); }
   if (f.moustache) { x.fillStyle = f.beard ? beard[1] : beard[0]; path(x, [[50, 67.5], [44, 64.5, 36, 66, 32, 71.5], [39, 73.5, 46, 72.5, 50, 70], [54, 72.5, 61, 73.5, 68, 71.5], [64, 66, 56, 64.5, 50, 67.5]], true); x.fill(); x.strokeStyle = f.hair === 0 ? 'rgba(255,255,255,.5)' : 'rgba(40,16,8,.75)'; x.lineWidth = 1.1; x.stroke(); }

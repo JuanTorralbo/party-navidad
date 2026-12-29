@@ -8,23 +8,30 @@ const PADS = {
   'apaga-la-llama': {
     go: '¡TOCA!',
     gustly(gusts = []) {
-      const at = (t, fn) => { const w = t - Clock.now(); if (w > 0) padTimer(setTimeout(fn, w)); };
-      const show = (cls, txt, mile) => { $('tap').classList.remove('wind', 'water'); if (cls) $('tap').classList.add(cls); if (txt) $('tapTxt').textContent = txt; this.mile = mile; refresh(); };
+      const at = (t, fn) => { if (t > Clock.now()) padAt(t, fn); };
+      const show = (cls, txt, mile) => { $('tap').classList.remove('wind', 'water'); if (cls) $('tap').classList.add(cls); if (txt) $('tapTxt').textContent = txt; this.gust = !!cls; this.mile = mile; refresh(); };
       for (const g of gusts) {
-        const wind = g.kind === 'viento', on = () => { if (!live) return; show(wind ? 'wind' : 'water', wind ? '¡QUIETO!' : '¡DOBLE!', wind ? 'No toques: avivas el fuego' : 'Cada toque vale por dos'); buzz(wind ? [120, 50, 120] : [20, 20, 20]); };
-        if (Clock.now() >= g.from && Clock.now() < g.to) padTimer(setTimeout(on, 0));
-        at(g.warn, () => { if (live) { this.mile = wind ? 'Viene viento: prepárate para parar' : 'Llega el agua…'; refresh(); } });
-        at(g.from, on); at(g.to, () => { if (live) show('', '¡TOCA!', ''); });
+        const wind = g.kind === 'viento', t = Clock.now();
+        const warn = () => { if (live) { this.gust = true; this.mile = wind ? 'Viene viento: prepárate para parar' : 'Llega el agua…'; refresh(); } };
+        const on = () => { if (!live) return; show(wind ? 'wind' : 'water', wind ? '¡QUIETO!' : '¡DOBLE!', wind ? 'No toques: avivas el fuego' : 'Cada toque vale por dos'); buzz(wind ? [120, 50, 120] : [20, 20, 20]); };
+        if (t >= g.from && t < g.to) padAfter(0, on);
+        else if (t >= g.warn && t < g.from) padAfter(0, warn);
+        at(g.warn, warn); at(g.from, on); at(g.to, () => { if (live) show('', '¡TOCA!', ''); });
       }
     },
-    stop() { $('tap').classList.remove('wind', 'water'); },
-    start(d) { $('tap').classList.remove('wind', 'water'); this.gustly(d.gusts); this.taps = d.taps || 0; this.mile = ''; drawIcon((x, s) => drawExtinguisher(x, s)); },
+    stop() { this.gust = false; $('tap').classList.remove('wind', 'water'); },
+    start(d) { $('tap').classList.remove('wind', 'water'); this.taps = d.taps || 0; this.mile = ''; this.gust = false; this.gustly(d.gusts); drawIcon((x, s) => drawExtinguisher(x, s)); },
     info() { return this.mile || (this.taps ? `${this.taps} toques` : 'Apaga tu chimenea'); },
     tap() { this.taps++; send({ type: 'tap', t: Clock.now() }); },
     event(e) {
       if (e.type === 'life') {
         const msg = { 75: '🔥 ¡Sigue así!', 50: '🔥 ¡A mitad de camino!', 25: '💨 ¡Casi apagada!', 10: '⚡ ¡Último empujón!' }[e.pct];
-        if (msg) { this.mile = msg; buzz([15, 25, 15]); pulse('#ffd166', 220); padTimer(setTimeout(() => { if (this.mile === msg) { this.mile = ''; refresh(); } }, 1800)); }
+        if (msg) {
+          buzz([15, 25, 15]); pulse('#ffd166', 220);
+          if (this.gust || $('tap').classList.contains('wind') || $('tap').classList.contains('water')) return;
+          this.mile = msg;
+          padAfter(1800, () => { if (this.mile === msg && !this.gust && !$('tap').classList.contains('wind') && !$('tap').classList.contains('water')) { this.mile = ''; refresh(); } });
+        }
       }
     },
   },
@@ -61,7 +68,14 @@ const PADS = {
     info() { return this.done ? '¡Has llegado! Espera a los demás' : Clock.now() < this.until ? 'Retrocedes un poco' : this.on ? 'Suelta cuando se gire' : 'Mira a Papá Noel'; },
     stun(until) {
       this.until = until; this.on = false; $('tap').classList.remove('held'); $('tap').classList.add('stop'); $('tapTxt').textContent = '¡PILLADO!'; this.icon();
-      padTimer(setTimeout(() => { $('tap').classList.remove('stop'); if (!this.done) { $('tapTxt').textContent = 'MANTÉN'; refresh(); } }, Math.max(0, until - Clock.now())));
+      padAt(until, () => { $('tap').classList.remove('stop'); if (!this.done && !this.on) { $('tapTxt').textContent = 'MANTÉN'; refresh(); } });
+    },
+    onPause(on) {
+      if (!on || !this.on) return;
+      this.on = false;
+      $('tap').classList.remove('held');
+      if (!this.done && Clock.now() >= this.until) $('tapTxt').textContent = 'MANTÉN';
+      this.icon(); refresh();
     },
     press(on) {
       if (this.done || on === this.on || (on && Clock.now() < this.until)) return;
@@ -76,8 +90,8 @@ const PADS = {
 
   'quiz': {
     panel: true,
-    start(d) { this.now = d.current; },
-    mount(box) { box.className = 'p-quiz'; this.box = box; this.now ? this.ask(this.now) : this.wait('Mira la tele', 'Llega la primera pregunta'); },
+    start(d) { this.now = d.current; this.round = d.round ?? -1; },
+    mount(box) { box.className = 'p-quiz'; this.box = box; this.now ? this.ask(this.now) : this.wait('Mira la tele', this.round >= 0 ? 'Espera a la siguiente pregunta' : 'Llega la primera pregunta'); },
     wait(a, b) { this.box.innerHTML = `<div class="msg"><h1>${a}</h1><p>${b}</p></div>`; },
     event(e) {
       if (e.type === 'question') { this.now = e; if (this.box && live) this.ask(e); }
@@ -86,20 +100,26 @@ const PADS = {
     },
     ask(q) {
       this.mine = null; this.hide = q.hide || [];
-      this.box.innerHTML = `<p class="n">Pregunta ${q.round + 1} de ${q.total}</p><h2>${q.big ? `<b>${q.big}</b> ` : ''}${esc(q.text)}</h2><div class="time"><i></i></div><div class="btns n${q.options.length}">${q.options.map((o, i) => { const s = optionStyle(i, q.options.length); return `<button disabled style="--c:${s.color}" data-i="${i}">${s.icon}<span>${esc(o)}</span></button>`; }).join('')}</div>`;
+      this.box.innerHTML = `<p class="n">Pregunta ${q.round + 1} de ${q.total}</p><h2>${q.big ? `<b>${esc(q.big)}</b> ` : ''}${esc(q.text)}</h2><div class="time"><i></i></div><div class="btns n${q.options.length}">${q.options.map((o, i) => { const s = optionStyle(i, q.options.length); return `<button disabled style="--c:${s.color}" data-i="${i}">${s.icon}<span>${esc(o)}</span></button>`; }).join('')}</div>`;
       const buttons = [...this.box.querySelectorAll('.btns button')], bar = this.box.querySelector('i');
       let half = null;
       this.cut = hide => { this.hide = hide; hide.forEach(i => { buttons[i].disabled = true; buttons[i].classList.add('cut'); }); half?.remove(); half = null; };
       if (q.half && q.options.length > 2) {
         this.box.insertAdjacentHTML('beforeend', '<button class="half" disabled>✂️ Comodín 50:50 <small>solo uno por partida</small></button>');
-        half = this.box.querySelector('.half'); onPress(half, () => { if (half.disabled || this.mine !== null) return; half.disabled = true; buzz(15); send({ type: 'half' }); });
+        half = this.box.querySelector('.half');
+        onPress(half, () => {
+          if (half.disabled || this.mine !== null) return;
+          half.disabled = true; buzz(15); send({ type: 'half', t: Clock.now() });
+          padAfter(600, () => { if (half && this.mine === null && !this.hide.length && Clock.now() < q.closeAt) half.disabled = false; });
+        });
       }
       if (this.hide.length) this.cut(this.hide);
       const open = () => {
         buttons.forEach((b, i) => { b.disabled = this.hide.includes(i); }); if (half) half.disabled = false;
-        const total = q.closeAt - q.openAt, left = q.closeAt - Clock.now();
-        bar.animate([{ transform: `scaleX(${clamp(left / total)})` }, { transform: 'scaleX(0)' }], { duration: Math.max(1, left), fill: 'forwards' });
-        padTimer(setTimeout(() => { if (this.mine === null) buttons.forEach(b => { b.disabled = true; }); }, Math.max(0, left)));
+        const total = Math.max(1, q.closeAt - q.openAt), left = q.closeAt - Clock.now();
+        const a = bar.animate([{ transform: `scaleX(${clamp(left / total)})` }, { transform: 'scaleX(0)' }], { duration: Math.max(1, left), fill: 'forwards' });
+        if (window.gamePaused) { a._p = true; a.pause(); }
+        padAt(q.closeAt, () => { if (this.mine === null) { buttons.forEach(b => { b.disabled = true; }); if (half) half.disabled = true; } });
       };
       buttons.forEach((b, i) => onPress(b, () => {
         if (this.mine !== null || b.disabled) return;
@@ -107,8 +127,7 @@ const PADS = {
         buttons.forEach(o => { o.disabled = o !== b; }); b.classList.add('sel'); half?.remove(); half = null;
         this.box.querySelector('.n').textContent = 'Respuesta enviada';
       }));
-      const wait = q.openAt - Clock.now();
-      if (wait > 0) padTimer(setTimeout(open, wait)); else open();
+      if (q.openAt > Clock.now()) padAt(q.openAt, open); else open();
     },
     reveal(e) {
       this.now = null;
@@ -121,39 +140,65 @@ const PADS = {
   // Tirachinas: se arrastra hacia atrás y se suelta. Se puede empezar en cualquier punto.
   'bolas-de-nieve': {
     panel: true,
-    start(d) { this.side = d.side ?? me.team; this.color = d.mode === 'equipos' ? 't' + me.team : 'free'; this.giant = !!d.giant; this.until = 0; this.reload = 0; this.note = null; this.pull = null; },
+    start(d) { this.side = d.side ?? me.team; this.color = d.mode === 'equipos' ? 't' + me.team : 'free'; this.giant = !!d.giant; this.until = d.frozenUntil || 0; this.reload = 0; this.note = null; this.noteId = 0; this.pull = null; this.raf = 0; },
+    freeze(until) {
+      this.until = until; this.pull = null;
+      clearInterval(this.freezeTick);
+      this.freezeTick = setInterval(() => { if (window.gamePaused) return; this.draw(); if (Clock.now() >= this.until) { clearInterval(this.freezeTick); this.freezeTick = 0; } }, 250);
+      padAt(until + 25, () => this.draw());
+    },
     mount(box) {
       box.className = 'p-sling ' + this.color; box.innerHTML = '<canvas></canvas>';
-      const c = this.c = box.firstChild, x = this.x = c.getContext('2d'), k = this.k = Math.min(3, devicePixelRatio || 1);
-      const fit = this.fit = () => { const r = box.getBoundingClientRect(); this.W = r.width; this.H = r.height; c.width = r.width * k; c.height = r.height * k; this.draw(); };
+      const c = this.c = box.firstChild, x = this.x = c.getContext('2d'), k = this.k = Math.min(window.LOW_POWER ? 1.25 : 2, devicePixelRatio || 1);
+      const fit = this.fit = () => { const r = box.getBoundingClientRect(); this.W = r.width; this.H = r.height; this.rect = c.getBoundingClientRect(); if (!r.width || !r.height) return; c.width = Math.round(r.width * k); c.height = Math.round(r.height * k); this.draw(); };
       fit(); addEventListener('resize', fit);
-      let sent = 0, queued = 0;
-      const aim = () => { const p = this.pull; if (!p) return null; const dx = p.x - p.x0, dy = p.y - p.y0, len = Math.hypot(dx, dy); return { a: Math.atan2(dy, -dx), p: clamp(len / (Math.min(this.W, this.H) * 0.36)), len }; };
+      this.ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null;
+      this.ro?.observe(box);
+      let sent = 0;
+      const aim = () => { const p = this.pull, span = Math.min(this.W || 0, this.H || 0); if (!p || span <= 0) return null; const dx = p.x - p.x0, dy = p.y - p.y0, len = Math.hypot(dx, dy); return { a: Math.atan2(dy, -dx), p: clamp(len / (span * 0.36)), len }; };
       this.aim = aim;
-      const push = () => { queued = 0; const q = aim(); if (q && q.p >= 0.08) { sent = 1; send({ type: 'aim', a: q.a, p: q.p }); } else if (sent) { sent = 0; send({ type: 'duck' }); } this.draw(); };
-      const later = () => { if (!queued) queued = requestAnimationFrame(push); };
-      box.onpointerdown = e => { if (this.pull) return; if (Clock.now() < this.until) return; box.setPointerCapture(e.pointerId); this.pull = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY }; later(); };
-      box.onpointermove = e => { if (this.pull?.id !== e.pointerId) return; this.pull.x = e.clientX; this.pull.y = e.clientY; later(); };
+      const push = () => { this.raf = 0; const q = aim(); if (q && q.p >= 0.08) { sent = 1; send({ type: 'aim', a: q.a, p: q.p }); } else if (sent) { sent = 0; send({ type: 'duck' }); } this.draw(); };
+      const later = () => { if (!this.raf) this.raf = requestAnimationFrame(push); };
+      const abort = () => { if (!this.pull) return; this.pull = null; sent = 0; cancelAnimationFrame(this.raf); this.raf = 0; send({ type: 'duck' }); this.draw(); };
+      this._onBlur = abort; this._onVis = () => { if (document.hidden) abort(); };
+      addEventListener('blur', this._onBlur); document.addEventListener('visibilitychange', this._onVis);
+      box.onpointerdown = e => { if (window.gamePaused || this.pull || e.isPrimary === false) return; if (Clock.now() < this.until) return; this.rect = c.getBoundingClientRect(); try { box.setPointerCapture(e.pointerId); } catch {} this.pull = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY }; later(); };
+      box.onpointermove = e => { if (window.gamePaused || this.pull?.id !== e.pointerId) return; this.pull.x = e.clientX; this.pull.y = e.clientY; later(); };
       const end = fire => e => {
         if (this.pull?.id !== e.pointerId) return;
-        this.pull.x = e.clientX || this.pull.x; this.pull.y = e.clientY || this.pull.y;
-        const q = aim(); this.pull = null; sent = 0; cancelAnimationFrame(queued); queued = 0;
-        if (fire && q.p >= 0.08 && Clock.now() >= this.reload) { send({ type: 'throw', a: q.a, p: q.p }); this.reload = Clock.now() + 550; this.giant = false; buzz(15); padTimer(setTimeout(() => this.draw(), 560)); } else send({ type: 'duck' });
+        this.pull.x = Number.isFinite(e.clientX) ? e.clientX : this.pull.x;
+        this.pull.y = Number.isFinite(e.clientY) ? e.clientY : this.pull.y;
+        const q = aim(); this.pull = null; sent = 0; cancelAnimationFrame(this.raf); this.raf = 0;
+        if (!window.gamePaused && fire && q && q.p >= 0.08 && Clock.now() >= this.reload) { send({ type: 'throw', a: q.a, p: q.p }); this.reload = Clock.now() + 550; this.giant = false; buzz(15); padAfter(560, () => this.draw()); } else send({ type: 'duck' });
         this.draw();
       };
-      box.onpointerup = end(true); box.onpointercancel = end(false);
+      box.onpointerup = end(true); box.onpointercancel = box.onlostpointercapture = end(false);
+      if (this.until > Clock.now()) { this.freeze(this.until); this.draw(); }
     },
-    stop() { removeEventListener('resize', this.fit); clearInterval(this.freezeTick); this.freezeTick = 0; },
+    onPause(on) {
+      if (!on || !this.pull) return;
+      this.pull = null;
+      cancelAnimationFrame(this.raf); this.raf = 0;
+      this.draw();
+    },
+    stop() {
+      removeEventListener('resize', this.fit);
+      if (this._onBlur) removeEventListener('blur', this._onBlur);
+      if (this._onVis) document.removeEventListener('visibilitychange', this._onVis);
+      this._onBlur = this._onVis = null;
+      this.ro?.disconnect(); this.ro = null;
+      cancelAnimationFrame(this.raf); this.raf = 0;
+      clearInterval(this.freezeTick); this.freezeTick = 0;
+      this.pull = null; this.x = this.c = null;
+    },
     event(e) {
       if (e.type === 'frozen') {
-        this.until = e.until; this.pull = null; buzz([120, 40, 120]); pulse('#8cd8ff', 280);
-        clearInterval(this.freezeTick);
-        this.freezeTick = setInterval(() => { this.draw(); if (Clock.now() >= this.until) { clearInterval(this.freezeTick); this.freezeTick = 0; } }, 250);
-        padTimer(setTimeout(() => this.draw(), Math.max(0, e.until - Clock.now()) + 25));
+        this.freeze(e.until); buzz([120, 40, 120]); pulse('#8cd8ff', 280);
       }
-      if (e.type === 'score') { this.note = `+${e.points}`; buzz([20, 30, 20]); pulse('#ffd166', 220); padTimer(setTimeout(() => { this.note = null; this.draw(); }, 900)); }
+      if (e.type === 'score') { const msg = `+${e.points}`, id = ++this.noteId; this.note = msg; buzz([20, 30, 20]); pulse('#ffd166', 220); padAfter(900, () => { if (this.note === msg && this.noteId === id) { this.note = null; this.draw(); } }); }
       if (e.type === 'giant') { this.giant = true; buzz([30, 30, 90]); pulse('#8cd8ff', 260); }
-      if (e.type === 'sudden') { this.note = '¡Punto de oro!'; pulse('#ffd166', 260); padTimer(setTimeout(() => { this.note = null; this.draw(); }, 2000)); }
+      if (e.type === 'blizzard') { const msg = '❄️ ¡Ventisca ×2!', id = ++this.noteId; this.note = msg; buzz([25, 25, 60]); pulse('#8ce0ff', 260); padAfter(2200, () => { if (this.note === msg && this.noteId === id) { this.note = null; this.draw(); } }); }
+      if (e.type === 'sudden') { const msg = '¡Punto de oro!', id = ++this.noteId; this.note = msg; pulse('#ffd166', 260); padAfter(2000, () => { if (this.note === msg && this.noteId === id) { this.note = null; this.draw(); } }); }
       this.draw();
     },
     draw() {
@@ -168,7 +213,7 @@ const PADS = {
       }
       const q = this.pull && this.aim(), side = this.side ? -1 : 1;
       if (q) {
-        const { x0, y0, x: px, y: py } = this.pull, r = this.c.getBoundingClientRect(), ax = x0 - r.left, ay = y0 - r.top, fx = px - r.left, fy = py - r.top, full = u * 0.36, d = Math.min(1, full / Math.max(1, q.len)), bx = ax + (fx - ax) * d, by = ay + (fy - ay) * d;
+        const { x0, y0, x: px, y: py } = this.pull, r = this.rect || this.c.getBoundingClientRect(), ax = x0 - r.left, ay = y0 - r.top, fx = px - r.left, fy = py - r.top, full = u * 0.36, d = Math.min(1, full / Math.max(1, q.len)), bx = ax + (fx - ax) * d, by = ay + (fy - ay) * d;
         x.strokeStyle = 'rgba(255,255,255,.25)'; x.lineWidth = 3; x.beginPath(); x.arc(ax, ay, full, 0, TAU); x.stroke();
         x.strokeStyle = '#ffd166'; x.lineWidth = 10; x.beginPath(); x.moveTo(ax - 26, ay); x.lineTo(bx, by); x.lineTo(ax + 26, ay); x.stroke();
         if (q.p >= 0.08) { const L = u * (0.12 + 0.3 * q.p), cx = Math.cos(q.a), cy = -Math.sin(q.a), ex = ax + cx * L, ey = ay + cy * L; x.strokeStyle = '#fff'; x.lineWidth = 12; x.beginPath(); x.moveTo(ax, ay); x.lineTo(ex, ey); x.moveTo(ex - (cx * 0.8 - cy * 0.6) * 30, ey - (cy * 0.8 + cx * 0.6) * 30); x.lineTo(ex, ey); x.lineTo(ex - (cx * 0.8 + cy * 0.6) * 30, ey - (cy * 0.8 - cx * 0.6) * 30); x.stroke(); }
@@ -185,9 +230,10 @@ const PADS = {
 
   'dibuja': {
     panel: true,
-    start(d) { this.now = d.current; this.fit = null; },
+    start(d) { this.now = d.current; this.fit = null; this.raf = 0; this.pending = []; this.cancelStroke = null; },
     mount(box) { this.box = box; box.className = 'p-draw'; this.now ? this.turn(this.now, this.now.strokes) : this.wait('Mira la tele', 'Ahora se elige quién dibuja'); },
-    stop() { if (this.fit) removeEventListener('resize', this.fit); this.fit = null; },
+    onPause(on) { if (on) this.cancelStroke?.(); },
+    stop() { this.cancelStroke = null; if (this._onBlur) removeEventListener('blur', this._onBlur); if (this._onVis) document.removeEventListener('visibilitychange', this._onVis); this._onBlur = this._onVis = null; this.ro?.disconnect(); this.ro = null; if (this.fit) removeEventListener('resize', this.fit); this.fit = null; cancelAnimationFrame(this.raf); this.raf = 0; },
     wait(a, b) { this.box.innerHTML = `<div class="msg"><h1>${a}</h1><p>${b}</p></div>`; },
     event(e) {
       if (e.type === 'turn') { this.now = e; if (this.box && live) this.turn(e, null); return; }
@@ -196,80 +242,142 @@ const PADS = {
       if (e.type === 'progress' && $('dProg')) { $('dProg').textContent = `${e.guessed}/${e.guessers} ✓`; buzz(15); pulse('#57e38d', 180); }
       if (e.type === 'guess') this.verdict(e);
       if (e.type === 'reveal') {
-        this.now = null; document.activeElement?.blur();
+        this.now = null; this.cancelStroke = null; document.activeElement?.blur();
         if (this.fit) { removeEventListener('resize', this.fit); this.fit = null; }
+        cancelAnimationFrame(this.raf); this.raf = 0;
         const ok = e.ok || (e.drew && e.gained);
         this.box.innerHTML = `<div class="msg ${ok ? 'good' : 'bad'}"><p>Era</p><h1>${esc(e.word)}</h1><p class="plus">${e.gained ? '+' + e.gained : e.drew ? 'Nadie lo ha adivinado' : 'Otra vez será'}</p><p>${e.points} puntos</p></div>`;
       }
     },
     turn(d, strokes) {
+      this.cancelStroke = null;
       if (this.fit) { removeEventListener('resize', this.fit); this.fit = null; }
+      cancelAnimationFrame(this.raf); this.raf = 0;
       d.role === 'draw' ? this.canvas(d, strokes || []) : this.guess(d);
       buzz(d.role === 'draw' ? [60, 40, 60] : 15);
       if (d.role === 'draw') pulse('#ffd166', 240);
     },
     guess(d) {
+      this.pending = [];
       if (d.ok) return this.wait('¡Acertaste!', 'Espera a los demás');
       this.box.innerHTML = `<div class="time"><i></i></div><form><p class="n">Dibuja ${esc(d.drawer)}</p><p id="gHint">${esc(d.hint)}</p><input id="gTxt" maxlength="30" placeholder="¿Qué es?" aria-label="Tu respuesta" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send"><button class="btn big">Enviar</button></form><div id="gLog"></div>`;
       if (d.endsAt) runBar(this.box.querySelector('.time i'), d.endsAt, Math.max(1000, d.endsAt - (d.startsAt || Clock.now())));
       const form = this.box.querySelector('form');
-      form.onsubmit = e => { e.preventDefault(); const v = $('gTxt').value.trim(); if (v) send({ type: 'guess', text: v }); this.last = v; $('gTxt').value = ''; $('gTxt').focus(); };
+      form.onsubmit = e => { e.preventDefault(); if (window.gamePaused) return; const v = $('gTxt').value.trim(); if (v) { this.pending.push(v); send({ type: 'guess', text: v }); } $('gTxt').value = ''; $('gTxt').focus(); };
     },
     verdict(e) {
-      if (e.verdict === 'yes') { document.activeElement?.blur(); buzz([20, 30, 20]); pulse('#57e38d', 260); this.box.innerHTML = `<div class="msg good"><h1>¡Acertaste!</h1><p class="plus">+${e.gained}</p><p>No digas nada: los demás siguen pensando</p></div>`; return; }
-      $('gLog')?.insertAdjacentHTML('afterbegin', `<p class="${e.verdict}">${esc(e.text || this.last || '')}${e.verdict === 'close' ? ': ¡casi!' : ''}</p>`);
+      if (e.verdict === 'yes') { this.pending = []; document.activeElement?.blur(); buzz([20, 30, 20]); pulse('#57e38d', 260); this.box.innerHTML = `<div class="msg good"><h1>¡Acertaste!</h1><p class="plus">+${e.gained}</p><p>No digas nada: los demás siguen pensando</p></div>`; return; }
+      const sent = this.pending.shift() || '';
+      $('gLog')?.insertAdjacentHTML('afterbegin', `<p class="${e.verdict}">${esc(e.text || sent)}${e.verdict === 'close' ? ': ¡casi!' : ''}</p>`);
       if (e.verdict === 'close') { buzz(40); pulse('#ffd166', 180); }
     },
     canvas(d, strokes) {
-      let color = 0, width = 1;
+      let color = 0, width = 1, swapping = false;
       const prog = typeof d.guessers === 'number' ? `<span class="prog" id="dProg">${d.guessed || 0}/${d.guessers} ✓</span>` : '';
       this.box.innerHTML = `<div class="dhead"><p class="word">Dibuja: <b>${esc(d.word)}</b></p>${d.swap ? '<button class="swap" id="dSwap" aria-label="Cambiar de palabra">🔁 Otra</button>' : ''}${prog}</div><div class="time"><i></i></div><div class="paper"><canvas></canvas></div><div class="tools"><div class="inks">${INK.map((c, i) => `<button style="--c:${c}" data-c="${i}" aria-label="${['Negro', 'Rojo', 'Azul', 'Verde', 'Amarillo', 'Marrón', 'Naranja', 'Goma'][i]}">${i === 7 ? '🧼' : ''}</button>`).join('')}</div><div class="row">${PEN.map((w, i) => `<button class="pen" data-w="${i}" aria-label="Grosor ${i + 1}"><i style="width:${8 + i * 9}px;height:${8 + i * 9}px"></i></button>`).join('')}<button class="act" id="dUndo">Deshacer</button><button class="act" id="dClear">Borrar</button></div></div>`;
       if (d.endsAt) runBar(this.box.querySelector('.time i'), d.endsAt, Math.max(1000, d.endsAt - (d.startsAt || Clock.now())));
-      if ($('dSwap')) onPress($('dSwap'), () => { buzz(12); $('dSwap').remove(); send({ type: 'draw', op: 'swap' }); });
+      if ($('dSwap')) onPress($('dSwap'), () => {
+        if (swapping) return;
+        swapping = true; buzz(12); $('dSwap')?.remove();
+        send({ type: 'draw', op: 'swap' });
+        padTimer(setTimeout(() => { swapping = false; }, 1000));
+      });
       const c = this.box.querySelector('canvas'), x = c.getContext('2d'), list = strokes.map(s => [...s]);
       const redraw = () => { x.fillStyle = '#fff'; x.fillRect(0, 0, 1000, 1000); for (const [q, w, ...pts] of list) inkLine(x, q, w, pts); };
-      const fit = this.fit = () => { const r = c.getBoundingClientRect(), k = Math.min(3, devicePixelRatio || 1); if (!r.width) return; c.width = c.height = Math.round(r.width * k); x.setTransform(c.width / 1000, 0, 0, c.width / 1000, 0, 0); redraw(); };
+      const fit = this.fit = () => { const r = c.getBoundingClientRect(), k = Math.min(window.LOW_POWER ? 1.25 : 2, devicePixelRatio || 1); if (!r.width) return; c.width = c.height = Math.round(r.width * k); x.setTransform(c.width / 1000, 0, 0, c.width / 1000, 0, 0); redraw(); };
       fit(); addEventListener('resize', fit);
-      const mark = () => { this.box.querySelectorAll('[data-c]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.c === color)); this.box.querySelectorAll('[data-w]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.w === width)); }; mark();
-      this.box.querySelectorAll('[data-c]').forEach(b => onPress(b, () => { color = +b.dataset.c; mark(); }));
-      this.box.querySelectorAll('[data-w]').forEach(b => onPress(b, () => { width = +b.dataset.w; mark(); }));
-      onPress($('dUndo'), () => { flushInk(); if (list.pop()) { send({ type: 'draw', op: 'undo' }); redraw(); } });
-      onPress($('dClear'), () => { flushInk(); list.length = 0; send({ type: 'draw', op: 'clear' }); redraw(); });
+      this.ro?.disconnect(); this.ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null;
+      this.ro?.observe(this.box.querySelector('.paper'));
       // Se pinta al instante en el móvil; a la tele van los puntos nuevos de cada fotograma.
-      let id = null, rect = null, fresh = [], more = false, queued = 0;
-      const flushInk = () => { cancelAnimationFrame(queued); queued = 0; if (!fresh.length) return; for (let i = 0; i < fresh.length; i += 400) { send({ type: 'draw', c: color, w: width, more, pts: fresh.slice(i, i + 400) }); more = true; } fresh = []; };
+      let id = null, rect = null, fresh = [], more = false, clearSure = false, clearTimer = 0;
+      const flushInk = () => { cancelAnimationFrame(this.raf); this.raf = 0; if (!fresh.length) return; for (let i = 0; i < fresh.length; i += 400) { send({ type: 'draw', c: color, w: width, more, pts: fresh.slice(i, i + 400) }); more = true; } fresh = []; };
+      const endStroke = () => { if (id !== null) { flushInk(); id = null; fresh = []; more = false; } };
+      this.cancelStroke = () => { cancelAnimationFrame(this.raf); this.raf = 0; id = null; fresh = []; more = false; };
+      if (this._onBlur) removeEventListener('blur', this._onBlur);
+      if (this._onVis) document.removeEventListener('visibilitychange', this._onVis);
+      this._onBlur = () => endStroke(); this._onVis = () => { if (document.hidden) endStroke(); };
+      addEventListener('blur', this._onBlur); document.addEventListener('visibilitychange', this._onVis);
+      const mark = () => { this.box.querySelectorAll('[data-c]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.c === color)); this.box.querySelectorAll('[data-w]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.w === width)); }; mark();
+      this.box.querySelectorAll('[data-c]').forEach(b => onPress(b, () => { endStroke(); color = +b.dataset.c; mark(); }));
+      this.box.querySelectorAll('[data-w]').forEach(b => onPress(b, () => { endStroke(); width = +b.dataset.w; mark(); }));
+      onPress($('dUndo'), () => { endStroke(); if (list.pop()) { send({ type: 'draw', op: 'undo' }); redraw(); } });
+      onPress($('dClear'), () => {
+        const b = $('dClear'); if (!b || !list.length) return;
+        if (!clearSure) {
+          clearSure = true; b.textContent = '¿Seguro?'; buzz(12);
+          clearTimeout(clearTimer);
+          clearTimer = setTimeout(() => { clearSure = false; if (b.isConnected) b.textContent = 'Borrar'; }, 2500);
+          return;
+        }
+        clearSure = false; clearTimeout(clearTimer); b.textContent = 'Borrar';
+        endStroke(); list.length = 0; send({ type: 'draw', op: 'clear' }); redraw();
+      });
       const add = e => {
-        const px = Math.round(clamp((e.clientX - rect.left) / rect.width * 1000, 0, 1000)), py = Math.round(clamp((e.clientY - rect.top) / rect.height * 1000, 0, 1000)), cur = list.at(-1), n = cur.length;
+        const cur = list.at(-1);
+        if (!cur || !rect || !rect.width || !rect.height) return;
+        const px = Math.round(clamp((e.clientX - rect.left) / rect.width * 1000, 0, 1000)), py = Math.round(clamp((e.clientY - rect.top) / rect.height * 1000, 0, 1000)), n = cur.length;
         if (n > 2 && Math.hypot(cur[n - 2] - px, cur[n - 1] - py) < 3) return;
         inkLine(x, color, width, [px, py], n > 2 ? cur.slice(-2) : null); cur.push(px, py); fresh.push(px, py);
-        if (!queued) queued = requestAnimationFrame(flushInk);
+        if (!this.raf) this.raf = requestAnimationFrame(flushInk);
       };
-      c.onpointerdown = e => { if (id !== null) return; id = e.pointerId; $('dSwap')?.remove(); c.setPointerCapture(id); rect = c.getBoundingClientRect(); list.push([color, width]); more = false; add(e); };
-      c.onpointermove = e => { if (e.pointerId !== id) return; const all = e.getCoalescedEvents?.(); (all?.length ? all : [e]).forEach(add); };
-      c.onpointerup = c.onpointercancel = e => { if (e.pointerId !== id) return; id = null; flushInk(); };
+      c.onpointerdown = e => { if (window.gamePaused || id !== null || swapping) return; id = e.pointerId; $('dSwap')?.remove(); try { c.setPointerCapture(id); } catch {} rect = c.getBoundingClientRect(); list.push([color, width]); more = false; add(e); };
+      c.onpointermove = e => { if (window.gamePaused || e.pointerId !== id) return; const all = e.getCoalescedEvents?.(); (all?.length ? all : [e]).forEach(add); };
+      c.onpointerup = c.onpointercancel = c.onlostpointercapture = e => { if (e.pointerId !== id) return; id = null; if (!window.gamePaused) flushInk(); };
     },
   },
 };
 
 // ---------- Utilidades de los mandos ----------
-let padTimers = [];
-const padTimer = t => { padTimers.push(t); return t; };
+const padTimers = new Set();
+const padTimer = t => { padTimers.add(t); return t; };
+const padAt = (at, fn) => {
+  const stop = atServerTime(at, () => { padTimers.delete(stop); fn(); });
+  padTimers.add(stop); return stop;
+};
+const padAfter = (ms, fn) => {
+  const stop = afterGameMs(ms, () => { padTimers.delete(stop); fn(); });
+  padTimers.add(stop); return stop;
+};
+const cancelPadTimer = t => { if (!t) return; padTimers.delete(t); if (typeof t === 'function') t(); else clearTimeout(t); };
+function clearPadTimers() { for (const t of [...padTimers]) cancelPadTimer(t); padTimers.clear(); }
 const buzz = p => navigator.vibrate?.(p);
 function runBar(el, until, total) {
   if (!el) return;
   const left = until - Clock.now(); el.getAnimations().forEach(a => a.cancel());
-  if (left > 0) el.animate([{ transform: `scaleX(${clamp(left / Math.max(1, total))})` }, { transform: 'scaleX(0)' }], { duration: left, fill: 'forwards' }); else el.style.transform = 'scaleX(0)';
+  if (left > 0) {
+    const a = el.animate([{ transform: `scaleX(${clamp(left / Math.max(1, total))})` }, { transform: 'scaleX(0)' }], { duration: left, fill: 'forwards' });
+    if (window.gamePaused) { a._p = true; a.pause(); }
+  } else el.style.transform = 'scaleX(0)';
 }
 // Responde al contacto, sin esperar a que se levante el dedo como hace `click`.
-function onPress(el, fn) { el.addEventListener('pointerdown', e => { e.preventDefault(); fn(); }); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } }); }
+function onPress(el, fn) {
+  el.addEventListener('pointerdown', e => { if (window.gamePaused || e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return; e.preventDefault(); fn(); });
+  el.addEventListener('keydown', e => { if (window.gamePaused) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } });
+}
 
 // ---------- Dibujos ----------
+let lastIcon = null, iconSize = '';
 function drawIcon(draw) {
-  const c = $('icon'), r = c.getBoundingClientRect(), d = Math.min(3, devicePixelRatio || 1);
-  c.width = r.width * d; c.height = r.height * d;
-  const x = c.getContext('2d'), s = Math.min(c.width, c.height);
-  x.translate((c.width - s) / 2, (c.height - s) / 2); draw(x, s);
+  lastIcon = draw;
+  const c = $('icon'); if (!c || !draw) return;
+  const r = c.getBoundingClientRect(), d = Math.min(window.LOW_POWER ? 1.25 : 2, devicePixelRatio || 1);
+  const w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (!w || !h) { c.width = c.height = 0; iconSize = ''; return; }
+  iconSize = `${w}x${h}`;
+  c.width = w; c.height = h;
+  const x = c.getContext('2d'), s = Math.min(w, h);
+  x.translate((w - s) / 2, (h - s) / 2); draw(x, s);
 }
+function redrawIcon() {
+  if (!lastIcon || typeof pad === 'undefined' || !pad || pad.panel) return;
+  const c = $('icon'); if (!c) return;
+  const r = c.getBoundingClientRect(), d = Math.min(window.LOW_POWER ? 1.25 : 2, devicePixelRatio || 1);
+  const w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (w && h && `${w}x${h}` !== iconSize) drawIcon(lastIcon);
+}
+addEventListener('resize', redrawIcon);
+addEventListener('orientationchange', () => setTimeout(redrawIcon, 120));
+if (typeof ResizeObserver !== 'undefined' && $('icon')) new ResizeObserver(redrawIcon).observe($('icon'));
 function drawExtinguisher(x, s) {
   x.scale(s / 100, s / 100); x.lineCap = x.lineJoin = 'round';
   x.strokeStyle = '#1b1420'; x.lineWidth = 5; x.beginPath(); x.moveTo(54, 21); x.bezierCurveTo(84, 18, 84, 42, 80, 58); x.stroke();

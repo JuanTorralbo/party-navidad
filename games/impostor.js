@@ -28,20 +28,22 @@ const meta = {
 
 function create(room, io, opts = {}) {
   const ROUNDS = opts.rounds || 3, CLUE_MS = (opts.time || 25) * 1000, teams = byTeams(room, opts);
-  const m = createMatch(io), packs = PACKS[opts?.choice] ? [opts.choice] : Object.keys(PACKS);
+  const m = createMatch(io), packs = Object.hasOwn(PACKS, opts?.choice) ? [opts.choice] : Object.keys(PACKS);
   const people = new Map(shuffle(roster(room)).map(p => [p.id, { ...p, points: 0, gained: 0, spy: 0, caughtSpies: 0, fooled: 0 }]));
   const list = () => [...people.values()];
   // Quien pasa una ronda entera sin tocar el móvil deja de frenar a los demás hasta que lo toque.
   const here = p => p.bot || (!asleep.has(p.id) && !!room.players.get(p.id)?.connected);
+  const connected = id => { const o = people.get(id); return !!o && (o.bot || !!room.players.get(id)?.connected); };
   const used = (room.usedSecrets ||= new Set());
-  let round = -1, pack = '', word = null, spies = new Set(), order = [], turn = 0, awake = new Set(), asleep = new Set(), laps = 1, clues = [], seen = new Set(), votes = new Map(), until = 0, timer = null, result = null, finals = new Map();
+  let round = -1, pack = '', word = null, spies = new Set(), order = [], turn = 0, awake = new Set(), asleep = new Set(), laps = 1, clues = [], seen = new Set(), votes = new Map(), until = 0, timer = null, result = null, finals = new Map(), botTimers = [];
+  const clearBots = () => { botTimers.forEach(t => m.cancel(t)); botTimers = []; };
 
   const tallies = () => { const n = new Map(); for (const v of votes.values()) v.forEach(id => n.set(id, (n.get(id) || 0) + 1)); return n; };
   const hostState = () => {
     const s = { id: meta.id, startAt: m.startAt, phase: m.phase, round, total: ROUNDS, until, category: pack && PACKS[pack].name, spies: spies.size,
       people: list().map(({ id, name, look, color, team, points, gained }) => ({ id, name, look, color, team, points, gained })), clues, seen: [...seen], voted: [...votes.keys()], turn: m.phase === 'clues' ? order[turn] : null };
     // Quién es y la palabra solo viajan a la tele cuando toca enseñarlos.
-    if (['reveal', 'last', 'score'].includes(m.phase)) Object.assign(s, { caught: result.caught, out: result.out, tallies: [...tallies()], waiting: [...result.caught].filter(id => !finals.has(id)) });
+    if (['reveal', 'last', 'score'].includes(m.phase)) Object.assign(s, { caught: result.caught, out: result.out, tallies: [...tallies()], waiting: [...result.caught].filter(id => people.has(id) && !finals.has(id)) });
     if (m.phase === 'score') Object.assign(s, { word: word.word, spyIds: [...spies], finals: [...finals].map(([id, f]) => ({ id, ...f })) });
     return s;
   };
@@ -54,7 +56,7 @@ function create(room, io, opts = {}) {
     return s;
   };
   const sync = () => { io.toHost('game:state', hostState()); for (const p of list()) io.toPlayer(p.id, 'game:event', forPlayer(p)); };
-  const enter = (phase, ms, next) => { m.cancel(timer); m.phase = phase; until = now() + ms; timer = m.after(ms, next); sync(); };
+  const enter = (phase, ms, next) => { clearBots(); m.cancel(timer); m.phase = phase; until = now() + ms; timer = m.after(ms, next); sync(); };
 
   io.toHost('game:start', hostState());
   io.toPlayers('game:start', { id: meta.id, startAt: m.startAt, instructions: meta.instructions });
@@ -74,7 +76,7 @@ function create(room, io, opts = {}) {
     for (const p of list()) p.gained = 0;
     laps = list().length <= 5 ? 2 : 1;
     const lap = shuffle(list().map(p => p.id));
-    if (spies.has(lap[0])) lap.push(lap.shift()); // que no empiece el impostor, que no tendría nada a lo que agarrarse
+    while (spies.size < lap.length && spies.has(lap[0])) lap.push(lap.shift()); // que no empiece el impostor, que no tendría nada a lo que agarrarse
     order = Array.from({ length: laps }, () => lap).flat();
     enter('secret', LOOK_MS, () => speak());
     checkSeen();
@@ -95,7 +97,7 @@ function create(room, io, opts = {}) {
     if (turn >= order.length) return startVote();
     const p = people.get(order[turn]);
     enter('clues', here(p) ? CLUE_MS : 3000, () => clue(p, ''));
-    if (p.bot) m.after(1800 + Math.random() * 2200, () => order[turn] === p.id && clue(p, botClue(p)));
+    if (p.bot) botTimers.push(m.after(1800 + Math.random() * 2200, () => order[turn] === p.id && clue(p, botClue(p))));
   }
   function clue(p, text) {
     if (m.phase !== 'clues' || !p || order[turn] !== p.id) return;
@@ -113,16 +115,23 @@ function create(room, io, opts = {}) {
 
   function botVote(p) {
     if (m.phase !== 'vote' || votes.has(p.id) || !people.has(p.id)) return;
-    const others = list().filter(o => o !== p).map(o => o.id), hunch = others.filter(id => spies.has(id));
-    vote(p, shuffle([...(Math.random() < 0.45 ? hunch : []), ...shuffle(others)].filter((id, i, all) => all.indexOf(id) === i).slice(0, spies.size)));
+    const others = list().filter(o => o !== p).map(o => o.id);
+    if (spies.has(p.id)) {
+      const nonSpies = others.filter(id => !spies.has(id));
+      return vote(p, shuffle(nonSpies.length >= spies.size ? nonSpies : others).slice(0, spies.size));
+    }
+    const weak = others.filter(id => clues.some(c => c.id === id && (!c.text || c.text === 'eso mismo')));
+    const hunch = others.filter(id => spies.has(id));
+    const picks = [...(Math.random() < 0.65 ? weak : []), ...(Math.random() < 0.45 ? hunch : []), ...shuffle(others)];
+    vote(p, shuffle(picks.filter((id, i, all) => all.indexOf(id) === i).slice(0, spies.size)));
   }
   function startVote() {
     enter('vote', voteTime(list().length), reveal);
-    for (const p of list()) if (p.bot) m.after(2500 + Math.random() * 6500, () => botVote(p));
+    for (const p of list()) if (p.bot) botTimers.push(m.after(2500 + Math.random() * 6500, () => botVote(p)));
   }
   function vote(p, ids) {
     if (m.phase !== 'vote' || !Array.isArray(ids)) return;
-    const ok = [...new Set(ids)].filter(id => id !== p.id && people.has(id)).slice(0, spies.size);
+    const ok = [...new Set(ids.slice(0, 16))].filter(id => id !== p.id && people.has(id)).slice(0, spies.size);
     if (ok.length) votes.set(p.id, ok); else votes.delete(p.id);
     io.toHost('game:state', hostState());
     checkVotes();
@@ -131,7 +140,7 @@ function create(room, io, opts = {}) {
   function checkVotes() {
     const need = Math.min(spies.size, list().length - 1);
     const humansLeft = list().some(p => !p.bot && (votes.get(p.id)?.length || 0) < need && here(p));
-    if (!humansLeft) for (const p of list()) if (p.bot && !votes.has(p.id)) m.after(250 + Math.random() * 450, () => botVote(p));
+    if (!humansLeft) for (const p of list()) if (p.bot && !votes.has(p.id)) botTimers.push(m.after(250 + Math.random() * 450, () => botVote(p)));
     const missing = list().some(p => (votes.get(p.id)?.length || 0) < need && here(p));
     if (!missing && until - now() > 3000) { m.cancel(timer); until = now() + 3000; timer = m.after(3000, reveal); sync(); }
   }
@@ -145,13 +154,13 @@ function create(room, io, opts = {}) {
   }
   function last() {
     enter('last', LAST_MS, score);
-    for (const id of result.caught) if (people.get(id)?.bot) m.after(3000 + Math.random() * 3000, () => finalWord(people.get(id), Math.random() < 0.3 ? word.word : pick(PACKS[pack].words).word));
+    for (const id of result.caught) if (people.get(id)?.bot) botTimers.push(m.after(3000 + Math.random() * 3000, () => finalWord(people.get(id), Math.random() < 0.3 ? word.word : pick(PACKS[pack].words).word)));
   }
   function finalWord(p, text) {
     const said = String(text || '').trim().slice(0, 30);
     if (m.phase !== 'last' || !p || !said || !result.caught.includes(p.id) || finals.has(p.id)) return;
     finals.set(p.id, { text: said, ok: check(said, [word.word]) === 'yes' });
-    if (result.caught.every(id => finals.has(id) || !people.has(id))) score(); else sync();
+    if (result.caught.every(id => finals.has(id) || !connected(id))) score(); else sync();
   }
   function score() {
     asleep = new Set(list().filter(p => !p.bot && !awake.has(p.id)).map(p => p.id)); awake = new Set();
@@ -168,10 +177,11 @@ function create(room, io, opts = {}) {
     enter('score', SCORE_MS, next);
   }
 
-  function end() {
+  function end(winOverride) {
+    clearBots();
     const fox = list().filter(p => p.fooled).sort((a, b) => b.fooled - a.fooled)[0], nose = list().sort((a, b) => b.caughtSpies - a.caughtSpies)[0];
     m.phase = 'done';
-    m.finish(undefined, { teams, people, scoreOf: p => p.points, host: hostState(), note: fox ? `${fox.name}, que engañó a todos` : nose?.caughtSpies ? `${nose.name}, con ${plural(nose.caughtSpies, 'impostor descubierto', 'impostores descubiertos')}` : '', noteFor: id => `${people.get(id).points} puntos` });
+    m.finish(winOverride, { teams, people, scoreOf: p => p.points, host: hostState(), note: fox ? `${fox.name}, que engañó a todos` : nose?.caughtSpies ? `${nose.name}, con ${plural(nose.caughtSpies, 'impostor descubierto', 'impostores descubiertos')}` : '', noteFor: id => `${people.get(id).points} puntos` });
   }
 
   return {
@@ -185,18 +195,46 @@ function create(room, io, opts = {}) {
       else if (data.type === 'final') finalWord(p, data.text);
     },
     hostState,
-    playerState: id => (people.has(id) && !['finished', 'done'].includes(m.phase) ? { id: meta.id, startAt: m.startAt, instructions: meta.instructions, current: round >= 0 ? forPlayer(people.get(id)) : null } : null),
-    offline() { checkSeen(); if (m.phase === 'vote') checkVotes(); },
+    playerState(id) {
+      if (!people.has(id) || ['finished', 'done'].includes(m.phase)) return null;
+      if (m.phase === 'clues' && order[turn] === id && until - now() <= 3200) {
+        const p = people.get(id);
+        if (p && !p._rearmedClue) {
+          p._rearmedClue = true;
+          m.cancel(timer); until = now() + CLUE_MS;
+          timer = m.after(CLUE_MS, () => clue(p, '')); sync();
+        }
+      }
+      return { id: meta.id, startAt: m.startAt, instructions: meta.instructions, current: round >= 0 ? forPlayer(people.get(id)) : null };
+    },
+    offline(id) {
+      checkSeen();
+      if (m.phase === 'clues' && order[turn] === id && until - now() > 3000) {
+        m.cancel(timer); const p = people.get(id); until = now() + 3000;
+        timer = m.after(3000, () => clue(p, '')); sync();
+      }
+      if (m.phase === 'vote') checkVotes();
+      if (m.phase === 'last' && result.caught.every(i => finals.has(i) || !connected(i))) score();
+    },
     leave(id) {
       const p = people.get(id);
       if (!p || ['finished', 'done'].includes(m.phase)) return;
       const speaking = m.phase === 'clues' && order[turn] === id;
-      people.delete(id); votes.delete(id); for (const [k, v] of votes) votes.set(k, v.filter(x => x !== id));
-      if (people.size < 3) return end();
+      people.delete(id); votes.delete(id);
+      const wasSpy = spies.delete(id), cap = Math.max(1, spies.size);
+      for (const [k, v] of votes) {
+        const trimmed = v.filter(x => x !== id).slice(0, cap);
+        if (trimmed.length) votes.set(k, trimmed); else votes.delete(k);
+      }
+      const teamEmpty = teams && [0, 1].some(t => !list().some(o => o.team === t));
+      if (people.size < 3 || teamEmpty) {
+        if (round < 0 || m.phase === 'countdown') { clearBots(); m.stop(); io.end(null); return; }
+        return end(teamEmpty ? (list()[0]?.team ?? null) : undefined);
+      }
       if (round < 0) return io.toHost('game:state', hostState());
       // Sin impostor no hay ronda: se pasa a la siguiente.
-      if (spies.has(id)) { spies.delete(id); if (!spies.size && m.phase !== 'score') { m.cancel(timer); round--; return next(); } }
-      if (speaking) speak(); else { sync(); if (m.phase === 'secret') checkSeen(); if (m.phase === 'vote') checkVotes(); if (m.phase === 'last' && result.caught.every(i => finals.has(i) || !people.has(i))) score(); }
+      if (wasSpy && !spies.size && m.phase !== 'score') { clearBots(); m.cancel(timer); round--; return next(); }
+      if (speaking) speak(); else { sync(); if (m.phase === 'secret') checkSeen(); if (m.phase === 'vote') checkVotes(); if (m.phase === 'last' && result.caught.every(i => finals.has(i) || !connected(i))) score(); }
     },
     stop: m.stop,
   };

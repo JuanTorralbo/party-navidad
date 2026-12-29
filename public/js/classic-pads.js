@@ -3,19 +3,51 @@
 // ---------- BINGO ----------
 PADS.bingo = {
   panel: true, free: true,
-  start(d) { this.d = d; this.marks = new Set(d.marks); this.balls = [...d.balls]; this.stage = d.stage; this.won = false; this.sung = false; },
+  start(d) {
+    this.d = d; this.marks = new Set(d.marks); this.balls = [...d.balls]; this.stage = d.stage;
+    this.won = false; this.sung = false; this.note = ''; this.pausedUntil = d.pausedUntil || 0;
+    this.pending = null; this.revealTimer = 0; this.singTimer = 0; this.pauseTimer = 0; this.noteTimer = 0;
+  },
   mount(box) {
     this.box = box; box.className = 'p-bingo'; this.auto = localStorage.getItem('bingoAuto') === '1';
     box.innerHTML = `<div class="b-top"><div class="b-ball" id="bBall"></div><div class="b-past" id="bPast"></div></div><div class="b-card">${this.d.card.map((r, i) => `<div class="b-row" data-r="${i}">${r.map(n => `<button data-n="${n}">${n}</button>`).join('')}</div>`).join('')}</div><button class="b-sing" id="bSing"></button><button class="b-auto" id="bAuto"></button>`;
     box.querySelectorAll('[data-n]').forEach(b => onPress(b, () => this.tap(+b.dataset.n, b)));
     onPress($('bSing'), () => this.sing()); onPress($('bAuto'), () => { this.auto = !this.auto; localStorage.setItem('bingoAuto', this.auto ? '1' : '0'); buzz(10); this.balls.forEach(n => this.autoMark(n)); this.paint(); });
-    this.out = new Set(this.balls.filter((n, i) => i < this.balls.length - 1 || Clock.now() >= this.d.showAt)); this.ball(this.balls.at(-1)); if (this.auto) this.balls.forEach(n => this.autoMark(n)); this.paint();
+    const rolling = this.balls.length && Clock.now() < this.d.showAt;
+    const pending = rolling ? this.balls.at(-1) : null;
+    this.out = new Set(rolling ? this.balls.slice(0, -1) : this.balls);
+    this.ball(rolling ? this.balls.at(-2) : this.balls.at(-1));
+    if (this.auto) this.balls.forEach(n => this.autoMark(n));
+    if (pending !== null) this.reveal(pending, this.d.showAt);
+    if (this.pausedUntil > Clock.now()) this.waitPause(this.pausedUntil);
+    this.paint();
   },
-  stop() { this.box = null; },
+  stop() {
+    cancelPadTimer(this.revealTimer); cancelPadTimer(this.singTimer); cancelPadTimer(this.pauseTimer); cancelPadTimer(this.noteTimer);
+    this.revealTimer = this.singTimer = this.pauseTimer = this.noteTimer = 0; this.pending = null;
+    this.note = ''; this.pausedUntil = 0; this.box = null;
+  },
+  reveal(n, showAt) {
+    if (this.pending === n && this.revealTimer) return;
+    if (this.pending !== null && this.pending !== n && this.out) this.out.add(this.pending);
+    cancelPadTimer(this.revealTimer); this.pending = n;
+    this.revealTimer = padAt(showAt, () => {
+      this.revealTimer = 0; this.pending = null;
+      if (!this.box || this.out.has(n)) return;
+      this.out.add(n); this.ball(n);
+      if (this.has(n)) { buzz(20); if (this.auto) padAfter(1300, () => this.autoMark(n)); }
+      this.paint();
+    });
+  },
+  waitPause(until) {
+    this.pausedUntil = until || 0; cancelPadTimer(this.pauseTimer); this.pauseTimer = 0;
+    if (this.pausedUntil > Clock.now()) this.pauseTimer = padAt(this.pausedUntil + 20, () => { this.pauseTimer = 0; this.paint(); });
+  },
   ball(n) {
     if (!this.box) return; const el = $('bBall'), c = n ? ['#e5484d', '#f08a24', '#e0b012', '#3fae55', '#17a589', '#2d8fe0', '#5a68e6', '#a24ad8', '#dd4a9b'][Math.min(8, n / 10 | 0)] : '#33466e';
+    const shown = this.out ? this.balls.filter(q => this.out.has(q)) : this.balls;
     el.style.setProperty('--c', c); el.innerHTML = `<span>${n || '?'}</span>`; if (n) el.animate([{ transform: 'scale(.5) rotate(-40deg)' }, { transform: 'scale(1.12)' }, { transform: 'none' }], { duration: 320 });
-    $('bPast').innerHTML = `<small>${n ? `Bola ${this.balls.length}` : 'Ahora sale la primera'}</small><div>${this.balls.slice(0, -1).slice(-4).reverse().map(q => `<i>${q}</i>`).join('')}</div>`;
+    $('bPast').innerHTML = `<small>${n ? `Bola ${shown.length}` : 'Ahora sale la primera'}</small><div>${shown.slice(0, -1).slice(-4).reverse().map(q => `<i>${q}</i>`).join('')}</div>`;
   },
   tap(n, b) {
     if (this.marks.has(n)) return;
@@ -27,26 +59,32 @@ PADS.bingo = {
   autoMark(n) { if (this.auto && this.has(n) && !this.marks.has(n) && this.out?.has(n)) this.mark(n); },
   rows() { return this.d.card.filter(r => r.every(n => this.marks.has(n))).length; },
   sing() {
-    const p = this.d.prizes[this.stage]; if (!p || this.sung) return;
+    const p = this.d.prizes[this.stage]; if (!p || this.sung || Clock.now() < this.pausedUntil) return;
     if (this.rows() < p.rows) { buzz(60); $('bSing').animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 180 }); return; }
     this.sung = true; send({ type: 'claim' }); buzz([40, 30, 80]); pulse('#ffd166', 300); this.paint();
+    cancelPadTimer(this.singTimer); this.singTimer = padAfter(1600, () => { this.singTimer = 0; if (this.sung) { this.sung = false; this.paint(); } });
   },
   paint() {
-    if (!this.box) return; const p = this.d.prizes[this.stage], ready = p && this.rows() >= p.rows, old = new Set(this.balls.slice(0, -3));
+    if (!this.box) return; const p = this.d.prizes[this.stage], ready = p && this.rows() >= p.rows, paused = Clock.now() < this.pausedUntil;
+    const shown = this.out ? this.balls.filter(q => this.out.has(q)) : this.balls, old = new Set(shown.slice(0, -3));
     this.box.querySelectorAll('[data-n]').forEach(b => { const n = +b.dataset.n; b.classList.toggle('on', this.marks.has(n)); b.classList.toggle('miss', !this.marks.has(n) && old.has(n)); });
     this.box.querySelectorAll('.b-row').forEach((r, i) => r.classList.toggle('full', this.d.card[i].every(n => this.marks.has(n))));
     const s = $('bSing'), left = p ? this.d.card.map(r => r.filter(n => !this.marks.has(n)).length).sort((a, b) => a - b).slice(0, p.rows).reduce((a, b) => a + b, 0) : 0;
-    s.className = `b-sing ${ready && !this.sung ? 'ready' : ''}`; s.innerHTML = this.note ? this.note : !p ? '¡Se acabó!' : this.sung ? '¡Cantado!' : `<b>¡${p.name.toUpperCase()}!</b><small>${ready ? 'Cántala ya' : left === 1 ? 'Te falta 1 número' : `Te faltan ${left} números`}</small>`;
+    s.className = `b-sing ${ready && !this.sung && !paused ? 'ready' : ''}`; s.disabled = paused;
+    s.innerHTML = this.note ? this.note : !p ? '¡Se acabó!' : this.sung ? '¡Cantado!' : `<b>¡${p.name.toUpperCase()}!</b><small>${ready ? (paused ? 'Espera un momento…' : p.name === 'Bingo' ? 'Cántalo ya' : 'Cántala ya') : left === 1 ? 'Te falta 1 número' : `Te faltan ${left} números`}</small>`;
     $('bAuto').textContent = this.auto ? '🪄 Se tacha solo: sí' : '🪄 Se tacha solo: no'; $('bAuto').classList.toggle('on', this.auto);
   },
   event(e) {
     if (e.type === 'ball') {
-      this.balls.push(e.n);
-      padTimer(setTimeout(() => { if (!this.box) return; this.out.add(e.n); this.ball(e.n); if (this.has(e.n)) { buzz(20); if (this.auto) padTimer(setTimeout(() => this.autoMark(e.n), 1300)); } this.paint(); }, Math.max(0, e.showAt - Clock.now())));
+      if (!this.balls.includes(e.n)) this.balls.push(e.n);
+      this.d.showAt = e.showAt;
+      this.reveal(e.n, e.showAt);
     } else if (e.type === 'prize') {
-      this.stage = e.stage; this.sung = false; this.note = `<b>${e.mine ? `¡${e.name} tuya!` : `${e.name}`}</b><small>${e.mine ? `+${e.points} puntos` : `para ${esc(e.names.join(' y '))}`}</small>`.replace('Bingo tuya', 'Bingo tuyo');
+      cancelPadTimer(this.singTimer); this.singTimer = 0; cancelPadTimer(this.noteTimer);
+      this.stage = e.stage; this.sung = false; this.waitPause(e.pausedUntil || 0);
+      this.note = `<b>${e.mine ? `¡${e.name} tuya!` : `${e.name}`}</b><small>${e.mine ? `+${e.points} puntos` : `para ${esc(e.names.join(' y '))}`}</small>`.replace('Bingo tuya', 'Bingo tuyo');
       if (e.mine) { buzz([40, 40, 40, 40, 160]); pulse('#ffd166', 500); } else buzz(40);
-      this.paint(); padTimer(setTimeout(() => { this.note = ''; this.paint(); }, 3300));
+      this.paint(); this.noteTimer = padAfter(3300, () => { this.noteTimer = 0; this.note = ''; this.paint(); });
     }
   },
 };
@@ -55,54 +93,72 @@ PADS.bingo = {
 // La cruceta ocupa todo el móvil: cuenta hacia qué lado del centro está el dedo, al tocar y al deslizar.
 PADS.serpientes = {
   panel: true, free: true,
-  start(d) { this.points = d.points; this.until = 0; this.d = d; },
+  start(d) { this.points = d.points; this.until = 0; this.d = d; this.alive = d.alive !== false; this.dragId = null; },
   mount(box) {
-    this.box = box; box.className = 'p-snake'; box.style.setProperty('--c', runnerColor(me.color)); if (this.d.teams) box.classList.add('t' + me.team);
+    this.box = box; box.className = 'p-snake'; box.style.setProperty('--c', runnerColor(me.color)); if (this.d.teams) box.classList.add('t' + me.team); if (!this.alive) box.classList.add('dead');
     const arrow = d => `<svg viewBox="0 0 100 100" class="a${d}" data-d="${d}"><path d="M50 16 84 60H62v22H38V60H16Z"/></svg>`;
-    box.innerHTML = `<div class="s-top">${avatarImg(me)}<b id="sPts">${this.points}</b><small>puntos</small></div><div class="s-pad" id="sPad">${[0, 1, 2, 3].map(arrow).join('')}<i>${avatarImg(me)}</i></div><p id="sTxt">${Mini.on ? 'Busca tu color' : 'Mira la tele y busca tu color'}</p>`;
-    this.last = null; let id = null;
+    box.innerHTML = `<div class="s-top">${avatarImg(me)}<b id="sPts">${this.points}</b><small>puntos</small></div><div class="s-pad" id="sPad">${[0, 1, 2, 3].map(arrow).join('')}<i>${avatarImg(me)}</i></div><p id="sTxt">${!this.alive ? 'Reapareciendo…' : Mini.on ? 'Busca tu color' : 'Mira la tele y busca tu color'}</p>`;
+    this.last = null; this.dragId = null;
     const go = (e, down) => {
+      if (!this.alive || window.gamePaused) return;
       const r = $('sPad').getBoundingClientRect(), dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2, len = Math.hypot(dx, dy); if (len < r.width * 0.09) return;
       const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : dy > 0 ? 1 : 3;
       if (!down && (d === this.last || Math.abs(Math.abs(dx) - Math.abs(dy)) < len * 0.12)) return; // en la diagonal no cambia por un temblor
       this.last = d; send({ type: 'turn', d, t: Clock.now() }); buzz(8);
       box.querySelectorAll('svg').forEach(a => a.classList.toggle('on', +a.dataset.d === d));
     };
-    box.onpointerdown = e => { e.preventDefault(); id = e.pointerId; try { box.setPointerCapture(id); } catch {} go(e, true); };
-    box.onpointermove = e => { if (e.pointerId === id) go(e, false); };
-    box.onpointerup = box.onpointercancel = e => { if (e.pointerId === id) { id = null; box.querySelectorAll('svg').forEach(a => a.classList.remove('on')); } };
+    const drop = () => { this.dragId = null; box.querySelectorAll('svg').forEach(a => a.classList.remove('on')); };
+    this._onBlur = drop; this._onVis = () => { if (document.hidden) drop(); };
+    addEventListener('blur', this._onBlur); document.addEventListener('visibilitychange', this._onVis);
+    box.onpointerdown = e => { e.preventDefault(); if (window.gamePaused || this.dragId !== null || e.isPrimary === false) return; this.dragId = e.pointerId; try { box.setPointerCapture(this.dragId); } catch {} go(e, true); };
+    box.onpointermove = e => { if (window.gamePaused) return; if (e.pointerId === this.dragId) go(e, false); };
+    box.onpointerup = box.onpointercancel = box.onlostpointercapture = e => { if (e.pointerId === this.dragId) drop(); };
   },
+  onPause(on) { if (!on) return; this.dragId = null; this.box?.querySelectorAll('svg').forEach(a => a.classList.remove('on')); },
+  stop() { if (this._onBlur) removeEventListener('blur', this._onBlur); if (this._onVis) document.removeEventListener('visibilitychange', this._onVis); this._onBlur = this._onVis = null; this.dragId = null; this.box?.style.removeProperty('--c'); },
   say(text, cls = '') { if ($('sTxt')) { $('sTxt').textContent = text; $('sTxt').className = cls; } },
   event(e) {
     if ('points' in e) { this.points = e.points; if ($('sPts')) $('sPts').textContent = e.points; }
     if (e.type === 'eat') { buzz(e.k === 2 ? [20, 20, 60] : 12); if (e.k === 2) { pulse('#ffd166', 260); this.say('⭐ ¡Estrella! +30', 'good'); } }
     if (e.type === 'kill') { buzz([20, 30, 50]); pulse('#57e38d', 260); this.say(`${e.name} ha chocado contra ti: +20`, 'good'); }
-    if (e.type === 'dead') { this.last = null; buzz([120, 40, 120]); pulse('#ff4d5e', 320); this.box?.classList.add('dead'); this.say(e.by ? `¡Has chocado contra ${e.by}!` : '¡Te has chocado!', 'bad'); }
-    if (e.type === 'spawn') { this.last = null; this.box?.classList.remove('dead'); buzz(30); this.say('¡Vuelves a jugar!'); }
+    if (e.type === 'dead') { this.alive = false; this.last = null; buzz([120, 40, 120]); pulse('#ff4d5e', 320); this.box?.classList.add('dead'); this.box?.querySelectorAll('svg').forEach(a => a.classList.remove('on')); this.say(e.by ? `¡Has chocado contra ${e.by}!` : '¡Te has chocado!', 'bad'); }
+    if (e.type === 'spawn') { this.alive = true; this.last = null; this.box?.classList.remove('dead'); buzz(30); this.say('¡Vuelves a jugar!'); }
   },
 };
 
 // ---------- HUNDIR LA FLOTA ----------
 PADS.flota = {
   panel: true, free: true,
-  start(d) { this.d = d; this.aim = [...(d.aim || [])]; this.mates = d.mates || []; this.note = null; },
+  start(d) { this.d = d; this.aim = [...(d.aim || [])]; this.mates = d.mates || []; this.note = null; this.bar = 0; this.resTimer = 0; this.dragId = null; },
   mount(box) {
     this.box = box; box.className = 'p-fleet'; box.innerHTML = '<div class="b-head" id="fHead"></div><div class="time"><i id="fTime"></i></div><div class="f-sea"><canvas id="fSea"></canvas><div class="f-note" id="fNote"></div></div><div class="f-low"><canvas id="fHome"></canvas><button id="fMove" class="btn ghost big">🔀 Moverlo</button><button id="fFire" class="btn big"></button></div>';
-    const c = $('fSea'); let id = null;
-    const cell = e => { const r = c.getBoundingClientRect(), n = this.d.sea.n, x = clamp(Math.floor((e.clientX - r.left) / r.width * n), 0, n - 1), y = clamp(Math.floor((e.clientY - r.top) / r.height * n), 0, n - 1); return y * n + x; };
+    const c = $('fSea'); this.dragId = null;
+    const cell = e => { const r = c.getBoundingClientRect(); if (!r.width || !r.height) return -1; const n = this.d.sea.n, x = clamp(Math.floor((e.clientX - r.left) / r.width * n), 0, n - 1), y = clamp(Math.floor((e.clientY - r.top) / r.height * n), 0, n - 1); return y * n + x; };
     const set = (q, first) => {
-      if (!this.can(q)) { if (first) buzz(50); return; }
+      if (q < 0 || !this.can(q)) { if (first && q >= 0) buzz(50); return; }
       if (first) { if (this.aim.includes(q)) return; this.aim.push(q); while (this.aim.length > this.d.quota) this.aim.shift(); } else { if (this.aim.includes(q)) return; this.aim[this.aim.length - 1] = q; }
       buzz(8); send({ type: 'aim', cells: this.aim }); this.draw(); this.buttons();
     };
-    c.onpointerdown = e => { if (this.d.step !== 'aim' || this.d.locked) return; e.preventDefault(); id = e.pointerId; try { c.setPointerCapture(id); } catch {} set(cell(e), true); };
-    c.onpointermove = e => { if (e.pointerId === id && this.aim.length) set(cell(e), false); }; c.onpointerup = c.onpointercancel = () => { id = null; };
+    const drop = () => { this.dragId = null; };
+    this._onBlur = drop; this._onVis = () => { if (document.hidden) drop(); };
+    addEventListener('blur', this._onBlur); document.addEventListener('visibilitychange', this._onVis);
+    c.onpointerdown = e => { if (window.gamePaused || this.d.step !== 'aim' || this.d.locked || e.isPrimary === false) return; const r = c.getBoundingClientRect(); if (!r.width || !r.height) return; e.preventDefault(); this.dragId = e.pointerId; try { c.setPointerCapture(this.dragId); } catch {} set(cell(e), true); };
+    c.onpointermove = e => { if (window.gamePaused) return; if (e.pointerId === this.dragId && this.d.step === 'aim' && !this.d.locked && this.aim.length) { const r = c.getBoundingClientRect(); if (!r.width || !r.height) return; set(cell(e), false); } };
+    c.onpointerup = c.onpointercancel = c.onlostpointercapture = e => { if (e.pointerId === this.dragId) drop(); };
     onPress($('fFire'), () => { if (this.d.step === 'place' && !this.d.ready) { this.d.ready = true; send({ type: 'ready' }); buzz(20); } else if (this.d.step === 'aim' && this.aim.length && !this.d.locked) { this.d.locked = true; send({ type: 'fire' }); buzz([30, 20, 60]); pulse('#ff8a3d', 260); } this.render(); });
     onPress($('fMove'), () => { if (this.d.step === 'place' && !this.d.ready) { send({ type: 'move' }); buzz(12); } });
-    this.fit = () => { this.size(); this.draw(); }; addEventListener('resize', this.fit); this.size(); this.render();
+    this.fit = () => { this.size(); this.draw(); }; addEventListener('resize', this.fit);
+    if (window.ResizeObserver) { this.ro = new ResizeObserver(() => this.fit()); this.ro.observe(box.querySelector('.f-sea')); }
+    this.size(); this.render();
   },
-  stop() { if (this.fit) removeEventListener('resize', this.fit); this.fit = null; },
-  size() { const b = this.box.querySelector('.f-sea'), r = b.getBoundingClientRect(), s = Math.floor(Math.min(r.width, r.height)), k = Math.min(3, devicePixelRatio || 1); for (const [id, z] of [['fSea', s], ['fHome', 104]]) { const c = $(id); c.style.width = c.style.height = z + 'px'; c.width = c.height = Math.round(z * k); } },
+  onPause(on) { if (on) this.dragId = null; },
+  stop() { if (this._onBlur) removeEventListener('blur', this._onBlur); if (this._onVis) document.removeEventListener('visibilitychange', this._onVis); this._onBlur = this._onVis = null; this.dragId = null; cancelPadTimer(this.resTimer); this.resTimer = 0; if (this.fit) removeEventListener('resize', this.fit); this.fit = null; this.ro?.disconnect(); this.ro = null; },
+  size() {
+    if (!this.box) return;
+    const b = this.box.querySelector('.f-sea'); if (!b) return;
+    const r = b.getBoundingClientRect(), s = Math.floor(Math.min(r.width, r.height)), k = Math.min(window.LOW_POWER ? 1.25 : 2, devicePixelRatio || 1); if (s <= 0) return;
+    for (const [id, z] of [['fSea', s], ['fHome', 104]]) { const c = $(id); if (!c) continue; const w = Math.round(z * k); if (c.width !== w) { c.style.width = c.style.height = z + 'px'; c.width = c.height = w; } }
+  },
   own() { return this.d.sea.own.flatMap(s => s.cells); },
   can(q) { return !this.d.sea.shots.some(([c]) => c === q) && !this.own().includes(q); },
   name(c) { const n = this.d.sea.n; return 'ABCDEFGHIJKLMNOP'[c % n] + ((c / n | 0) + 1); },
@@ -110,7 +166,8 @@ PADS.flota = {
     if (!this.box) return; const d = this.d, solo = !d.teams;
     const [a, b] = d.step === 'place' ? [d.ready ? '¡Escondido!' : 'Aquí está tu barco', d.ready ? 'Espera a los demás' : 'Que nadie mire tu móvil'] : d.step === 'aim' ? [d.locked ? '¡Disparado!' : d.quota > 1 ? `Elige ${d.quota} casillas` : '¿Dónde disparas?', d.locked ? 'Mira la tele cuando estén todos' : solo ? 'Tu barco está en este mismo mar' : 'Mar del otro equipo'] : d.step === 'fire' ? ['¡Fuego!', 'Mira la tele'] : ['Hundir la flota', 'Mira la tele'];
     $('fHead').className = `b-head ${d.step === 'aim' && !d.locked ? 'mine' : ''}`; $('fHead').innerHTML = `<b>${a}</b><small>${d.round ? `Ronda ${d.round} · ` : ''}${b}${d.points ? ` · ${d.points} pts` : ''}</small>`;
-    if (d.until !== this.bar) { this.bar = d.until; runBar($('fTime'), d.until, Math.max(1, d.until - Clock.now())); }
+    if (d.step === 'fire') { this.bar = 0; const t = $('fTime'); if (t) { t.getAnimations().forEach(q => q.cancel()); t.style.transform = 'scaleX(0)'; } }
+    else if (d.until !== this.bar) { this.bar = d.until; runBar($('fTime'), d.until, Math.max(1, d.until - Clock.now())); }
     this.buttons(); this.draw();
   },
   buttons() {
@@ -134,16 +191,23 @@ PADS.flota = {
     if (d.home && d.step !== 'place') this.paintSea($('fHome'), d.home.n, { ships: d.home.ships.map(s => ({ ...s, color, dim: !s.mine && !s.sunk })), shots: d.home.shots.map(q => [q, d.home.ships.some(s => s.cells.includes(q))]) });
   },
   event(e) {
-    if (e.type === 'sync') { const step = this.d.step; this.d = e; this.aim = [...e.aim]; this.mates = e.mates; if (this.box) { if (e.step !== step && $('fNote')) $('fNote').className = 'f-note'; this.render(); if (e.step === 'aim' && step !== 'aim') buzz(20); } }
+    if (e.type === 'sync') {
+      cancelPadTimer(this.resTimer); this.resTimer = 0;
+      const step = this.d.step; this.d = e; this.aim = [...e.aim]; this.mates = e.mates;
+      if (this.box) { if (e.step !== step && $('fNote')) $('fNote').className = 'f-note'; this.render(); if (e.step === 'aim' && step !== 'aim') buzz(20); }
+    }
     if (e.type === 'mates') { this.mates = e.aims; this.draw(); }
     if (e.type === 'result') {
+      cancelPadTimer(this.resTimer);
       this.d.step = 'fire'; this.d.locked = true; this.render();
-      padTimer(setTimeout(() => {
+      this.resTimer = padAt(e.showAt, () => {
+        this.resTimer = 0; if (this.d.step !== 'fire') return;
         const n = $('fNote'); if (!n) return; this.d.points = e.points; this.render();
         const a = e.sinks ? '💥 ¡Hundido!' : e.hits ? `💥 ¡Tocado!${e.hits > 1 ? ` x${e.hits}` : ''}` : e.fired ? '🌊 Agua' : '⏱️ No has disparado', won = e.hits * 10 + e.sinks * 20;
-        n.innerHTML = `<b>${a}</b>${won ? `<span>+${won} puntos</span>` : ''}${e.lost ? `<small>${e.afloat ? 'A tu barco también le han dado' : '¡Te han hundido! Sigues disparando'}</small>` : ''}`; n.className = `f-note on ${e.hits ? 'good' : ''}`;
+        const hitMe = e.afloat ? (e.hits ? 'A tu barco también le han dado' : 'A tu barco le han dado') : '¡Te han hundido! Sigues disparando';
+        n.innerHTML = `<b>${a}</b>${won ? `<span>+${won} puntos</span>` : ''}${e.lost ? `<small>${hitMe}</small>` : ''}`; n.className = `f-note on ${e.hits ? 'good' : ''}`;
         if (e.hits) { buzz([30, 30, 90]); pulse('#ffd166', 300); } else if (e.lost) buzz([120, 40, 120]);
-      }, Math.max(0, e.showAt - Clock.now())));
+      });
     }
   },
 };
@@ -158,8 +222,9 @@ function putPadShip(x, cells, n, g, color, sunk) {
 // Un solo campo arriba del todo, que va pasando de categoría: así el teclado no tapa nada ni se cierra.
 PADS.stop = {
   panel: true, free: true,
-  start(d) { this.d = d; },
+  start(d) { this.d = d; this.openTimer = 0; this.shutTimer = 0; },
   mount(box) { this.box = box; box.className = 'p-stop'; this.key = ''; this.render(); },
+  stop() { cancelPadTimer(this.openTimer); cancelPadTimer(this.shutTimer); this.openTimer = this.shutTimer = 0; },
   render() {
     const d = this.d, key = d.step + d.round + '|' + d.cat; if (!this.box) return; if (key === this.key) return this.update(); this.key = key;
     ({ write: () => this.write(), review: () => this.review(), tally: () => this.tally(), table: () => this.table() }[d.step] || (() => this.msg('<h1>Stop</h1><p>Ahora sale la letra</p>')))();
@@ -168,48 +233,74 @@ PADS.stop = {
   update() { if (this.d.step !== 'review') return; if (this.d.until !== this.until) this.time(); this.list(); },
   time() { this.until = this.d.until; runBar($('tBar'), this.d.until, this.d.until - this.d.from); },
   write() {
-    const d = this.d; this.k = 0; this.mine = [...d.answers]; this.called = !!d.caller;
-    this.box.innerHTML = `<div class="t-top"><div class="t-let" id="tLet">?</div><div class="t-mid"><p id="tMsg">Letra ${d.round} de ${d.total}</p><div class="time"><i id="tBar"></i></div></div></div><div class="t-cats">${d.cats.map(([e], k) => `<button data-k="${k}" aria-label="${esc(d.cats[k][1])}">${e}<u></u></button>`).join('')}</div><form id="tForm"><label id="tLab" for="tIn"></label><div><input id="tIn" maxlength="24" autocomplete="off" autocorrect="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="next" disabled><button class="btn" aria-label="Siguiente">➜</button></div></form><button class="btn big t-stop" id="tStop" disabled>✋ ¡STOP!</button><div class="t-list" id="tAll"></div>`;
+    const d = this.d; this.mine = d.cats.map((_, k) => d.answers?.[k] || ''); this.k = Math.max(0, d.cats.findIndex((_, k) => !this.good(k))); this.called = !!d.caller;
+    this.box.innerHTML = `<div class="t-top"><div class="t-let" id="tLet">?</div><div class="t-mid"><p id="tMsg">Letra ${d.round} de ${d.total}</p><div class="time"><i id="tBar"></i></div></div></div><div class="t-cats">${d.cats.map(([e], k) => `<button data-k="${k}" aria-label="${esc(d.cats[k][1])}">${e}<u></u></button>`).join('')}</div><form id="tForm"><label id="tLab" for="tIn"></label><div><input id="tIn" maxlength="24" autocomplete="off" autocorrect="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="next" disabled><button type="button" class="btn" aria-label="Siguiente">➜</button></div></form><button class="btn big t-stop" id="tStop" disabled>✋ ¡STOP!</button><div class="t-list" id="tAll"></div>`;
+    $('tIn').value = this.mine[this.k] || '';
     const go = k => { this.k = k; const i = $('tIn'); i.value = this.mine[k]; this.show(); if (!i.disabled) i.focus(); };
     this.box.querySelectorAll('[data-k]').forEach(b => { b.onpointerdown = e => { e.preventDefault(); go(+b.dataset.k); }; });
-    $('tIn').oninput = () => { this.mine[this.k] = $('tIn').value; send({ type: 'write', k: this.k, text: $('tIn').value }); this.show(); };
-    $('tForm').onsubmit = e => { e.preventDefault(); const n = d.cats.length; let k = (this.k + 1) % n; for (let i = 0; i < n && this.good(k); i++) k = (k + 1) % n; if (this.done()) k = this.k; go(k); buzz(8); };
-    this.box.querySelector('#tForm .btn').onpointerdown = e => { e.preventDefault(); $('tForm').requestSubmit(); };
+    $('tIn').oninput = () => { if (window.gamePaused) return; this.mine[this.k] = $('tIn').value; send({ type: 'write', k: this.k, text: $('tIn').value }); this.show(); };
+    const advance = () => { if (window.gamePaused) return; const n = d.cats.length; let k = (this.k + 1) % n; for (let i = 0; i < n && this.good(k); i++) k = (k + 1) % n; if (this.done()) k = this.k; go(k); buzz(8); };
+    $('tForm').onsubmit = e => { e.preventDefault(); advance(); };
+    this.box.querySelector('#tForm .btn').onpointerdown = e => { e.preventDefault(); advance(); };
     onPress($('tStop'), () => { if ($('tStop').disabled || this.called) return; this.called = true; send({ type: 'stop' }); buzz([60, 30, 120]); $('tStop').disabled = true; });
-    const open = () => { if (!$('tIn')) return; $('tLet').textContent = d.letter; $('tLet').classList.add('on'); $('tIn').disabled = false; buzz([20, 30, 60]); runBar($('tBar'), this.until, this.until - d.from); this.show(); try { $('tIn').focus(); } catch {} };
-    this.until = d.until; const wait = d.from - Clock.now(); if (wait > 0) padTimer(setTimeout(open, wait)); else open(); this.shut(); this.show(); if (d.caller) this.hurry(d.caller, d.from, d.until);
+    const openAt = d.openAt ?? d.from;
+    const open = () => { this.openTimer = 0; if (!$('tIn')) return; $('tLet').textContent = d.letter; $('tLet').classList.add('on'); $('tIn').disabled = false; buzz([20, 30, 60]); runBar($('tBar'), this.until, this.until - openAt); this.show(); try { $('tIn').focus(); } catch {} };
+    this.until = d.until; cancelPadTimer(this.openTimer); this.openTimer = 0;
+    if (!d.caller && openAt > Clock.now()) this.openTimer = padAt(openAt, open); else open();
+    this.shut(); this.show(); if (d.caller) this.hurry(d.caller, d.stopFrom || d.from, d.until);
   },
-  shut() { clearTimeout(this.shutTimer); this.shutTimer = padTimer(setTimeout(() => { if ($('tIn')) { $('tIn').blur(); $('tIn').disabled = true; $('tStop').disabled = true; $('tMsg').textContent = '¡Tiempo!'; } }, Math.max(0, this.until - Clock.now()))); },
+  shut() { cancelPadTimer(this.shutTimer); this.shutTimer = padAt(this.until, () => { this.shutTimer = 0; if ($('tIn')) { $('tIn').blur(); $('tIn').disabled = true; $('tStop').disabled = true; $('tMsg').textContent = '¡Tiempo!'; } }); },
   good(k) { // la misma cuenta que hace el servidor: que empiece por la letra y no sea solo la letra
-    const p = String(this.mine[k] || '').normalize('NFD').replace(/n\u0303/gi, 'Ñ').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-ZÑ0-9 ]/g, '').trim(), q = p.replace(/^(EL|LA|LOS|LAS|UN|UNA) (?=\S)/, ''); return q.replace(/ /g, '').length > 1 && (q[0] === this.d.letter || p.replace(/[^A-ZÑ]/g, '')[0] === this.d.letter);
+    const p = String(this.mine[k] || '').normalize('NFD').replace(/n\u0303/gi, 'Ñ').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-ZÑ0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+    const a = p.replace(/^(EL|LA|LOS|LAS|UN|UNA) (?=\S)/, '').replace(/\s+/g, ''), b = p.replace(/[^A-ZÑ]/g, '');
+    return a.length > 1 && b.length > 1 && (a[0] === this.d.letter || b[0] === this.d.letter);
   },
   done() { return this.d.cats.every((_, k) => this.good(k)); },
   show() {
-    const d = this.d, on = Clock.now() >= d.from, L = on ? d.letter : '…', v = this.mine[this.k], bad = on && v.trim().length > 1 && !this.good(this.k);
+    const d = this.d, openAt = d.openAt ?? d.from, on = this.called || Clock.now() >= openAt, L = on ? d.letter : '…', v = this.mine[this.k] || '', bad = on && v.trim().length > 1 && !this.good(this.k);
     this.box.querySelectorAll('[data-k]').forEach(b => { const k = +b.dataset.k; b.className = `${k === this.k ? 'now' : ''} ${this.good(k) ? 'ok' : ''}`; });
     $('tLab').innerHTML = bad ? `<span>Tiene que empezar por ${L}</span>` : `${esc(d.cats[this.k][1])} con <b>${L}</b>`; $('tStop').disabled = this.called || !on || !this.done(); $('tAll').innerHTML = d.cats.map(([e, n], k) => `<span class="${this.good(k) ? 'ok' : ''}">${e} ${this.mine[k] ? esc(this.mine[k]) : n}</span>`).join('');
   },
   hurry(name, from, until) { this.called = true; this.until = until; const el = $('tMsg'); if (!el) return; el.innerHTML = `<b>✋ ¡STOP de ${esc(name)}!</b> Acaba ya`; $('tStop').disabled = true; runBar($('tBar'), until, until - from); buzz([80, 40, 80]); pulse('#ff8a3d', 400); this.shut(); },
   // Repaso y puntos: la misma categoría, las mismas respuestas en el mismo orden y las mismas marcas que en la tele.
   head() { const d = this.d, [e, n] = d.cats[d.cat]; return `<div class="b-head mine"><b>${e} ${esc(n)} con ${d.letter}</b><small id="tNote"></small></div>`; },
+  buildItems() {
+    const box = $('tItems'); if (!box) return;
+    box.innerHTML = this.d.items.map(o => `<button type="button" data-id="${o.id}"><small>${o.mine ? 'Tú' : esc(o.name)}</small><b>${o.text ? esc(o.text) : '—'}</b><em></em></button>`).join('');
+  },
   review() {
     document.activeElement?.blur(); this.want = new Map(); this.said = false;
     this.box.innerHTML = `${this.head()}<div class="time"><i id="tBar"></i></div><div class="t-items" id="tItems"></div><button class="btn big" id="tOk"></button>`;
-    this.time(); onPress($('tOk'), () => { if (this.said || this.d.ok) return; this.said = true; send({ type: 'ok', cat: this.d.cat }); buzz(12); this.list(); }); this.list();
+    this.buildItems();
+    $('tItems').onclick = e => {
+      if (window.gamePaused) return;
+      const b = e.target.closest('button[data-id]'); if (!b || b.disabled || this.d.step !== 'review') return;
+      const o = this.d.items.find(q => q.id === b.dataset.id); if (!o || o.mine || !o.text || o.state === 'wrong') return;
+      this.said = false;
+      const on = !(this.want?.get(o.id) ?? o.bad); this.want.set(o.id, on); send({ type: 'bad', id: o.id, cat: this.d.cat, on }); buzz(12); this.list();
+    };
+    this.time(); onPress($('tOk'), () => { const next = !(this.said || this.d.ok); this.said = next; send({ type: 'ok', cat: this.d.cat, on: next }); buzz(12); this.list(); }); this.list();
   },
   list() {
-    const d = this.d; if (!$('tItems')) return;
-    const done = d.step === 'tally', ready = this.said || d.ok, marked = o => this.want?.get(o.id) ?? o.bad;
+    const d = this.d, box = $('tItems'); if (!box) return;
+    const done = d.step === 'tally', ready = this.said || d.ok, marked = o => this.want?.get(o.id) ?? o.bad, ids = new Set(d.items.map(o => o.id));
     for (const o of d.items) if (this.want?.get(o.id) === o.bad) this.want.delete(o.id);
-    $('tItems').innerHTML = d.items.map(o => `<button data-id="${o.id}" class="${!done && marked(o) ? 'bad' : ''} ${o.mine ? 'mine' : ''} s-${o.state} ${done ? 'done' : ''}" ${done || o.mine || !o.text || o.state === 'wrong' || ready ? 'disabled' : ''}><small>${o.mine ? 'Tú' : esc(o.name)}</small><b>${o.text ? esc(o.text) : '—'}</b><em>${done ? (o.text ? `<i class="p${o.pts}">${o.pts ? '+' + o.pts : '0'}</i>` : '') : o.state === 'wrong' ? 'No es con esa letra' : o.votes ? `👎 ${o.votes} de ${o.need}` : ''}</em></button>`).join('');
+    box.querySelectorAll('button[data-id]').forEach(b => { if (!ids.has(b.dataset.id)) b.remove(); });
+    for (const o of d.items) {
+      const b = box.querySelector(`button[data-id="${o.id}"]`); if (!b) continue;
+      const cls = `${!done && marked(o) ? 'bad' : ''} ${o.mine ? 'mine' : ''} s-${o.state} ${done ? 'done' : ''}`;
+      if (b.className !== cls) b.className = cls;
+      b.disabled = !!(done || o.mine || !o.text || o.state === 'wrong' || ready);
+      const em = b.querySelector('em'), html = done ? (o.text ? `<i class="p${o.pts}">${o.pts ? '+' + o.pts : '0'}</i>` : '') : o.state === 'wrong' ? 'No es con esa letra' : o.votes ? `👎 ${o.votes} de ${o.need}` : '';
+      if (em && em.innerHTML !== html) em.innerHTML = html;
+    }
     if (done) return;
-    $('tItems').querySelectorAll('button').forEach(b => { b.onclick = () => { const o = d.items.find(q => q.id === b.dataset.id), on = !marked(o); this.want.set(o.id, on); send({ type: 'bad', id: o.id, cat: d.cat, on }); buzz(12); this.list(); }; });
     const any = d.items.some(o => o.text), n = d.items.filter(marked).length, ok = $('tOk'); $('tNote').textContent = any ? 'Toca las que no valgan' : 'Nadie ha puesto nada';
-    ok.hidden = !any; ok.disabled = !!ready; ok.textContent = ready ? `Listos ${Math.max(d.ready, 1)} de ${d.humans}` : n ? `✓ Tachar ${n} y seguir` : '✓ Todo bien, seguir';
+    ok.hidden = !any; ok.disabled = !!ready; ok.textContent = ready ? `Listos ${Math.max(d.ready, 1)} de ${Math.max(d.humans, d.ready, 1)}` : n ? `✓ Tachar ${n} y seguir` : '✓ Todo bien, seguir';
   },
   tally() {
     document.activeElement?.blur(); const o = this.d.items.find(q => q.mine) || {}, t = { unique: 'Solo la tienes tú', repeat: 'Está repetida', only: '¡Nadie más ha puesto nada!', bad: 'Te la han tachado', wrong: 'No empieza por esa letra', empty: 'La dejaste en blanco' }[o.state] || '';
-    this.box.innerHTML = `${this.head()}<div class="t-got ${o.pts ? 'good' : ''}"><b>${o.pts ? '+' + o.pts : '0'}</b><span>${t}</span></div><div class="t-items" id="tItems"></div>`; $('tNote').textContent = 'Puntos de esta categoría'; this.list(); buzz(o.pts ? [15, 25, 15] : 40);
+    this.box.innerHTML = `${this.head()}<div class="t-got ${o.pts ? 'good' : ''}"><b>${o.pts ? '+' + o.pts : '0'}</b><span>${t}</span></div><div class="t-items" id="tItems"></div>`; $('tNote').textContent = 'Puntos de esta categoría'; this.buildItems(); this.list(); buzz(o.pts ? [15, 25, 15] : 40);
   },
   table() {
     const d = this.d; document.activeElement?.blur();
@@ -217,6 +308,6 @@ PADS.stop = {
   },
   event(e) {
     if (e.type === 'sync') { this.d = e; this.render(); }
-    if (e.type === 'stop') { this.d.caller = e.name; this.d.from = e.from; this.d.until = e.until; if (this.d.step === 'write') this.hurry(e.name, e.from, e.until); }
+    if (e.type === 'stop') { const sf = e.stopFrom || e.from; this.d.caller = e.name; this.d.stopFrom = sf; this.d.until = e.until; if (this.d.step === 'write') this.hurry(e.name, sf, e.until); }
   },
 };

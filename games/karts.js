@@ -32,7 +32,7 @@ const meta = {
 function create(room, io, opts = {}) {
   const LAPS = opts.rounds || 3, CAP_MS = opts.time ? opts.time * 60000 : 60000 * LAPS + 30000, teams = byTeams(room, opts);
   const m = createMatch(io);
-  const trackId = TRACKS[opts.choice] ? opts.choice : pick(Object.keys(TRACKS));
+  const trackId = Object.hasOwn(TRACKS, opts.choice) ? opts.choice : pick(Object.keys(TRACKS));
   const T = buildTrack(trackId);
   const karts = shuffle(roster(room)).slice(0, 12).map((p, n) => ({
     ...p, n, ready: p.bot ? 'bot' : '', wheel: 0, brake: false, wheels: [], log: [], dirty: Infinity, heard: 0, item: '', itemAt: 0, useAt: 0,
@@ -47,8 +47,8 @@ function create(room, io, opts = {}) {
 
   // Parrilla de dos en dos, detrás de la línea.
   karts.forEach((p, n) => {
-    const s = -5 - Math.floor(n / 2) * 5.5 - (n % 2) * 2.4, q = T.point(s, n % 2 ? 2.6 : -2.6);
-    Object.assign(p, { x: q.x, z: q.z, h: q.h, d: q.h, i: q.i, prog: s, line: n % 2 ? 0.35 : -0.35 });
+    const s = -5 - Math.floor(n / 2) * 5.5 - (n % 2) * 2.4, lat = n % 2 ? 2.6 : -2.6, q = T.point(s, lat);
+    Object.assign(p, { x: q.x, z: q.z, h: q.h, d: q.h, i: q.i, s: ((s % T.L) + T.L) % T.L, lat, prog: s, line: n % 2 ? 0.35 : -0.35 });
   });
 
   const auto = p => p.bot || p.time > 0 || !p.ready || now() - p.heard > SILENT_MS;
@@ -66,7 +66,10 @@ function create(room, io, opts = {}) {
   const told = new Map();
   function report() {
     let any = false;
-    for (const p of racing()) { const d = hud(p), key = JSON.stringify(d); if (told.get(p.id) !== key) { told.set(p.id, key); any = true; tell(p, { type: 'hud', ...d }); } }
+    for (const p of racing()) {
+      const d = hud(p), key = `${d.place}|${d.of}|${d.lap}|${d.item}|${d.time}|${d.wrong ? 1 : 0}|${d.auto ? 1 : 0}`;
+      if (told.get(p.id) !== key) { told.set(p.id, key); any = true; tell(p, { type: 'hud', ...d }); }
+    }
     if (any) push2();
   }
   const r2 = v => Math.round(v * 100) / 100, r3 = v => Math.round(v * 1000) / 1000;
@@ -85,20 +88,30 @@ function create(room, io, opts = {}) {
   m.after(SETUP_MS, begin);
   if (karts.every(p => p.bot)) m.after(1500, begin);
   const wheels = m.every(66, () => { if (m.phase === 'setup') io.toHost('game:event', { type: 'wheels', w: karts.map(p => r2(p.wheel)) }); });
+  let readyTimer = null;
   function checkReady() {
     if (m.phase !== 'setup') return;
-    const humans = racing().filter(p => !p.bot), ok = humans.filter(p => p.ready).length;
-    if (ok === humans.length) return void m.after(1200, begin);
+    const humans = racing().filter(p => !p.bot && room.players.get(p.id)?.connected !== false);
+    const ok = humans.filter(p => p.ready).length;
+    if (!humans.length || ok === humans.length) {
+      if (!readyTimer) readyTimer = m.after(1200, () => {
+        readyTimer = null;
+        const cur = racing().filter(p => !p.bot && room.players.get(p.id)?.connected !== false);
+        if (!cur.length || cur.every(p => p.ready)) begin();
+      });
+      return;
+    }
+    if (readyTimer) { m.cancel(readyTimer); readyTimer = null; }
     if (!rest && ok * 2 >= humans.length) rest = m.after(REST_MS, begin);
   }
   function begin() {
     if (m.phase !== 'setup') return;
-    m.cancel(wheels);
+    m.cancel(wheels); m.cancel(readyTimer); readyTimer = null;
     m.phase = 'countdown'; m.startAt = now() + GO_MS; endAt = m.startAt + CAP_MS;
     io.toHost('game:start', hostState()); io.toPlayers('game:event', { type: 'go', startAt: m.startAt });
     m.after(GO_MS, () => {
       m.phase = 'playing'; simT = now(); karts.forEach(p => { p.lapAt = simT; p.stuckAt = simT; });
-      push(); m.every(8, run);
+      push(); m.every(16, run);
     });
   }
 
@@ -142,7 +155,9 @@ function create(room, io, opts = {}) {
     if (p.prog >= p.lap * T.L) {
       const lap = simT - p.lapAt; p.lapAt = simT; p.best = p.best ? Math.min(p.best, lap) : lap;
       if (p.lap >= LAPS) return cross(p);
-      p.lap++; io.toHost('game:event', { type: 'lap', n: p.n, lap: p.lap }); tell(p, { type: 'lap', lap: p.lap });
+      p.lap++;
+      const final = p.lap === LAPS;
+      io.toHost('game:event', { type: 'lap', n: p.n, lap: p.lap, final }); tell(p, { type: 'lap', lap: p.lap, final });
     }
   }
 
@@ -151,13 +166,14 @@ function create(room, io, opts = {}) {
   // momento y repite el camino con el giro ya puesto: un parón corto de la red no le saca de la pista.
   function wheelAt(p, t) {
     const w = p.wheels; let i = w.length - 1; while (i > 0 && w[i].t > t) i--;
-    const e = w[i]; if (!e) return { want: 0, brake: false };
+    const e = w[i]; if (!e || e.t > t) return { want: 0, brake: false };
     const late = t - e.t - QUIET_MS; // sin noticias, el volante se suelta poco a poco en vez de quedarse girado
     return late <= 0 ? { want: e.a, brake: e.b } : { want: e.a * Math.max(0, 1 - late / 300), brake: false };
   }
   const STATE = ['x', 'z', 'h', 'd', 'v', 'st', 'yaw', 'i', 's', 'lat', 'prog', 'off'], keep = p => STATE.map(k => p[k]);
   function replay(p) {
-    const from = p.dirty; p.dirty = Infinity; const { log } = p; let j = log.findIndex(e => e.t >= from); if (j < 1) j = 1; // el primero no tiene estado anterior
+    const from = p.dirty; p.dirty = Infinity; const { log } = p;
+    let j = log.findIndex(e => e.t >= from); if (j < 0) return; if (j === 0) j = 1; // el primero no tiene estado anterior
     if (j >= log.length || p.time) return;
     STATE.forEach((k, n) => { p[k] = log[j - 1].after[n]; });
     for (; j < log.length; j++) {
@@ -219,7 +235,12 @@ function create(room, io, opts = {}) {
     if (balls.some(b => b.dead)) balls = balls.filter(b => !b.dead);
     if (coals.some(c => c.dead || simT > c.at + 45000)) coals = coals.filter(c => !c.dead && simT <= c.at + 45000);
   }
-  function speed(p, ms) { const fresh = p.boost < simT; p.boost = simT + ms; p.v = Math.max(p.v, 20); if (fresh) { io.toHost('game:event', { type: 'boost', n: p.n }); tell(p, { type: 'boost' }); } }
+  function speed(p, ms) {
+    const fresh = p.boost < simT, prevV = p.v;
+    p.boost = simT + ms; p.v = Math.max(p.v, 20);
+    if (p.log.length && p.log[p.log.length - 1].after) { const last = p.log[p.log.length - 1]; last.dv += p.v - prevV; last.after = keep(p); }
+    if (fresh) { io.toHost('game:event', { type: 'boost', n: p.n }); tell(p, { type: 'boost' }); }
+  }
   // A quien va detrás le tocan objetos mejores.
   function draw(p) {
     const q = racing().length > 1 ? (p.place - 1) / (racing().length - 1) : 0.5, bag = { turbo: 2 + q * 3, nieve: q ? 2.5 : 0, carbon: 3 - q * 2.4, estrella: q > 0.45 ? q * 1.6 : 0 };
@@ -234,7 +255,7 @@ function create(room, io, opts = {}) {
     else if (it === 'estrella') { p.star = simT + ITEMS.estrella; }
     else if (it === 'carbon') { const x = p.x - Math.sin(p.h) * 2.9, z = p.z - Math.cos(p.h) * 2.9; coals.push({ n: ++serial, by: p.n, x, z, at: simT }); }
     else {
-      const ahead = racing().filter(o => o !== p && !o.time && o.prog > p.prog && o.prog - p.prog < 170).sort((a, b) => a.prog - b.prog)[0];
+      const ahead = racing().filter(o => o !== p && !o.time && (!teams || o.team !== p.team) && o.prog > p.prog && o.prog - p.prog < 170).sort((a, b) => a.prog - b.prog)[0];
       balls.push({ n: ++serial, by: p.n, to: ahead ? ahead.n : -1, s: p.prog + 2.5, lat: p.lat, x: p.x, z: p.z, h: p.h, until: simT + 5000 });
     }
     io.toHost('game:event', { type: 'use', n: p.n, item: it }); tell(p, { type: 'used', item: it }); report();
@@ -268,13 +289,13 @@ function create(room, io, opts = {}) {
     if (!left.length || humans && left.every(p => p.bot)) endAt = Math.min(endAt, simT + 2500);
   }
   const clock = ms => `${ms / 60000 | 0}:${String((ms / 1000 % 60).toFixed(1)).padStart(4, '0')}`;
-  function finish() {
+  function finish(winner = undefined) {
     if (m.phase === 'finished') return;
     push2.cancel();
     const order = rank(), n = order.length, win = order[0];
-    m.finish(undefined, {
-      teams, ptsOf: p => PRIZE[p.place - 1] || 1, people: new Map(order.map(p => [p.id, p])), host: { ...hostState(), plainNote: true }, scoreOf: p => (teams ? PRIZE[p.place - 1] || 1 : n - p.place + 1),
-      note: win.time ? `${win.name} gana en ${clock(win.time)}` : '',
+    m.finish(winner, {
+      teams, ptsOf: p => PRIZE[p.place - 1] || 1, people: new Map(order.map(p => [p.id, p])), host: { ...hostState(), phase: 'finished', plainNote: true }, scoreOf: p => (teams ? PRIZE[p.place - 1] || 1 : n - p.place + 1),
+      note: win?.time ? `${win.name} gana en ${clock(win.time)}` : '',
       noteFor: id => { const p = people.get(id); return `${p.time ? `Tiempo: ${clock(p.time)}` : `Vuelta ${p.lap} de ${LAPS}`}${p.best ? ` · Mejor vuelta: ${clock(p.best)}` : ''}${p.hits ? ` · ${plural(p.hits, 'golpe dado', 'golpes dados')}` : ''}`; },
     });
   }
@@ -286,23 +307,39 @@ function create(room, io, opts = {}) {
       if (data.type === 'w' && Number.isFinite(data.a)) {
         const t = now(), w = p.wheels, last = w.length ? w[w.length - 1].t : 0;
         p.heard = t; p.wheel = clamp(data.a, -1, 1); p.brake = !!data.b;
-        const at = Math.max(last + 0.01, Number.isFinite(data.t) ? clamp(data.t, t - ROLL_MS, t) : t);
-        w.push({ t: at, a: p.wheel, b: p.brake }); while (w.length > 2 && w[1].t < t - 1500) w.shift();
+        const at = Number.isFinite(data.t) ? clamp(data.t, t - ROLL_MS, t) : t;
+        if (w.length && at <= last) w[w.length - 1] = { t: last, a: p.wheel, b: p.brake };
+        else w.push({ t: at, a: p.wheel, b: p.brake });
+        while (w.length > 90 || (w.length > 2 && w[1].t < t - 1500)) w.shift();
         p.dirty = Math.min(p.dirty, at);
       }
       else if (data.type === 'item') { p.heard = now(); if (!auto(p)) use(p); }
       else if (data.type === 'ready' && ['giro', 'dedo'].includes(data.how)) { p.heard = now(); p.ready = data.how; push(); checkReady(); }
-      else if (data.type === 'unready' && m.phase === 'setup') { p.ready = ''; push(); }
+      else if (data.type === 'unready' && m.phase === 'setup') { p.ready = ''; if (readyTimer) { m.cancel(readyTimer); readyTimer = null; } push(); }
     },
     hostInput(data) { if (data.type === 'begin') begin(); }, // «Empezar ya»: sin esperar a quien falte
     hostState,
     playerState: id => (people.has(id) && !people.get(id).gone && m.phase !== 'finished' ? forPlayer(people.get(id)) : null),
+    offline() { checkReady(); },
     leave(id) {
       const p = people.get(id);
       if (!p || p.gone || m.phase === 'finished') return;
       p.gone = true;
-      if (racing().length < 2) return m.phase === 'playing' ? finish() : (m.stop(), io.end(null));
+      if (teams ? !racing().some(o => o.team === p.team) : racing().length < 2) return m.phase === 'playing' ? finish(teams ? 1 - p.team : null) : (push2.cancel(), m.stop(), io.end(null));
       rank(); push(); checkReady(); if (m.phase === 'playing') { report(); checkEnd(); }
+    },
+    pause(on) {
+      if (!on) return;
+      const t = now();
+      for (const p of karts) {
+        if (p.brake) {
+          p.brake = false;
+          if (p.wheels.length) {
+            const last = p.wheels[p.wheels.length - 1];
+            if (last.b) p.wheels.push({ t: Math.max(last.t + 0.01, t), a: p.wheel, b: false });
+          }
+        }
+      }
     },
     stop() { push2.cancel(); m.stop(); },
   };

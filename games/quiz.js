@@ -41,7 +41,7 @@ function choose(room, packId, ROUNDS) {
 function create(room, io, opts = {}) {
   const teams = byTeams(room, opts), ANSWER_MS = (opts.time || 14) * 1000, ANSWER_VF_MS = ANSWER_MS * 0.65;
   const m = createMatch(io);
-  const questions = choose(room, PACKS[opts?.choice] ? opts.choice : 'mezcla', opts.rounds || 8);
+  const questions = choose(room, Object.hasOwn(PACKS, opts?.choice) ? opts.choice : 'mezcla', opts.rounds || 8);
   const people = new Map(roster(room).map(p => [p.id, { ...p, points: 0, streak: 0, right: 0, answer: null, gained: 0, half: true, hide: [] }]));
   let round = -1, openAt = 0, closeAt = 0, revealTimer = null;
 
@@ -62,8 +62,9 @@ function create(room, io, opts = {}) {
   };
   const push = () => io.toHost('game:state', hostState());
 
+  const instr = opts.choice === 'vf' ? meta.instructions.filter(l => !l.includes('50:50')) : meta.instructions;
   io.toHost('game:start', hostState());
-  io.toPlayers('game:start', { id: meta.id, startAt: m.startAt, instructions: meta.instructions });
+  io.toPlayers('game:start', { id: meta.id, startAt: m.startAt, instructions: instr });
   m.after(m.startAt - now(), next);
 
   function next() {
@@ -74,7 +75,13 @@ function create(room, io, opts = {}) {
     closeAt = openAt + (q.vf ? ANSWER_VF_MS : ANSWER_MS);
     m.phase = 'question';
     push(); for (const p of list()) io.toPlayer(p.id, 'game:event', forPlayer(p));
-    for (const p of list()) if (p.bot) m.after(openAt - now() + 900 + Math.random() * 6000, () => answer(p, Math.random() < 0.55 ? q.correct : Math.random() * q.options.length | 0, now()));
+    const r = round, span = Math.max(1200, closeAt - openAt);
+    for (const p of list()) if (p.bot) m.after(openAt - now() + Math.min(span - 450, 700 + Math.random() * span * 0.65), () => {
+      if (m.phase === 'question' && round === r && people.has(p.id)) {
+        const rightProb = q.options.length === 2 ? 0.34 : 0.55; // misma precisión neta (~66%) en V/F y 4 opciones
+        answer(p, Math.random() < rightProb ? q.correct : Math.random() * q.options.length | 0, now());
+      }
+    });
     revealTimer = m.after(closeAt - now() + Math.max(60, ...list().map(p => graceOf(room.players.get(p.id)))), reveal);
   }
 
@@ -85,15 +92,16 @@ function create(room, io, opts = {}) {
     io.toHost('game:event', { type: 'answered', id: p.id });
     checkAll();
   }
-  function half(p) {
+  function half(p, at = now()) {
     const q = questions[round];
-    if (m.phase !== 'question' || !p.half || p.answer || q.options.length < 4 || now() < openAt - 50 || now() > closeAt) return;
+    if (m.phase !== 'question' || !p.half || p.answer || q.options.length < 4 || at < openAt - 250 || at > closeAt) return;
     p.half = false; p.hide = shuffle(q.options.map((_, i) => i).filter(i => i !== q.correct)).slice(0, 2);
     io.toPlayer(p.id, 'game:event', { type: 'half', hide: p.hide });
   }
   function checkAll() {
+    if (m.phase !== 'question' || now() < openAt - 30 || !list().some(p => p.answer)) return;
     const waiting = list().some(p => !p.answer && (p.missed || 0) < 2 && room.players.get(p.id)?.connected); // a quien lleva dos sin contestar no se le espera
-    if (m.phase === 'question' && !waiting) { m.cancel(revealTimer); revealTimer = m.after(500, reveal); }
+    if (!waiting) { m.cancel(revealTimer); revealTimer = m.after(Math.max(500, openAt - now() + 500), reveal); }
   }
 
   function reveal() {
@@ -126,17 +134,21 @@ function create(room, io, opts = {}) {
     input(id, data) {
       const p = people.get(id);
       if (p && data?.type === 'answer') answer(p, data.i, stampOf(room.players.get(id), data.t));
-      else if (p && data?.type === 'half') half(p);
+      else if (p && data?.type === 'half') half(p, data.t != null ? stampOf(room.players.get(id), data.t) : now());
     },
     hostState,
     playerState: id => people.has(id) && !['finished', 'done'].includes(m.phase)
-      ? { id: meta.id, startAt: m.startAt, instructions: meta.instructions, current: m.phase === 'question' && !people.get(id).answer ? forPlayer(people.get(id)) : null } : null,
+      ? { id: meta.id, startAt: m.startAt, instructions: instr, round, current: m.phase === 'question' && !people.get(id).answer ? forPlayer(people.get(id)) : null } : null,
     offline: checkAll,
     leave(id) {
       const p = people.get(id);
-      if (!p || m.phase === 'finished') return;
+      if (!p || m.phase === 'finished' || m.phase === 'done') return;
       people.delete(id);
-      if (teams ? !list().some(o => o.team === p.team) : people.size < 2) return m.finish(teams ? 1 - p.team : null, { teams, host: base(), people, scoreOf: p => p.points, noteFor: () => 'Los demás se han ido' });
+      if (teams ? [0, 1].some(t => !list().some(o => o.team === t)) : people.size < 2) {
+        if (round < 0 || m.phase === 'countdown') { m.stop(); io.end(null); return; }
+        return m.finish(teams ? 1 - p.team : null, { teams, sides: scores(), host: base(), people, scoreOf: p => p.points, noteFor: () => 'Los demás se han ido' });
+      }
+      push();
       checkAll();
     },
     stop: m.stop,

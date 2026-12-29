@@ -42,15 +42,29 @@ function open(dir) {
     if (e.code !== 'ENOENT') { console.error('No se pudo leer el ranking:', e.message); try { fs.renameSync(file, `${file}.${Date.now()}.roto`); } catch {} }
   }
   // Se escribe en otro archivo y se cambia de golpe: un apagón a medias no lo estropea.
-  function save() {
-    clearTimeout(timer); timer = null;
+  let saving = false, dirty = false;
+  function saveSync() {
+    clearTimeout(timer); timer = null; dirty = false;
     try {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(file + '.tmp', JSON.stringify({ people: Object.fromEntries(table) }, null, 1));
       fs.renameSync(file + '.tmp', file);
     } catch (e) { console.error('No se pudo guardar el ranking:', e.message); }
   }
-  const later = () => { timer ||= setTimeout(save, 200); };
+  async function saveAsync() {
+    timer = null;
+    if (saving) { dirty = true; return; }
+    saving = true; dirty = false;
+    const payload = JSON.stringify({ people: Object.fromEntries(table) }, null, 1);
+    try {
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.writeFile(file + '.tmp', payload);
+      await fs.promises.rename(file + '.tmp', file);
+    } catch (e) { console.error('No se pudo guardar el ranking:', e.message); }
+    saving = false;
+    if (dirty) saveAsync();
+  }
+  const later = () => { dirty = true; timer ||= setTimeout(saveAsync, 200); };
   return {
     add(list) {
       list.forEach(r => add(table, r));
@@ -60,7 +74,7 @@ function open(dir) {
     list: () => standings(table),
     remove(key) { if (table.delete(key)) later(); },
     clear() { table.clear(); later(); },
-    flush() { if (timer) save(); },
+    flush() { if (timer || dirty) saveSync(); },
   };
 }
 

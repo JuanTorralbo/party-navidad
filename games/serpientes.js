@@ -38,7 +38,7 @@ function create(room, io, opts = {}) {
   const friends = (a, b) => teams && a !== b && a.team === b.team;
   const scores = () => (teams ? teamTotals(list(), s => s.points) : null);
   const msOf = t => (endAt - t < FAST_LAST ? FAST_MS : STEP_MS);
-  const taken = () => { const o = new Map(); for (const s of list()) if (s.alive) for (const c of s.body) o.set(c, s); return o; };
+  const taken = () => { const o = new Map(); for (const s of list()) if (s.alive) for (const c of s.body) { const a = o.get(c); if (a) a.push(s); else o.set(c, [s]); } return o; };
 
   // ---------- Comida ----------
   function put(c, k) { if (food.has(c)) return; const f = { id: ++foodId, k }; food.set(c, f); news.add.push([f.id, c, k]); }
@@ -94,12 +94,12 @@ function create(room, io, opts = {}) {
       if (s.grow > 0) { s.grow--; s.clean = false; } else s.body.pop(); // la cola deja libre su casilla
     }
     const t = now(), solid = s => t >= s.ghostUntil, o = new Map(), heads = new Map(), dead = [];
-    for (const s of run) if (solid(s)) for (const c of s.body) o.set(c, s);
+    for (const s of run) if (solid(s)) for (const c of s.body) { const a = o.get(c); if (a) a.push(s); else o.set(c, [s]); }
     for (const s of run) if (solid(s)) heads.set(s.next, [...(heads.get(s.next) || []), s]);
     for (const s of run) {
       if (!solid(s)) continue;
-      const hit = o.get(s.next), face = heads.get(s.next).find(q => q !== s && !friends(q, s));
-      if (hit && !friends(hit, s)) dead.push([s, hit]); else if (face) dead.push([s, null]);
+      const cellOcc = o.get(s.next), hit = cellOcc?.find(q => q !== s && !friends(q, s)) || cellOcc?.find(q => q === s), face = heads.get(s.next).find(q => q !== s && !friends(q, s));
+      if (hit) dead.push([s, hit]); else if (face) dead.push([s, null]);
     }
     for (const [s, by] of dead) die(s, by);
     for (const s of run) if (s.alive) { s.body.unshift(s.next); if (eat(s, s.next)) s.clean = false; }
@@ -130,13 +130,24 @@ function create(room, io, opts = {}) {
   // ---------- Bots: van a por la comida más cercana sin meterse en líos (casi nunca) ----------
   const gap = (a, b) => { const dx = Math.abs(a % COLS - b % COLS), dy = Math.abs((a / COLS | 0) - (b / COLS | 0)); return Math.min(dx, COLS - dx) + Math.min(dy, ROWS - dy); };
   function think(s) {
-    if (Math.random() < 0.3) return;
-    const o = taken(), head = s.body[0]; let goal = null, near = 1e9;
+    const o = taken(), head = s.body[0];
+    const danger = d => o.get(move(head, d))?.some(q => !friends(q, s));
+    if (!danger(s.dir) && Math.random() < 0.28) return;
+    let goal = null, near = 1e9;
     for (const [c, f] of food) { const g = gap(head, c) - (f.k === STAR ? 12 : 0); if (g < near) { near = g; goal = c; } }
     let best = s.dir, top = -1e9;
     for (const d of [s.dir, (s.dir + 1) % 4, (s.dir + 3) % 4]) {
-      const c = move(head, d), hit = o.get(c); let v = -gap(c, goal ?? c) + (d === s.dir ? 0.4 : 0);
-      if (hit && !friends(hit, s)) v -= 1000; else for (let e = 0; e < 4; e++) { const q = o.get(move(c, e)); if (q && q !== s && !friends(q, s)) v -= 2.5; }
+      const c = move(head, d), hit = o.get(c)?.some(q => !friends(q, s)); let v = -gap(c, goal ?? c) + (d === s.dir ? 0.4 : 0);
+      if (hit) v -= 1000;
+      else {
+        let exits = 0;
+        for (let e = 0; e < 4; e++) {
+          const n2 = move(c, e);
+          if (o.get(n2)?.some(q => q !== s && !friends(q, s))) v -= 2.5;
+          else exits++;
+        }
+        if (exits === 0) v -= 40;
+      }
       if (v > top) { top = v; best = d; }
     }
     if (best !== s.dir) s.queue = [best];
@@ -156,11 +167,12 @@ function create(room, io, opts = {}) {
   for (const s of list()) io.toPlayer(s.id, 'game:start', forPlayer(s));
   m.after(m.startAt - now(), () => { m.phase = 'playing'; io.toHost('game:state', { phase: 'playing' }); tick(); });
 
-  function finish() {
+  function finish(winnerOverride) {
     const best = [...list()].sort((a, b) => b.points - a.points)[0], hunter = [...list()].sort((a, b) => b.kills - a.kills)[0];
-    m.finish(teams ? leader(scores()) : null, {
+    const winner = winnerOverride !== undefined ? winnerOverride : (teams ? leader(scores()) : null);
+    m.finish(winner, {
       free: !teams, host: { scores: scores() }, people: snakes, scoreOf: s => s.points,
-      note: best?.points ? `${best.name}, con ${best.points} puntos${hunter.kills > 1 ? ` · ${hunter.name} ha hecho chocar a ${hunter.kills}` : ''}` : '',
+      note: best?.points ? `${best.name}, con ${best.points} puntos${hunter?.kills > 1 ? ` · ${hunter.name} ha hecho chocar a ${hunter.kills}` : ''}` : '',
       noteFor: id => { const s = snakes.get(id); return `${s.points} puntos · ${plural(s.eaten, 'bocado', 'bocados')}${s.kills ? ` · ${plural(s.kills, 'choque provocado', 'choques provocados')}` : ''}`; },
     });
   }
@@ -172,7 +184,8 @@ function create(room, io, opts = {}) {
     leave(id) {
       const s = snakes.get(id); if (!s || m.phase === 'finished') return;
       snakes.delete(id); io.toHost('game:event', { type: 'gone', i: s.i });
-      if (snakes.size < 1) finish();
+      if (snakes.size < 2) return m.phase === 'playing' ? finish() : (m.stop(), io.end(null));
+      if (teams && [0, 1].some(t => !list().some(o => o.team === t))) return m.phase === 'playing' ? finish(list()[0]?.team ?? null) : (m.stop(), io.end(null));
     },
     stop() { m.stop(); },
     test: { snakes, food, move, cell, COLS, ROWS, late: turn, info: () => ({ step, stepAt, nextAt }) }, // para las pruebas

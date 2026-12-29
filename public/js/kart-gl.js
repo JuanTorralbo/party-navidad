@@ -109,7 +109,7 @@ const KGL = (() => {
 
   function create(canvas) {
     const g = canvas.getContext('webgl2', { alpha: false, antialias: true, powerPreference: 'high-performance' });
-    if (!g) return null;
+    if (!g || g.isContextLost()) return null;
     const program = (vs, fs) => {
       const P = g.createProgram();
       for (const [t, s] of [[g.VERTEX_SHADER, vs], [g.FRAGMENT_SHADER, fs]]) { const o = g.createShader(t); g.shaderSource(o, s); g.compileShader(o); if (!g.getShaderParameter(o, g.COMPILE_STATUS) && !g.isContextLost()) throw Error(g.getShaderInfoLog(o)); g.attachShader(P, o); }
@@ -156,6 +156,7 @@ const KGL = (() => {
         }
       }
     }
+    if (g.isContextLost()) return null;
     return { g, prog, Batch, World, empty };
   }
   function camera(eye, target, fovY, aspect, roll = 0) {
