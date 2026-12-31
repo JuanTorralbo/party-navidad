@@ -70,6 +70,9 @@
   #bossBtn{width:100%;max-width:360px}
   #bossNext{width:100%;max-width:360px;background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:14px}#bossNext p{margin:0 0 10px;font-weight:800}#bossNext div{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   #bossNext .btn{padding:14px 8px;font-size:17px}
+  #partyNow{width:100%;max-width:360px;display:grid;gap:5px;text-align:center;padding:16px 14px;border-radius:22px;border:3px solid var(--gold);background:rgba(43,68,136,.9)}#partyNow[hidden]{display:none}
+  #partyNow small{font-size:16px;font-weight:800;color:var(--gold)}#partyNow b{font-size:27px;line-height:1.12;text-wrap:balance}#partyNow span{font-size:18px;font-weight:800;text-wrap:balance}#partyNow em{font-style:normal;font-size:16px;color:var(--soft)}
+  .fiesta #bossNext{order:0}.fiesta #readyBtn,.fiesta #readyCount,.fiesta #voteBox,.fiesta #waitTxt{display:none!important}
   #boss{position:fixed;inset:0;z-index:15;display:none;flex-direction:column;background:linear-gradient(#0a1734,#0d2145);padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left))}#boss.on{display:flex}
   #boss header{display:flex;align-items:center;gap:10px;padding-bottom:10px;flex:none}#boss h2{font-size:24px}#bossBack{width:48px;height:48px;border:none;border-radius:50%;background:rgba(255,255,255,.12);font-size:32px;line-height:1;font-weight:700;padding:0 4px 5px 0;flex:none}
   #bossBody{flex:1;min-height:0;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;padding-bottom:max(20px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
@@ -197,7 +200,7 @@
   .p-snake{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:8px;background:radial-gradient(circle at 50% 55%,color-mix(in srgb,var(--c) 34%,#0e1a44),#0a1233 72%);user-select:none;touch-action:none}.p-snake.t0{box-shadow:inset 0 0 0 8px var(--red)}.p-snake.t1{box-shadow:inset 0 0 0 8px var(--green)}
   .s-top{display:flex;align-items:center;gap:10px;padding-top:20px;font-size:19px;color:var(--soft);pointer-events:none}.s-top .av{width:48px;height:48px;border-radius:50%}.s-top b{font-size:46px;color:#fff;line-height:1}
   .s-pad{position:relative;width:min(94vw,62vh);aspect-ratio:1;pointer-events:none}.s-pad svg{position:absolute;width:38%;height:38%;fill:rgba(255,255,255,.2);stroke:rgba(255,255,255,.55);stroke-width:3;stroke-linejoin:round}.s-pad .a3{left:31%;top:0}.s-pad .a1{left:31%;bottom:0;transform:rotate(180deg)}.s-pad .a0{right:0;top:31%;transform:rotate(90deg)}.s-pad .a2{left:0;top:31%;transform:rotate(-90deg)}
-  .s-pad .on{fill:var(--c);stroke:#fff}.s-pad i{position:absolute;inset:39%;border-radius:50%;border:4px solid var(--c);overflow:hidden}.s-pad i .av{width:100%;height:100%;display:block}
+  .s-pad svg{transition:fill .12s,stroke .12s}.s-pad .now{stroke:var(--c);stroke-width:6;fill:color-mix(in srgb,var(--c) 34%,transparent)}.s-pad .on{fill:var(--c);stroke:#fff;transition:none}.s-pad i{position:absolute;inset:39%;border-radius:50%;border:4px solid var(--c);overflow:hidden}.s-pad i .av{width:100%;height:100%;display:block}
   #sTxt{min-height:2.6em;padding:0 16px 20px;font-size:19px;pointer-events:none}#sTxt.good{color:#8dffb0}#sTxt.bad{color:#ffb3ba}.p-snake.dead .s-pad{opacity:.3}
   /* Hundir la flota */
   .p-fleet{display:flex;flex-direction:column;gap:9px}.f-sea{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center}.f-sea canvas{display:block;border-radius:14px;box-shadow:0 0 0 5px var(--gold),0 10px 26px rgba(0,0,0,.45);touch-action:none}
@@ -334,6 +337,7 @@
   .access button[aria-pressed=true]{border-color:var(--gold);background:#3a4f86;color:var(--gold-h)}
   .wait-tools{display:flex;gap:8px;width:100%;max-width:380px}
   .wait-tools button{flex:1;padding:10px 8px;font-size:14px}
+  #fullBtn{width:100%;max-width:380px;padding:10px 8px;font-size:14px}#fullBtn[hidden]{display:none}
   #sensorBtn,#liteBtn{padding:10px 10px;font-size:14px}
   #liteBtn.on{border-color:var(--gold);color:var(--gold-h)}
   #readyBtn{width:100%;max-width:380px;padding:12px 16px;font-size:18px;border:2px solid var(--line);background:rgba(28,44,86,.82);color:#eef4ff}
@@ -399,7 +403,7 @@
   .mini-top #play.p-kart~#pauseBtn,.mini-bar #play.p-kart~#pauseBtn,.mini-top #play:has(#custom.p-kart)~#pauseBtn,.mini-bar #play:has(#custom.p-kart)~#pauseBtn{top:calc(var(--mini) + env(safe-area-inset-top) + 6px)}
   .mini-under #play.p-kart~#pauseBtn,.mini-under #play:has(#custom.p-kart)~#pauseBtn{left:calc(50% + 52px)}
   #pauseScreen{position:fixed;inset:0;z-index:25;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;background:rgba(5,10,28,.88);backdrop-filter:blur(6px)}
-  #pauseScreen.on{display:flex}
+  #pauseScreen.on{display:flex}#pauseScreen.on~#boss{z-index:26}#pauseInvite,#overInvite{font-size:17px;padding:12px 18px}#overInvite[hidden]{display:none}
   #pauseScreen h1{font-size:clamp(30px,9vw,46px);color:var(--gold-h);margin:0}
   #pauseScreen .p-by{display:inline-flex;align-items:center;gap:10px;padding:8px 18px 8px 8px;border-radius:999px;background:rgba(255,255,255,.12);border:1.5px solid var(--line);font-size:22px;font-weight:900}
   #pauseScreen .p-by .av{width:40px;height:40px;border-radius:50%}
@@ -422,6 +426,9 @@
     .p-dice{display:grid;grid-template:auto auto 1fr/minmax(0,38%) 1fr;gap:8px 12px}.p-dice>*{grid-column:1}.p-dice .roll-btn,.p-dice .p-moves{grid-area:1/2/4/3;height:100%}.roll-btn span{font-size:84px}.p-moves p{margin:0}.mv-btn{padding:11px 14px!important;font-size:17px!important}
     .p-draw:has(.paper){display:grid;grid-template:auto 1fr/1fr auto;column-gap:12px}.p-draw .paper{grid-area:1/1/3/2}.p-draw .word{font-size:18px}.inks{grid-template-columns:repeat(4,1fr)}.p-draw .tools{width:250px}.row{flex-wrap:wrap}#wait{overflow:auto;justify-content:flex-start}
     .p-whoami:has(.wa-secret){display:grid;grid-template:auto auto 1fr auto/minmax(0,44%) 1fr;column-gap:10px;row-gap:6px}.p-whoami:has(.wa-secret) .wa-top{grid-area:1/1;padding:2px 4px}.p-whoami:has(.wa-secret) .time{grid-area:2/1}.p-whoami:has(.wa-secret) .wa-secret{grid-area:3/1/5/2;padding:8px}.p-whoami:has(.wa-secret) .wa-secret span{font-size:34px}.p-whoami:has(.wa-secret) .wa-ans-grid{grid-area:1/2/4/3;min-height:0;gap:7px}.p-whoami:has(.wa-secret) .wa-b{min-height:44px;border-radius:14px;font-size:16px}.p-whoami:has(.wa-secret) .wa-ok-btn{grid-area:4/2;padding:9px;font-size:15px}.p-whoami:has(.wa-secret) .wa-aud-clues{display:none}}
+  /* Tumbado, la esquina de la pausa queda libre: si no, tapa la G del Ahorcado, el NO de «¿Qué soy yo?» o una carta */
+  @media (max-height:460px) and (orientation:landscape){.p-hang:not(.typing),.p-moth,.p-whoami:has(.wa-secret){padding-right:52px!important}.p-hang:not(.typing) .b-head,.p-moth .top{padding-right:12px}.p-dice .p-moves{padding-right:52px}
+    .p-bingo{display:grid;grid-template:auto 1fr auto/minmax(0,30%) 1fr;gap:8px 12px}.p-bingo>*{grid-column:1}.p-bingo .b-card{grid-area:1/2/4/3;margin-right:52px;gap:6px;padding:8px}.p-bingo .b-top{padding:8px;border-radius:18px}}
   .btns button,.b-row button,.h-keys button,.r-swatches button,.t-cats button{transition:transform .09s cubic-bezier(.2,1.5,.4,1),filter .1s}
   .btns button:active,.b-row button:active,.h-keys button:active,.r-swatches button:active,.t-cats button:active{transform:scale(.95)}
   .b-row .on{animation:bMark .22s cubic-bezier(.2,1.6,.4,1)}
@@ -445,6 +452,7 @@
 
 <section id="wait">
   <div class="hello-row"><h2 id="hello"></h2><button id="editNameBtn" type="button" aria-label="Cambiar nombre" title="Cambiar nombre">✏️</button></div>
+  <div id="partyNow" role="status" hidden></div>
   <span id="readyCount"></span>
   <div id="looks"></div>
   <div id="colors" aria-label="Elegir color"></div>
@@ -452,10 +460,11 @@
   <button type="button" class="btn ghost" id="readyBtn">✋ ¡Estoy listo!</button>
   <button class="btn big" id="bossBtn" hidden>🎮 Elegir juego</button>
   <div id="bossNext" hidden></div>
-  <button id="inviteBtn" class="btn ghost" hidden></button>
+  <button id="inviteBtn" class="btn ghost"></button>
   <button id="miniBtn"></button>
   <div class="access" data-access role="group" aria-label="Tamaño del texto y contraste"></div>
   <div class="wait-tools"><button id="sensorBtn" class="btn ghost" type="button">🧭 Sensores</button><button id="liteBtn" class="btn ghost" type="button">⚡ Ligero</button></div>
+  <button id="fullBtn" class="btn ghost" type="button" hidden>⛶ Pantalla completa</button>
   <div id="pokeBox" hidden><small>❄️ Toca a alguien para tirarle una bola de nieve:</small><div id="pokeRow"></div></div>
   <div id="voteBox" hidden><small>🗳️ Vota el próximo juego:</small><div id="voteRow"></div></div>
   <div class="reacts" aria-label="Enviar reacción a la tele"><button type="button" data-r="🎉">🎉</button><button type="button" data-r="😂">😂</button><button type="button" data-r="🔥">🔥</button><button type="button" data-r="❄️">❄️</button><button type="button" data-r="👏">👏</button><button type="button" data-r="🎅">🎅</button></div>
@@ -474,11 +483,11 @@
   <div id="custom"></div>
 </section>
 <button id="pauseBtn" type="button" aria-label="Pausar juego" title="Pausar juego">⏸</button>
-<div id="pauseScreen" role="dialog" aria-label="Juego pausado"><div style="font-size:calc(56px*var(--tx,1));line-height:1">⏸</div><h1>JUEGO PAUSADO</h1><div class="p-by" id="pauseBy"></div><div id="pauseClockM"></div><button class="btn big" id="pauseGo" type="button">▶ Reanudar</button><div class="access" data-access role="group" aria-label="Tamaño del texto y contraste"></div></div>
+<div id="pauseScreen" role="dialog" aria-label="Juego pausado"><div style="font-size:calc(56px*var(--tx,1));line-height:1">⏸</div><h1>JUEGO PAUSADO</h1><div class="p-by" id="pauseBy"></div><div id="pauseClockM"></div><button class="btn big" id="pauseGo" type="button">▶ Reanudar</button><button class="btn ghost" id="pauseInvite" type="button">📲 Añadir a alguien (QR)</button><div class="access" data-access role="group" aria-label="Tamaño del texto y contraste"></div></div>
 
 <div id="boss" role="dialog" aria-label="Elegir juego"><header><button id="bossBack" aria-label="Volver">‹</button><h2 id="bossTitle"></h2></header><div id="bossBody"></div></div>
 
-<section id="over"><p id="overMatch"></p><div id="overWho"></div><h1 id="overTxt"></h1><p id="overPlace"></p><div id="overPts"></div><div id="overTeams"></div><p class="soft" id="overSub" style="font-size:calc(20px*var(--tx,1))"></p><p id="overRank"></p><button type="button" class="btn" id="rematchBtn" hidden>🔁 Pedir revancha</button><div id="overBoss" hidden><button type="button" class="btn" id="obRematch">🔁 Revancha</button><button type="button" class="btn ghost" id="obRandom">🎲 Otro</button><button type="button" class="btn ghost" id="obPick">🎮 Elegir</button></div><div id="overPoke" hidden><small>❄️ Tirar bola de nieve:</small><div id="overPokeRow"></div></div><div class="shouts" aria-label="Zascas rápidos"><button type="button" data-r="revancha">😏 ¡Revancha ya!</button><button type="button" data-r="facil">😎 ¡Fácil!</button><button type="button" data-r="tongo">🤯 ¡Tongo!</button><button type="button" data-r="suerte">🍀 ¡Pura suerte!</button></div><div class="reacts" aria-label="Celebrar en la tele"><button type="button" data-r="🎉">🎉</button><button type="button" data-r="😂">😂</button><button type="button" data-r="🔥">🔥</button><button type="button" data-r="❄️">❄️</button><button type="button" data-r="👏">👏</button><button type="button" data-r="🎅">🎅</button></div></section>
+<section id="over"><p id="overMatch"></p><div id="overWho"></div><h1 id="overTxt"></h1><p id="overPlace"></p><div id="overPts"></div><div id="overTeams"></div><p class="soft" id="overSub" style="font-size:calc(20px*var(--tx,1))"></p><p id="overRank"></p><button type="button" class="btn" id="rematchBtn" hidden>🔁 Pedir revancha</button><div id="overBoss" hidden><button type="button" class="btn" id="obRematch">🔁 Revancha</button><button type="button" class="btn ghost" id="obRandom">🎲 Otro</button><button type="button" class="btn ghost" id="obPick">🎮 Elegir</button></div><button type="button" class="btn ghost" id="overInvite" hidden>📲 Añadir a alguien (QR)</button><div id="overPoke" hidden><small>❄️ Tirar bola de nieve:</small><div id="overPokeRow"></div></div><div class="shouts" aria-label="Zascas rápidos"><button type="button" data-r="revancha">😏 ¡Revancha ya!</button><button type="button" data-r="facil">😎 ¡Fácil!</button><button type="button" data-r="tongo">🤯 ¡Tongo!</button><button type="button" data-r="suerte">🍀 ¡Pura suerte!</button></div><div class="reacts" aria-label="Celebrar en la tele"><button type="button" data-r="🎉">🎉</button><button type="button" data-r="😂">😂</button><button type="button" data-r="🔥">🔥</button><button type="button" data-r="❄️">❄️</button><button type="button" data-r="👏">👏</button><button type="button" data-r="🎅">🎅</button></div></section>
 
 <script src="/socket.io/socket.io.min.js"></script>
 <script src="/js/net.js"></script>

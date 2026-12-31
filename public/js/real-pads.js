@@ -74,7 +74,7 @@ PADS['bandeja-de-nieve'] = {
         if (!live || window.gamePaused) return;
         if (this.d.role === 'carrier' || this.d.phase === 'prep') {
           if (!s.motionOnly) {
-            this.deg = s.flatDeg; this.gx = s.gx; this.gy = s.gy; this.rest.push(s.gx, s.gy);
+            this.deg = s.flatDeg; this.gx = s.gx; this.gy = s.gy; this.rest.push(s.gx, s.gy, s.gz);
             if (this.d.phase === 'playing') this.pushTilt();
           }
         } else if (this.d.role === 'saboteur' && s.shake != null && s.shake > 11 && Clock.now() >= this.cdWind && this.d.phase === 'playing') {
@@ -531,7 +531,7 @@ PADS['sopla-el-regalo'] = {
   stop() {
     this.gen = (this.gen || 0) + 1;
     if (this._onBlur) removeEventListener('blur', this._onBlur);
-    if (this._onVis) removeEventListener('visibilitychange', this._onVis);
+    if (this._onVis) document.removeEventListener('visibilitychange', this._onVis);
     this._onBlur = this._onVis = null;
     this.stopMic?.(); this.stopMic = null; cancelAnimationFrame(this.raf); this.raf = 0;
   },
@@ -708,7 +708,7 @@ PADS['estatua-de-hielo'] = {
       let got = false;
       this.stopSensor = Sensors.watchMotion(s => {
         got = true;
-        if (!s.motionOnly) this.rest.push(s.gx, s.gy);
+        if (!s.motionOnly) this.rest.push(s.gx, s.gy, s.gz);
         if (!live || window.gamePaused || document.hidden || this.d.phase !== 'hold' || this.d.broken) return;
         const hapticsActive = performance.now() < (this.muteShakeUntil || 0);
         const shakePart = !hapticsActive && s.shake != null ? s.shake / 4.5 : 0;

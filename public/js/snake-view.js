@@ -40,8 +40,8 @@ class SnakeView {
 
   event(e) {
     if (e.type === 'tick') {
-      this.at = e.at; this.ms = e.ms; const live = new Set(), now = performance.now(); if (e.scores) this.scores = e.scores;
-      for (const [i, c, len] of e.s) { const p = this.snakes.get(i); if (!p) continue; live.add(i); if (!p.alive) continue; p.body.unshift(c); p.tail = null; while (p.body.length > len) p.tail = p.body.pop(); }
+      this.at = e.at; this.ms = e.ms; const live = new Set(), hold = new Set(e.hold), now = performance.now(); if (e.scores) this.scores = e.scores;
+      for (const [i, c, len] of e.s) { const p = this.snakes.get(i); if (!p) continue; live.add(i); if (!p.alive) continue; p.hold = hold.has(i); if (p.hold) { while (p.body.length > len) p.body.pop(); p.tail = null; continue; } p.body.unshift(c); p.tail = null; while (p.body.length > len) p.tail = p.body.pop(); }
       for (const [i, by] of e.dead) this.crash(i, by);
       for (const [i, body, dir, g] of e.up) { const p = this.snakes.get(i); if (p) { p.alive = true; p.body = [...body]; p.tail = null; p.ghostUntil = g; p.seen = now; } }
       for (const [id, c, k] of e.add) { this.food.set(id, { c, k, at: now }); if (k === 2) Sound.gold(); }
@@ -71,7 +71,7 @@ class SnakeView {
     return pts;
   }
   snake(x, p, t) {
-    const { g, ox, oy, C, Rw } = this, f = this.phase === 'playing' ? clamp((viewNow() - this.at) / this.ms) : 1, pts = this.points(p, f), c = runnerColor(p.color), ghost = Clock.now() < p.ghostUntil;
+    const { g, ox, oy, C, Rw } = this, f = this.phase === 'playing' && !p.hold ? clamp((viewNow() - this.at) / this.ms) : 1, pts = this.points(p, f), c = runnerColor(p.color), ghost = Clock.now() < p.ghostUntil;
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [a, b] of pts) { x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); }
     const sx = [0], sy = [0];
     for (let a = C; x0 + a < C; a += C) sx.push(a);

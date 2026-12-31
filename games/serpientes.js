@@ -8,7 +8,7 @@ const { now, shuffle, roster, createMatch, stampOf, leader, plural, byTeams, tea
 
 const STEP_MS = 138, FAST_MS = 116, FAST_LAST = 30000; // el último tramo va más deprisa
 const START_LEN = 4, GHOST_MS = 2000, BACK_MS = 2000;
-const LATE_MS = 100; // un giro que llega hasta esto después del paso, pero se tocó antes, todavía cuenta
+const LATE_MS = 125; // un giro que llega hasta esto después del paso, pero se tocó antes, todavía cuenta
 const GIFT = 0, CANDY = 1, STAR = 2, POINTS = [10, 5, 30], GROW = [1, 1, 3], MAX_LEN = 34, KILL = 20; // con tope: doce muy largas no caben
 const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1]; // 0 derecha, 1 abajo, 2 izquierda, 3 arriba
 
@@ -17,7 +17,7 @@ const meta = {
   time: { label: 'Duración', def: 90, list: [[45, '45 s'], [60, '1 min'], [90, '1 min y medio'], [120, '2 min'], [180, '3 min'], [300, '5 min']] }, rounds: { label: '¿Cuántas partidas?', def: 1, list: [1, 2, 3, 5, 7, 10], series: true },
   description: 'La serpiente de siempre, todos a la vez en la tele.',
   instructions: [
-    '🕹️ Mueve tu serpiente con la cruceta del móvil: toca o desliza el dedo.',
+    '🕹️ Toca una flecha o desliza el dedo hacia donde quieras girar. Hacia atrás, da media vuelta.',
     '🎁 Come regalos para crecer y sumar 10 puntos. La estrella vale 30.',
     '💥 No choques contra ningún cuerpo, ni siquiera el tuyo. Los bordes sí se atraviesan.',
     '😈 Si alguien choca contra ti, ganas 20 puntos y deja caramelos por el suelo.',
@@ -29,7 +29,7 @@ function create(room, io, opts = {}) {
   const m = createMatch(io), teams = byTeams(room, opts), GAME_MS = (opts.time || 90) * 1000, who = shuffle(roster(room));
   const n0 = who.length, COLS = n0 <= 4 ? 34 : n0 <= 8 ? 42 : 48, ROWS = n0 <= 4 ? 18 : n0 <= 8 ? 22 : 25;
   const endAt = m.startAt + GAME_MS;
-  const snakes = new Map(who.map((p, i) => [p.id, { ...p, i, body: [], dir: 0, was: 0, queue: [], grow: 0, alive: false, ghostUntil: 0, points: 0, eaten: 0, kills: 0, deaths: 0, clean: false }]));
+  const snakes = new Map(who.map((p, i) => [p.id, { ...p, i, body: [], dir: 0, was: 0, queue: [], grow: 0, alive: false, ghostUntil: 0, points: 0, eaten: 0, kills: 0, deaths: 0, clean: false, grace: false, held: false, undo: null, told: 0 }]));
   const list = () => [...snakes.values()], food = new Map(); // casilla -> { id, k }
   let step = 0, stepAt = 0, nextAt = m.startAt, foodId = 0, starAt = m.startAt + 9000, news = null;
 
@@ -64,9 +64,9 @@ function create(room, io, opts = {}) {
       if (ok > score) { score = ok; best = { c, d }; }
     }
     s.dir = s.was = best.d; s.body = Array.from({ length: START_LEN }, (_, k) => move(best.c, (best.d + 2) % 4, k));
-    s.grow = 0; s.queue = []; s.alive = true; s.clean = false; s.ghostUntil = now() + GHOST_MS;
+    s.grow = 0; s.queue = []; s.alive = true; s.clean = s.grace = s.held = false; s.undo = null; s.told = s.dir; s.ghostUntil = now() + GHOST_MS;
     news.up.push([s.i, s.body, s.dir, s.ghostUntil]);
-    if (m.phase === 'playing') io.toPlayer(s.id, 'game:event', { type: 'spawn' });
+    if (m.phase === 'playing') io.toPlayer(s.id, 'game:event', { type: 'spawn', d: s.dir });
   }
   function die(s, by) {
     s.alive = false; s.deaths++;
@@ -88,24 +88,32 @@ function create(room, io, opts = {}) {
     const run = list().filter(s => s.alive);
     for (const s of run) {
       if (s.bot) think(s);
-      s.was = s.dir; s.clean = true;
+      s.was = s.dir; s.clean = true; s.held = false; s.tail = null;
       while (s.queue.length) { const d = s.queue.shift(); if (d !== s.dir && d !== (s.dir + 2) % 4) { s.dir = d; break; } }
       s.next = move(s.body[0], s.dir);
-      if (s.grow > 0) { s.grow--; s.clean = false; } else s.body.pop(); // la cola deja libre su casilla
+      if (s.grow > 0) { s.grow--; s.clean = false; } else s.tail = s.body.pop(); // la cola deja libre su casilla
     }
-    const t = now(), solid = s => t >= s.ghostUntil, o = new Map(), heads = new Map(), dead = [];
+    const t = now(), solid = s => t >= s.ghostUntil, o = new Map(), heads = new Map(), dead = [], held = [];
     for (const s of run) if (solid(s)) for (const c of s.body) { const a = o.get(c); if (a) a.push(s); else o.set(c, [s]); }
     for (const s of run) if (solid(s)) heads.set(s.next, [...(heads.get(s.next) || []), s]);
     for (const s of run) {
       if (!solid(s)) continue;
       const cellOcc = o.get(s.next), hit = cellOcc?.find(q => q !== s && !friends(q, s)) || cellOcc?.find(q => q === s), face = heads.get(s.next).find(q => q !== s && !friends(q, s));
-      if (hit) dead.push([s, hit]); else if (face) dead.push([s, null]);
+      // Primer aviso: en vez de chocar se queda quieta un paso, por si el giro llega tarde. Si no gira, choca al siguiente.
+      if (hit && !face && !s.grace) held.push(s);
+      else if (hit) dead.push([s, hit]); else if (face) dead.push([s, null]);
     }
     for (const [s, by] of dead) die(s, by);
-    for (const s of run) if (s.alive) { s.body.unshift(s.next); if (eat(s, s.next)) s.clean = false; }
+    for (const s of held) {
+      s.grace = s.held = true; s.clean = false;
+      if (s.tail === null) s.grow++; else s.body.push(s.tail);
+      if (s.dir !== s.was) { if (!s.bot) s.queue.unshift(s.dir); s.dir = s.was; } // el giro que no cabía se vuelve a intentar
+    }
+    for (const s of run) if (s.alive && !s.held) { s.grace = false; s.body.unshift(s.next); if (eat(s, s.next)) s.clean = false; }
+    for (const s of run) if (s.alive && s.dir !== s.told) { s.told = s.dir; io.toPlayer(s.id, 'game:event', { type: 'dir', d: s.dir }); }
     for (const s of list()) if (s.back) { s.back = false; spawn(s); }
     sow(taken());
-    io.toHost('game:event', { type: 'tick', at: stepAt, ms, s: list().filter(s => s.alive).map(s => [s.i, s.body[0], s.body.length]), p: list().map(s => [s.i, s.points]), scores: scores(), ...news });
+    io.toHost('game:event', { type: 'tick', at: stepAt, ms, s: list().filter(s => s.alive).map(s => [s.i, s.body[0], s.body.length]), p: list().map(s => [s.i, s.points]), scores: scores(), ...(held.length ? { hold: held.map(s => s.i) } : {}), ...news });
     m.after(nextAt - now(), tick);
   }
 
@@ -114,17 +122,34 @@ function create(room, io, opts = {}) {
     if (!s.clean || s.queue.length || s.dir !== s.was || d === s.dir || d === (s.dir + 2) % 4) return false;
     const c = move(s.body[1], d); if (taken().has(c)) return false;
     news = { add: [], del: [], up: [], dead: [] };
-    s.body[0] = c; s.dir = d; s.clean = false; eat(s, c);
+    s.body[0] = c; s.dir = s.told = d; s.clean = false; eat(s, c); io.toPlayer(s.id, 'game:event', { type: 'dir', d });
     io.toHost('game:event', { type: 'fix', i: s.i, c, del: news.del });
     return true;
   }
-  function turn(s, d, t) {
+  // Media vuelta: un paso hacia el lado más despejado y otro hacia atrás. Si no cabe por ninguno, no hace nada.
+  function back(s, d) {
+    const o = taken(), room4 = side => {
+      let c = move(s.body[0], side), free = 0;
+      if (o.has(c)) return 0;
+      for (; free < 6; free++) { c = move(c, d); if (o.has(c)) break; }
+      return free;
+    };
+    const [side, free] = [(s.dir + 1) % 4, (s.dir + 3) % 4].map(q => [q, room4(q)]).sort((a, b) => b[1] - a[1])[0];
+    if (free) s.queue = [side, d];
+  }
+  // redo: el dedo ha apoyado y enseguida se ha deslizado; lo que vale es el deslizamiento y no dónde apoyó.
+  function turn(s, d, t, redo) {
     if (!Number.isInteger(d) || d < 0 || d > 3) return;
     const at = stampOf(room.players.get(s.id), t);
     if (!s.alive) return;
+    if (redo && s.undo?.step === step) s.queue = s.undo.queue;
+    s.undo = { step, queue: [...s.queue] };
     if (at < stepAt && now() - stepAt < LATE_MS && late(s, d)) return;
-    const last = s.queue.at(-1) ?? s.dir;
-    if (d !== last && d !== (last + 2) % 4 && s.queue.length < 2) s.queue.push(d);
+    if (s.held && d !== (s.dir + 2) % 4) { s.queue = d === s.dir ? [] : [d]; return; } // parada ante un cuerpo: vale lo último
+    const last = s.queue.at(-1);
+    if (last === undefined) { if (d === (s.dir + 2) % 4) back(s, d); else if (d !== s.dir) s.queue.push(d); }
+    else if (d === (last + 2) % 4) s.queue[s.queue.length - 1] = d; // se ha corregido antes de girar
+    else if (d !== last && s.queue.length < 3) s.queue.push(d);
   }
 
   // ---------- Bots: van a por la comida más cercana sin meterse en líos (casi nunca) ----------
@@ -159,7 +184,7 @@ function create(room, io, opts = {}) {
     ...common(), cols: COLS, rows: ROWS, scores: scores(), food: [...food].map(([c, f]) => [f.id, c, f.k]), at: stepAt, ms: msOf(now()),
     people: list().map(s => ({ id: s.id, i: s.i, name: s.name, look: s.look, color: s.color, team: s.team, bot: s.bot, points: s.points, alive: s.alive, body: s.body, dir: s.dir, ghostUntil: s.ghostUntil })),
   });
-  const forPlayer = s => ({ ...common(), instructions: meta.instructions, points: s.points, alive: s.alive });
+  const forPlayer = s => ({ ...common(), instructions: meta.instructions, points: s.points, alive: s.alive, dir: s.dir });
 
   news = { add: [], del: [], up: [], dead: [] };
   list().forEach(spawn); list().forEach(s => { s.ghostUntil = m.startAt + 1500; }); sow(taken()); // a la vista desde la cuenta atrás
@@ -178,7 +203,7 @@ function create(room, io, opts = {}) {
   }
 
   return {
-    input(id, data) { const s = snakes.get(id); if (s && m.phase === 'playing' && data.type === 'turn') turn(s, data.d, data.t); },
+    input(id, data) { const s = snakes.get(id); if (s && m.phase === 'playing' && data.type === 'turn') turn(s, data.d, data.t, data.redo === true); },
     hostState,
     playerState: id => (snakes.has(id) && m.phase !== 'finished' ? forPlayer(snakes.get(id)) : null),
     leave(id) {

@@ -61,7 +61,7 @@ class WhoView extends WinterPanel {
   start(s) {
     this.box.className = 'who-is'; this.key = ''; this.board = s.board || this.board || [];
     if (!s.teams) return this.soloStart(s);
-    this.box.innerHTML = `<div class="time"><i></i></div>${[0, 1].map(t => `<section class="side t${t}"><header><span class="tp t${t}">${TEAM[t].name} busca a…</span><b class="left"></b><span class="team"></span></header><div class="ask"></div><div class="tiles">${this.board.map((f, i) => `<div class="tile" data-i="${i}"><div><img src="${faceUrl(f, 190)}" alt=""><b>${esc(f.name)}</b></div></div>`).join('')}</div></section>`).join('')}`;
+    this.box.innerHTML = `<div class="time"><i></i></div>${[0, 1].map(t => `<section class="side t${t}"><header><span class="tp t${t}">${TEAM[t].name}<i> busca a…</i></span><b class="left"></b><span class="team"></span></header><div class="ask"></div><div class="tiles">${this.board.map((f, i) => `<div class="tile" data-i="${i}"><div><img src="${faceUrl(f, 190)}" alt=""><b>${esc(f.name)}</b></div></div>`).join('')}</div></section>`).join('')}`;
     this.state(s);
   }
   state(s) {
@@ -69,7 +69,7 @@ class WhoView extends WinterPanel {
     this.s = s; const key = `${s.phase}${s.round}`, fresh = key !== this.key; this.key = key;
     if (!s.teams) { this.soloState(s); return this.clock(s, fresh); }
     [0, 1].forEach(t => {
-      const el = this.box.querySelector('.side.t' + t), side = s.sides[t], up = new Set(side.left), l = side.last;
+      const el = this.box.querySelector('.side.t' + t), side = s.boards[t], up = new Set(side.left), l = side.last;
       el.querySelector('.left').textContent = side.left.length === 1 ? 'Queda 1' : `Quedan ${side.left.length}`;
       el.querySelector('.team').innerHTML = s.people.filter(p => p.team === t).map(p => `<span class="${s.phase === 'vote' && s.voted.includes(p.id) ? 'in' : ''}">${avatarImg(p)}</span>`).join('');
       const ask = el.querySelector('.ask'), show = s.phase !== 'vote' && l;
@@ -96,17 +96,17 @@ class WhoView extends WinterPanel {
     this.state(s);
   }
   soloState(s) {
-    const list = [...s.people].sort((a, b) => s.sides[a.side].left.length - s.sides[b.side].left.length), end = s.phase === 'finished' || s.phase === 'done', brd = s.board || this.board || [];
+    const list = [...s.people].sort((a, b) => s.boards[a.side].left.length - s.boards[b.side].left.length), end = s.phase === 'finished' || s.phase === 'done', brd = s.board || this.board || [];
     this.box.querySelector('.hunt').innerHTML = list.map(p => {
-      const q = s.sides[p.side], l = q.last, n = q.left.length, show = s.phase !== 'vote' && l;
+      const q = s.boards[p.side], l = q.last, n = q.left.length, show = s.phase !== 'vote' && l;
       const text = end || l?.win ? (q.secret === null || !brd[q.secret] ? '' : `Era ${esc(brd[q.secret].name)}`) : show ? (l.text ? `${esc(l.text)} <u class="${l.yes ? 'yes' : 'no'}">${l.yes ? 'SÍ' : 'NO'}</u>` : l.skipped ? 'Esta ronda no pregunta' : 'No ha preguntado') : q.skip ? 'Falló: esta ronda no pregunta' : s.voted.includes(p.id) ? '✓ Ya ha elegido' : 'Eligiendo pregunta…';
       return `<div class="${l?.win ? 'win' : ''}">${avatarImg(p)}<div><b>${esc(p.name)}</b><small>${text}</small><em style="--w:${(24 - n) / 23}"></em></div><strong>${l?.win ? '🎯' : n}</strong></div>`;
     }).join('');
-    const won = new Set(s.sides.filter(q => q.last?.win).map(q => q.secret)); this.box.querySelectorAll('.tile').forEach((t, i) => t.classList.toggle('found', won.has(i)));
+    const won = new Set(s.boards.filter(q => q.last?.win).map(q => q.secret)); this.box.querySelectorAll('.tile').forEach((t, i) => t.classList.toggle('found', won.has(i)));
   }
   clock(s, fresh) {
     const bar = this.box.querySelector('.time i');
-    if (s.phase === 'vote') { if (this.until !== s.until) { this.until = s.until; bar.getAnimations().forEach(a => a.cancel()); this.bar(bar, s.from, s.until); } if (fresh) Sound.pop(); } else { bar.getAnimations().forEach(a => a.cancel()); bar.style.transform = 'scaleX(0)'; if (fresh && s.phase === 'reveal') s.sides.some(q => q.last?.yes) ? Sound.good() : Sound.chant(1); }
+    if (s.phase === 'vote') { if (this.until !== s.until) { this.until = s.until; bar.getAnimations().forEach(a => a.cancel()); this.bar(bar, s.from, s.until); } if (fresh) Sound.pop(); } else { bar.getAnimations().forEach(a => a.cancel()); bar.style.transform = 'scaleX(0)'; if (fresh && s.phase === 'reveal') s.boards.some(q => q.last?.yes) ? Sound.good() : Sound.chant(1); }
   }
   event() {}
   over(s) { this.state(s); if (s.winner !== null) Sound.gold(); super.over(s); }

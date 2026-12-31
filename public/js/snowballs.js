@@ -44,6 +44,13 @@ class SnowballView {
     const gold = { main: '#ffc52e', dark: '#a86a08', light: '#fff3bf' };
     this.goldSprite = layer(9 * m, 4.4 * m, k, x => { x.scale(m, m); x.translate(2.6, 3.8); drawSleigh(x, gold); x.strokeStyle = '#8f1f2e'; x.lineWidth = 0.05; x.beginPath(); x.moveTo(1.2, -1.5); x.quadraticCurveTo(2.6, -0.8, 4.2, -1.4); x.stroke(); x.translate(4.2, 0); drawReindeer(x, { color: '#ffd166', red: true, air: 0.4 }); });
     const fs = clamp(m * 0.36, 12, 24); for (const p of this.people.values()) p.tag = nameTag(p.name, runnerColor(p.color), fs, k);
+    // Cada nombre baja a la primera línea donde no pise a otro.
+    const rows = [];
+    for (const p of [...this.people.values()].sort((a, b) => a.x - b.x)) {
+      const w = p.tag.w, left = clamp(this.px(p.x) - w / 2, 6, W - w - 6);
+      let r = rows.findIndex(end => left >= end + 4); if (r < 0) r = rows.length < 3 ? rows.length : rows.indexOf(Math.min(...rows));
+      rows[r] = left + w; p.tagX = left; p.tagRow = r;
+    }
   }
   aims(a) { for (const [id, [up, ang, pw]] of Object.entries(a)) { const p = this.people.get(id); if (p) { p.up = !!up; p.a = ang; p.pw = pw; } } }
   state(s) { this.phase = s.phase; this.scores = s.scores; this.endAt = s.endAt; this.sudden = s.sudden; this.blizzard = !!s.blizzard; this.aims(s.aims); for (const [id, n] of s.points || []) { const p = this.people.get(id); if (p) p.points = n; } }
@@ -85,7 +92,7 @@ class SnowballView {
     for (const p of this.people.values()) this.person(x, p, t, dt, cheer);
     x.restore();
     for (const p of this.people.values()) { x.drawImage(this.forts[p.team], this.px(p.x) - (p.team ? f.front + 0.35 : f.back + 0.35) * m, this.py(f.h + 0.3), fw * m, (f.h + 0.7) * m); }
-    for (const p of this.people.values()) { const ty = this.py(-0.35) + (this.s.people.length > 6 && p.n % 2 ? p.tag.h * 1.15 : 0); x.drawImage(p.tag.c, clamp(this.px(p.x) - p.tag.w / 2, 6, W - p.tag.w - 6), ty, p.tag.w, p.tag.h); }
+    for (const p of this.people.values()) { const ty = this.py(-0.35) + p.tagRow * p.tag.h * 1.12; x.drawImage(p.tag.c, p.tagX, ty, p.tag.w, p.tag.h); }
 
     for (const b of this.balls.values()) {
       const q = (t - b.t0) / 1000; if (q > 6) { this.balls.delete(b.n); continue; }

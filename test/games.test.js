@@ -570,6 +570,36 @@ test('Karts: física de parrilla (kart 11) avanza positivamente en tick 1 sin do
   assert.ok(p.prog >= s - 0.05, `prog no debe restar s dos veces: inicial=${s}, tras tick 1=${p.prog}`);
 });
 
+test('Resultado final: los datos de ningún juego pisan los del marcador común', t => {
+  // Al acabar viajan juntos el estado del juego y el resultado; si un nombre se repite, la tele se queda sin uno de los dos.
+  const common = ['winner', 'byTeams', 'sides', 'unit', 'wins', 'match', 'partial', 'note', 'free', 'podium', 'counts', 'lag'];
+  withFakeClock(t, () => {
+    for (const g of [...games.list().map(q => games.get(q.id)), games.get('calibrar')]) for (const mode of ['equipos', 'solo']) {
+      const io = makeIO(), room = makeRoom([1, 2, 3, 4].map(i => ({ name: `Bot ${i}`, bot: true })));
+      const m = g.create(room, io, { mode });
+      try {
+        const clash = Object.keys(m.hostState()).filter(k => common.includes(k));
+        assert.deepEqual(clash, [], `${g.meta.id} (${mode}) usa nombres reservados`);
+      } finally { m.stop(); }
+    }
+  });
+});
+
+test('¿Quién es quién?: al acabar, la tele recibe los tableros y el marcador por separado', t => {
+  withFakeClock(t, ({ advance }) => {
+    for (const mode of ['equipos', 'solo']) {
+      const io = makeIO(), m = games.get('quien').create(makeRoom([1, 2, 3, 4].map(i => ({ name: `Bot ${i}`, bot: true }))), io, { mode });
+      for (let i = 0; i < 4000 && !io.hostEvents.some(e => e.ev === 'game:over'); i++) advance(250);
+      const over = io.hostEvents.find(e => e.ev === 'game:over')?.d;
+      m.stop();
+      assert.ok(over, `La partida (${mode}) tiene que acabar`);
+      assert.ok(over.boards.length >= 2 && over.boards.every(b => Array.isArray(b.left)));
+      if (mode === 'equipos') assert.ok(over.sides.every(Number.isFinite));
+      if (mode === 'equipos') over.sides.forEach((v, t) => assert.equal(v === 100, !!over.boards[t].last?.win, 'El 100 % es solo para quien acierta'));
+    }
+  });
+});
+
 test('Series por equipos en util.js: el resultado final envía T.sides acumulados', () => {
   const io = makeIO();
   const tally = { sum: new Map(), wins: [0, 0], sides: [0, 0] };
@@ -1615,5 +1645,32 @@ test('Adivina la Canción: catálogo verificado (karaoke + vocal), 2 fases, bonu
     }
     assert.ok(ioBot.hostEvents.some(e => e.ev === 'game:over'), 'Los bots deben completar Adivina la Canción sin atascos');
     gBot.stop();
+  });
+});
+
+test('Serpientes: media vuelta, corregir antes de girar, deslizamiento que manda sobre el toque y un paso de margen', t => {
+  withFakeClock(t, ({ now, advance }) => {
+    const room = makeRoom([{ id: 'a', team: 0 }, { id: 'b', team: 1 }]), io = makeIO();
+    const g = games.start(games.get('serpientes'), room, io, { mode: 'solo' }), { snakes, food, move, cell, info } = g.test, a = snakes.get('a'), b = snakes.get('b');
+    const step = () => { const n = info().step; for (let i = 0; i < 400 && info().step === n; i++) advance(1); assert.equal(info().step, n + 1); };
+    const put = (s, x, y, d, len = 4) => { s.dir = s.was = d; s.queue = []; s.grow = 0; s.held = s.grace = false; s.undo = null; s.ghostUntil = 0; s.body = Array.from({ length: len }, (_, k) => move(cell(x, y), (d + 2) % 4, k)); food.clear(); };
+    const press = (d, redo) => g.input('a', { type: 'turn', d, t: now(), ...(redo ? { redo } : {}) });
+    while (!info().step) advance(1);
+    const scene = () => { put(a, 10, 8, 0); put(b, 25, 2, 0); };
+
+    scene(); press(2); step(); step(); assert.equal(a.dir, 2, 'hacia atrás da media vuelta en dos pasos'); assert.ok(a.alive);
+    scene(); press(1); press(3); step(); assert.equal(a.dir, 3, 'pulsar abajo y rectificar arriba: vale lo último');
+    scene(); press(1); press(0); step(); assert.equal(a.dir, 1); step(); assert.equal(a.dir, 0, 'dos giros seguidos se encadenan');
+    scene(); press(1); press(3, true); step(); assert.equal(a.dir, 3, 'el deslizamiento sustituye al toque de apoyo');
+    scene(); press(1); press(0, true); step(); step(); assert.equal(a.dir, 0, 'y si era seguir recto, no gira'); assert.equal(a.body[0], cell(12, 8));
+
+    // Un cuerpo delante: se para un paso, y con un giro a tiempo se salva.
+    const wall = () => { scene(); put(b, 11, 12, 1, 10); };
+    wall(); const at = a.body[0], len = a.body.length, ev = io.hostEvents.length;
+    step(); assert.ok(a.alive, 'primer paso: margen'); assert.equal(a.body[0], at); assert.equal(a.body.length, len, 'no pierde ni gana cuerpo');
+    assert.ok(io.hostEvents.slice(ev).some(e => e.d.type === 'tick' && e.d.hold?.includes(a.i)), 'la tele se entera de la parada');
+    press(3); step(); assert.ok(a.alive, 'girando a tiempo no choca'); assert.equal(a.body[0], cell(10, 7)); assert.equal(a.grace, false, 'el margen se recupera al avanzar');
+    wall(); const k = b.kills; step(); step(); assert.equal(a.alive, false, 'sin girar, choca al paso siguiente'); assert.equal(b.kills, k + 1);
+    g.stop();
   });
 });

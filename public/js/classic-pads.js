@@ -90,41 +90,78 @@ PADS.bingo = {
 };
 
 // ---------- SERPIENTES ----------
-// La cruceta ocupa todo el móvil: cuenta hacia qué lado del centro está el dedo, al tocar y al deslizar.
+// Se maneja de las dos formas a la vez: tocando las flechas o deslizando el dedo por cualquier parte.
+//  - Un toque cuenta según hacia qué lado del centro cae. Si la serpiente va en horizontal, arriba y abajo mandan
+//    más (son los únicos giros que valen), así que no hace falta afinar en las esquinas.
+//  - Al deslizar cuenta hacia dónde va el dedo, no dónde está. Cada giro empieza a medir de nuevo.
+//  - A quien se maneja deslizando se le nota en dos toques: desde ahí, apoyar el dedo ya no gira.
+//  - Cada dedo va por su cuenta: con dos pulgares no se pierde ningún toque.
+const SNAKE_SWIPE = 20, SNAKE_FLICK = 260; // píxeles para contar como deslizamiento y ms en que aún corrige al toque
 PADS.serpientes = {
-  panel: true, free: true,
-  start(d) { this.points = d.points; this.until = 0; this.d = d; this.alive = d.alive !== false; this.dragId = null; },
+  panel: true, free: true, swipes: 0,
+  start(d) { this.points = d.points; this.until = 0; this.d = d; this.alive = d.alive !== false; this.dir = d.dir ?? 0; this.want = null; this.fingers = new Map(); },
+  heading() { return this.want && (this.d.dir === undefined || performance.now() - this.want.at < 400) ? this.want.d : this.dir; },
+  // Hacia dónde apunta (dx, dy), dando ventaja a los giros de verdad.
+  side(dx, dy) {
+    const flat = this.heading() % 2 === 0, k = 0.62, upDown = flat ? Math.abs(dy) > Math.abs(dx) * k : Math.abs(dy) * k > Math.abs(dx);
+    return upDown ? (dy > 0 ? 1 : 3) : dx > 0 ? 0 : 2;
+  },
+  turn(d, redo) {
+    send({ type: 'turn', d, t: Clock.now(), ...(redo ? { redo: true } : {}) });
+    if (d !== this.heading()) buzz(10);
+    this.want = { d, at: performance.now() }; this.light(d);
+  },
+  light(on = -1) { this.box?.querySelectorAll('svg').forEach(a => { a.classList.toggle('on', +a.dataset.d === on); a.classList.toggle('now', +a.dataset.d === this.dir); }); },
+  drop() { this.fingers?.clear(); this.light(); },
   mount(box) {
     this.box = box; box.className = 'p-snake'; box.style.setProperty('--c', runnerColor(me.color)); if (this.d.teams) box.classList.add('t' + me.team); if (!this.alive) box.classList.add('dead');
     const arrow = d => `<svg viewBox="0 0 100 100" class="a${d}" data-d="${d}"><path d="M50 16 84 60H62v22H38V60H16Z"/></svg>`;
-    box.innerHTML = `<div class="s-top">${avatarImg(me)}<b id="sPts">${this.points}</b><small>puntos</small></div><div class="s-pad" id="sPad">${[0, 1, 2, 3].map(arrow).join('')}<i>${avatarImg(me)}</i></div><p id="sTxt">${!this.alive ? 'Reapareciendo…' : Mini.on ? 'Busca tu color' : 'Mira la tele y busca tu color'}</p>`;
-    this.last = null; this.dragId = null;
-    let padRect = null;
-    const go = (e, down) => {
-      if (!this.alive || window.gamePaused) return;
-      const r = padRect || (padRect = $('sPad').getBoundingClientRect());
-      const dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2, len = Math.hypot(dx, dy); if (len < r.width * 0.09) return;
-      const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : dy > 0 ? 1 : 3;
-      if (!down && (d === this.last || Math.abs(Math.abs(dx) - Math.abs(dy)) < len * 0.12)) return; // en la diagonal no cambia por un temblor
-      this.last = d; send({ type: 'turn', d, t: Clock.now() }); buzz(8);
-      box.querySelectorAll('svg').forEach(a => a.classList.toggle('on', +a.dataset.d === d));
+    box.innerHTML = `<div class="s-top">${avatarImg(me)}<b id="sPts">${this.points}</b><small>puntos</small></div><div class="s-pad" id="sPad">${[0, 1, 2, 3].map(arrow).join('')}<i>${avatarImg(me)}</i></div><p id="sTxt">${!this.alive ? 'Reapareciendo…' : Mini.on ? 'Toca las flechas o desliza' : 'Mira la tele. Toca las flechas o desliza'}</p>`;
+    this.fingers = new Map(); this.light();
+    // El lado del toque respecto al centro de la cruceta; nada si cae en el centro o muy lejos (ahí solo se desliza).
+    const spot = e => {
+      const r = $('sPad').getBoundingClientRect(), dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2, len = Math.hypot(dx, dy);
+      return len < r.width * 0.09 || len > r.width * 1.05 ? null : this.side(dx, dy);
     };
-    const drop = () => { this.dragId = null; box.querySelectorAll('svg').forEach(a => a.classList.remove('on')); };
-    this._onBlur = drop; this._onVis = () => { if (document.hidden) drop(); };
+    this._onBlur = () => this.drop(); this._onVis = () => { if (document.hidden) this.drop(); };
     addEventListener('blur', this._onBlur); document.addEventListener('visibilitychange', this._onVis);
-    box.onpointerdown = e => { e.preventDefault(); if (window.gamePaused || this.dragId !== null || e.isPrimary === false) return; padRect = $('sPad').getBoundingClientRect(); this.dragId = e.pointerId; try { box.setPointerCapture(this.dragId); } catch {} go(e, true); };
-    box.onpointermove = e => { if (window.gamePaused) return; if (e.pointerId === this.dragId) go(e, false); };
-    box.onpointerup = box.onpointercancel = box.onlostpointercapture = e => { if (e.pointerId === this.dragId) drop(); };
+    box.onpointerdown = e => {
+      e.preventDefault(); if (window.gamePaused || !this.alive) return;
+      try { box.setPointerCapture(e.pointerId); } catch {}
+      const f = { x: e.clientX, y: e.clientY, at: performance.now(), moved: false, d: null, was: this.want }; this.fingers.set(e.pointerId, f);
+      if (this.swipes < 2) { f.d = spot(e); if (f.d !== null) this.turn(f.d); }
+    };
+    box.onpointermove = e => {
+      const f = this.fingers.get(e.pointerId); if (!f || window.gamePaused || !this.alive) return;
+      const dx = e.clientX - f.x, dy = e.clientY - f.y; if (Math.hypot(dx, dy) < SNAKE_SWIPE) return;
+      const first = !f.moved, quick = performance.now() - f.at < SNAKE_FLICK, fixing = first && quick && f.d !== null;
+      if (fixing) this.want = f.was; // el toque de apoyo no contaba: se mide con el rumbo de antes
+      const d = this.side(dx, dy);
+      f.x = e.clientX; f.y = e.clientY; f.moved = true;
+      if (first && quick) this.swipes = Math.min(3, this.swipes + 1);
+      if (d !== f.d && (fixing || d !== this.heading())) this.turn(d, fixing);
+      f.d = d;
+    };
+    const lift = (e, tap) => {
+      const f = this.fingers.get(e.pointerId); if (!f) return; this.fingers.delete(e.pointerId);
+      if (tap && !f.moved && this.alive && !window.gamePaused) {
+        if (this.swipes >= 2) { const d = spot(e); if (d !== null) this.turn(d); }
+        this.swipes = Math.max(0, this.swipes - 1);
+      }
+      if (!this.fingers.size) this.light();
+    };
+    box.onpointerup = e => lift(e, true); box.onpointercancel = box.onlostpointercapture = e => lift(e, false);
   },
-  onPause(on) { if (!on) return; this.dragId = null; this.box?.querySelectorAll('svg').forEach(a => a.classList.remove('on')); },
-  stop() { if (this._onBlur) removeEventListener('blur', this._onBlur); if (this._onVis) document.removeEventListener('visibilitychange', this._onVis); this._onBlur = this._onVis = null; this.dragId = null; this.box?.style.removeProperty('--c'); },
+  onPause(on) { if (on) this.drop(); },
+  stop() { if (this._onBlur) removeEventListener('blur', this._onBlur); if (this._onVis) document.removeEventListener('visibilitychange', this._onVis); this._onBlur = this._onVis = null; this.fingers?.clear(); this.box?.style.removeProperty('--c'); },
   say(text, cls = '') { if ($('sTxt')) { $('sTxt').textContent = text; $('sTxt').className = cls; } },
   event(e) {
     if ('points' in e) { this.points = e.points; if ($('sPts')) $('sPts').textContent = e.points; }
     if (e.type === 'eat') { buzz(e.k === 2 ? [20, 20, 60] : 12); if (e.k === 2) { pulse('#ffd166', 260); this.say('⭐ ¡Estrella! +30', 'good'); } }
     if (e.type === 'kill') { buzz([20, 30, 50]); pulse('#57e38d', 260); this.say(`${e.name} ha chocado contra ti: +20`, 'good'); }
-    if (e.type === 'dead') { this.alive = false; this.last = null; buzz([120, 40, 120]); pulse('#ff4d5e', 320); this.box?.classList.add('dead'); this.box?.querySelectorAll('svg').forEach(a => a.classList.remove('on')); this.say(e.by ? `¡Has chocado contra ${e.by}!` : '¡Te has chocado!', 'bad'); }
-    if (e.type === 'spawn') { this.alive = true; this.last = null; this.box?.classList.remove('dead'); buzz(30); this.say('¡Vuelves a jugar!'); }
+    if (e.type === 'dead') { this.alive = false; this.drop(); buzz([120, 40, 120]); pulse('#ff4d5e', 320); this.box?.classList.add('dead'); this.say(e.by ? `¡Has chocado contra ${e.by}!` : '¡Te has chocado!', 'bad'); }
+    if (e.type === 'dir') { this.dir = e.d; this.light(this.fingers.size && this.want ? this.want.d : -1); }
+    if (e.type === 'spawn') { this.alive = true; this.dir = e.d ?? 0; this.want = null; this.drop(); this.box?.classList.remove('dead'); buzz(30); this.say('¡Vuelves a jugar!'); }
   },
 };
 

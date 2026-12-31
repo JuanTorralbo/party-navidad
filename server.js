@@ -191,6 +191,7 @@ let baseUrl = (E.PUBLIC_URL || CLOUD_URL || LOCAL_BASE_URL).replace(/\/+$/, '');
 let isPublicUrl = !!(E.PUBLIC_URL || CLOUD_URL);
 const CERT_HOST = (() => { try { return new URL(baseUrl).hostname || IP; } catch { return IP; } })();
 const general = ranking.open(DATA_DIR), favs = favorites.open(DATA_DIR);
+const Jefe = require('./jefe'), jefe = Jefe.open(DATA_DIR, ranking.keyOf);
 
 // La misma página por HTTPS, solo para quien vaya a usar la cámara. Si algo falla, se juega sin ella.
 // SECURE_URL permite usar un túnel HTTPS de confianza SOLO para la cámara AR, manteniendo el resto en WiFi local (0 ms de lag extra).
@@ -265,7 +266,7 @@ function lobbyState(room, { includeGames = false, includePicks = false } = {}) {
     secure: secureUrl || '',
     publicUrl: isPublicUrl ? baseUrl : '',
     qrLan: isPublicUrl && !CLOUD_URL ? !!room.qrLan : null, // null: solo hay una dirección y no se puede elegir
-    boss: bossOf(room), noTv: !!room.noTv,
+    boss: bossOf(room), fixed: jefeOf(room)?.id || '', fixedName: jefe.name(), noTv: !!room.noTv,
   };
 }
 // Los catálogos estáticos (games y picks) se envían una sola vez al entrar; las actualizaciones de sala van ligeras.
@@ -307,8 +308,9 @@ function miniHost(room, not = '') {
   io.to(room.code).emit('tv', true);
 }
 const teamSizes = room => [0, 1].map(t => [...room.players.values()].filter(p => p.team === t).length);
-// Manda en la tele desde su móvil quien lleve más tiempo en la sala.
-const bossOf = room => [...room.players.values()].find(p => !p.bot && p.connected)?.id || null;
+// Manda en la tele desde su móvil quien tenga el mando fijo (aunque entre el último) y, si no está, quien lleve más tiempo en la sala.
+const jefeOf = room => jefe.find(room.players.values());
+const bossOf = room => jefeOf(room)?.id || [...room.players.values()].find(p => !p.bot && p.connected)?.id || null;
 const smallestTeam = room => { const [a, b] = teamSizes(room); return a <= b ? 0 : 1; };
 
 // El color menos repetido, primero en su equipo y luego en la sala: así cada uno se reconoce en la tele.
@@ -790,9 +792,20 @@ io.on('connection', socket => {
     room.panel = panel.view === 'game' && room.lastLobbyPanel ? { ...panel, lobbyGames: room.lastLobbyPanel.games, lobbyFavs: room.lastLobbyPanel.favs, lobbyPlayers: room.lastLobbyPanel.players, lobbyParty: room.lastLobbyPanel.party } : panel;
     const s = room.players.get(bossOf(room))?.socketId; if (s) io.to(s).emit('panel', room.panel);
     // A los demás, solo por dónde va la fiesta (solo si cambió).
-    const { view, name, n, total, end } = panel;
-    const nextNews = { view, name, n, total, end }, nextJson = JSON.stringify(nextNews);
+    const { view, name, emoji, n, total, end } = panel, inParty = !!panel.inParty;
+    const table = Array.isArray(panel.table) ? panel.table.slice(0, 32) : undefined;
+    const nextNews = { view, name, emoji, n, total, end, inParty, table }, nextJson = JSON.stringify(nextNews);
     if (nextJson !== room._newsJson) { room._newsJson = nextJson; room.news = nextNews; io.to(room.code).except(room.hostId || '').emit('news', room.news); }
+  });
+  // Mando fijo: lo da la tele a quien sea, o se lo queda quien manda si aún no es de nadie.
+  const setJefe = p => { if (p) jefe.set(p); else jefe.clear(); for (const r of rooms.values()) pushLobby(r); };
+  socket.on('host:boss', id => {
+    const room = hostRoom(), p = room && typeof id === 'string' ? room.players.get(id) : null;
+    if (p && !p.bot) setJefe(jefeOf(room) === p ? null : p);
+  });
+  socket.on('boss:fix', on => {
+    const room = myRoom(), p = me(); if (!p) return;
+    if (jefeOf(room) === p ? !on : on && !jefe.name() && bossOf(room) === p.id) setJefe(on ? p : null);
   });
   socket.on('boss:panel', cb => { const room = myRoom(), p = me(); if (typeof cb === 'function') cb(p && bossOf(room) === p.id ? room.panel || null : null); });
   socket.on('boss:do', d => { const room = myRoom(), p = me(); if (p && d && typeof d === 'object' && bossOf(room) === p.id) io.to(room.hostId).emit('remote', d); });
@@ -876,7 +889,7 @@ io.on('connection', socket => {
     const token = typeof data.token === 'string' ? data.token.slice(0, 64) : '';
     const recovery = typeof data.recovery === 'string' ? data.recovery.slice(0, 64) : '';
     const ticket = typeof data.handoff === 'string' ? data.handoff.slice(0, 64) : '';
-    const wantedName = cleanName(data.name);
+    const wantedName = cleanName(data.name), device = Jefe.hash(data.device);
 
     let player = null;
     // 1) Pase de un solo uso desde HTTP -> HTTPS (cámara AR en iPhone/Android).
@@ -890,6 +903,7 @@ io.on('connection', socket => {
     }
     // 2) Misma pestaña recargando o reconectando.
     if (!player && token) player = [...room.players.values()].find(p => !p.bot && p.token === token) || null;
+    const same = player; // el pase o la pestaña demuestran que es la misma persona
     // 3) Recuperación al cerrar Safari y volver a escanear el QR (solo si el hueco está desconectado, para no robar pestañas activas).
     if (!player && recovery) {
       const old = [...room.players.values()].find(p => !p.bot && !p.connected && p.token === recovery);
@@ -908,6 +922,8 @@ io.on('connection', socket => {
       setTeam(room, player, smallestTeam(room));
       room.players.set(player.id, player);
     }
+    if (device && same && jefeOf(room) === same) jefe.learn(device); // el mismo móvil en otra dirección (https, internet…)
+    if (device) player.device = device;
     clearGrace(player);
     room._offlineWhilePaused?.delete(player.id);
     if (socket.data.code && (socket.data.code !== room.code || socket.data.playerId !== player.id)) detachSocket();
@@ -957,7 +973,8 @@ io.on('connection', socket => {
         const othersTaken = new Set([...room.players.values()].filter(o => o !== p).map(o => ranking.keyOf(o.name)));
         let next = wanted;
         for (let n = 2; othersTaken.has(ranking.keyOf(next)); n++) next = `${wanted.slice(0, 12)} ${n}`;
-        p.name = next;
+        const fixed = jefeOf(room) === p;
+        p.name = next; if (fixed) jefe.rename(next);
         const newKey = ranking.keyOf(next);
         if (oldKey !== newKey && room.tonight.has(oldKey) && !room.tonight.has(newKey)) {
           const rec = room.tonight.get(oldKey);
