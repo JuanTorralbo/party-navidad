@@ -231,4 +231,135 @@ Object.assign(PADS, {
       });
     },
   },
+
+  // ---------- ¿Qué soy yo? ----------
+  'que-soy': {
+    panel: true, free: true,
+    start(d) { this.s = d.current; this.key = ''; this.clueCd = 0; this.passSure = false; },
+    mount(box) {
+      this.box = box; box.className = 'p-whoami'; this.key = '';
+      if (this.s) this.render();
+      else box.innerHTML = '<div class="msg"><h1>🏷️ ¿Qué soy yo?</h1><p>Prepárate… empieza el primer turno</p></div>';
+    },
+    stop() { this.clueCd = 0; this.passSure = false; },
+    ansBadge(a) {
+      const m = { yes: ['✅', 'SÍ', 'yes'], no: ['❌', 'NO', 'no'], maybe: ['🤷', 'A VECES', 'maybe'], hot: ['🔥', '¡CALIENTE!', 'hot'] }[a.v] || ['🤷', 'A VECES', 'maybe'];
+      return `<span class="wa-pill ${m[2]}">${m[0]} <b>${esc(a.name)}:</b> ${m[1]}</span>`;
+    },
+    event(e) {
+      if (e.type === 'state') { this.s = e; if (this.box && live) this.render(); return; }
+      if (!this.box || !live) return;
+      if (e.type === 'ans' && e.item) {
+        const f = $('waMobFeed');
+        if (f) {
+          f.querySelector('.wa-wait')?.remove();
+          f.insertAdjacentHTML('afterbegin', this.ansBadge(e.item));
+          while (f.children.length > 5) f.lastElementChild.remove();
+        }
+        if (e.item.v === 'hot') { Haptics.turn(); } else Haptics.tap();
+      } else if (e.type === 'attempt') {
+        const note = $('waNote');
+        if (note) {
+          note.className = `wa-note ${e.close ? 'close' : 'no'}`;
+          note.textContent = e.close ? `🔥 «${e.text}» — ¡Casi! Estás muy cerca` : `❌ No eres «${e.text}»`;
+        }
+        e.close ? Haptics.warn() : Haptics.bad();
+      } else if (e.type === 'clue') {
+        Haptics.turn();
+      }
+    },
+    render() {
+      const s = this.s; if (!s || !this.box) return;
+      if (s.phase === 'reveal') {
+        const k = `rev|${s.round}|${s.outcome?.won}|${s.gained}`;
+        if (k === this.key) return;
+        this.key = k; document.activeElement?.blur();
+        const won = !!s.outcome?.won;
+        const head = s.isGuesser
+          ? (won ? `🎉 ¡Lo acertaste! +${s.gained}` : s.outcome?.how === 'pass' ? '⏭️ Te rendiste' : '⏰ ¡Se acabó el tiempo!')
+          : (won ? `🎉 ¡${esc(s.guesserName)} lo acertó!${s.gained ? ` (+${s.gained})` : ''}` : `⏰ ${esc(s.guesserName)} no lo adivinó`);
+        this.box.innerHTML = `<div class="msg ${won ? 'good' : 'bad'}"><div class="wa-rev-emo">${esc(s.card?.emoji || '🏷️')}</div><h1>${esc(s.card?.word || '')}</h1><p>${head}</p><p class="soft">Llevas ${s.points} puntos</p></div>`;
+        won ? Haptics.win() : Haptics.bad();
+        return;
+      }
+      if (s.phase !== 'turn') return;
+      if (s.isGuesser) {
+        // ¡Cuidado! No reconstruir el formulario mientras el adivinador escribe si solo llegan pistas nuevas
+        const k = `g|${s.round}|${s.guesser}`;
+        if (k !== this.key) {
+          this.key = k; this.passSure = false;
+          this.box.innerHTML = `<div class="wa-top"><b>🏷️ ¡Te toca adivinar!</b><small>${esc(s.category)}</small></div>
+            <div class="time"><i></i></div>
+            <div class="wa-mob-feed" id="waMobFeed">${(s.answers || []).slice(-5).reverse().map(a => this.ansBadge(a)).join('') || '<span class="wa-wait">Pregunta en voz alta al salón… aquí verás sus respuestas</span>'}</div>
+            <div class="wa-mob-clues" id="waMobClues"></div>
+            <p class="wa-note" id="waNote"></p>
+            <form class="wa-form" id="waForm"><input id="waTxt" maxlength="36" placeholder="¿Qué eres? Escríbelo aquí…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send"><button class="btn" type="submit">🎯 Probar</button></form>
+            <div class="wa-g-acts"><button class="btn ghost" id="waClueBtn" type="button">💡 Pedir pista</button><button class="btn ghost" id="waPassBtn" type="button">⏭️ Me rindo</button></div>`;
+          runBar(this.box.querySelector('.time i'), s.endsAt, s.totalMs || 60000);
+          $('waForm').onsubmit = e => {
+            e.preventDefault(); if (window.gamePaused) return;
+            const inp = $('waTxt'), v = inp.value.trim(); if (!v) return;
+            send({ type: 'guess', text: v }); inp.value = ''; Haptics.tap();
+          };
+          $('waClueBtn').onclick = () => {
+            if (window.gamePaused || Clock.now() < this.clueCd || !(this.s?.cluesLeft > 0)) return;
+            this.clueCd = Clock.now() + 2800;
+            send({ type: 'clue' }); Haptics.tap();
+            this.syncGuesserClues();
+            padAfter(2850, () => { if (this.box) this.syncGuesserClues(); });
+          };
+          $('waPassBtn').onclick = () => {
+            if (window.gamePaused) return;
+            const b = $('waPassBtn');
+            if (!this.passSure) {
+              this.passSure = true; b.textContent = '¿Seguro? Pulsa otra vez'; Haptics.warn();
+              padAfter(3000, () => { this.passSure = false; if ($('waPassBtn')) $('waPassBtn').textContent = '⏭️ Me rindo'; });
+              return;
+            }
+            send({ type: 'pass' }); Haptics.bad();
+          };
+          Haptics.turn();
+        }
+        this.syncGuesserClues();
+      } else {
+        const k = `a|${s.round}|${s.guesser}|${s.clues?.length || 0}|${s.confirmed ? 1 : 0}|${s.confirms}/${s.needConfirms}`;
+        if (k === this.key) return;
+        const freshTurn = !this.key.startsWith(`a|${s.round}|`);
+        this.key = k;
+        if (freshTurn) document.activeElement?.blur();
+        this.box.innerHTML = `<div class="wa-top"><b>Adivina ${esc(s.guesserName)}</b><small>¡No digas la palabra!</small></div>
+          <div class="time"><i></i></div>
+          <div class="wa-secret"><span>${esc(s.card?.emoji || '🏷️')}</span><b>${esc(s.card?.word || '')}</b><small>${esc(s.category)}</small></div>
+          <div class="wa-ans-grid">
+            <button type="button" class="wa-b yes" data-a="yes">✅ SÍ</button>
+            <button type="button" class="wa-b no" data-a="no">❌ NO</button>
+            <button type="button" class="wa-b maybe" data-a="maybe">🤷 A VECES</button>
+            <button type="button" class="wa-b hot" data-a="hot">🔥 ¡CALIENTE!</button>
+          </div>
+          <button type="button" class="btn wa-ok-btn${s.confirmed ? ' on' : ''}" id="waConfBtn">${s.confirmed ? `✅ Confirmado (${s.confirms}/${s.needConfirms})` : `🎉 ¡Lo acertó de voz!${s.confirms ? ` (${s.confirms}/${s.needConfirms})` : ''}`}</button>
+          ${s.clues?.length ? `<div class="wa-aud-clues">${s.clues.map((c, i) => `<span>💡 ${i + 1}: ${esc(c)}</span>`).join('')}</div>` : ''}`;
+        runBar(this.box.querySelector('.time i'), s.endsAt, s.totalMs || 60000);
+        this.box.querySelectorAll('[data-a]').forEach(b => {
+          onPress(b, () => {
+            send({ type: 'ans', v: b.dataset.a });
+            Haptics.tap();
+            clearTimeout(b._popT);
+            b.classList.add('pop');
+            b._popT = setTimeout(() => b.classList.remove('pop'), 150);
+          });
+        });
+        onPress($('waConfBtn'), () => { send({ type: 'confirm' }); Haptics.ok(); });
+        if (freshTurn) Haptics.tap();
+      }
+    },
+    syncGuesserClues() {
+      const s = this.s, box = $('waMobClues'), btn = $('waClueBtn');
+      if (box && s) box.innerHTML = (s.clues || []).map((c, i) => `<div class="wa-mc">💡 <b>Pista ${i + 1}:</b> ${esc(c)}</div>`).join('');
+      if (btn && s) {
+        const cool = Clock.now() < this.clueCd;
+        btn.disabled = s.cluesLeft <= 0 || cool;
+        btn.textContent = s.cluesLeft <= 0 ? 'Sin más pistas' : cool ? '⏳ Espera…' : `💡 Pista (${s.cluesLeft})`;
+      }
+    },
+  },
 });

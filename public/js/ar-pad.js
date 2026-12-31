@@ -152,7 +152,7 @@ PADS.duendes = {
 
   mount(box) {
     this.box = box; box.className = 'p-elf';
-    box.innerHTML = '<video playsinline muted autoplay></video><canvas></canvas><div class="over"></div><button id="eZero">Centrar en la tele</button><button id="eMode"></button>';
+    box.innerHTML = '<video playsinline muted autoplay></video><canvas></canvas><div class="over"></div><button id="eZero" aria-label="Centrar en la tele">🎯 Centrar</button><button id="eMode"></button>';
     this.video = box.querySelector('video'); this.c = box.querySelector('canvas'); this.x = this.c.getContext('2d'); this.layer = box.querySelector('.over');
     this.video.muted = true; this.video.playsInline = true;
     this.fit = () => {
@@ -307,7 +307,7 @@ PADS.duendes = {
     if (!modeBtn) return;
     modeBtn.style.display = showHudBtns ? 'block' : 'none';
     clearTimeout(this.modeConfirmT); this.modeConfirmT = 0; this.modeConfirm = false;
-    modeBtn.textContent = this.mode === 'camara' ? '🧭 Giro · 🌲 Bosque' : '📷 Cámara AR · 🌲 Bosque';
+    modeBtn.textContent = this.mode === 'camara' ? '🧭 Giro · 🌲 Bosque' : '📷 Cámara · 🌲 Bosque';
   },
   card(html) { this.layer.innerHTML = html ? `<div class="card">${html}</div>` : ''; this.updateButtons(); },
   intro(problem = '') {
@@ -548,7 +548,7 @@ PADS.duendes = {
     if (this.playing()) {
       if (now - this.sent.at > 110 && Math.abs(turnTo(this.sent.yaw, yaw)) > 0.8) {
         this.sent = { yaw, at: now };
-        send({ type: 'look', yaw: Math.round(yaw * 10) / 10, pitch: Math.round(h.pitch) });
+        sendFast({ type: 'look', yaw: Math.round(yaw * 10) / 10, pitch: Math.round(h.pitch) });
       }
       let near = null, seen = 0; const list = [];
       for (const e of this.elves.values()) {
@@ -579,9 +579,14 @@ PADS.duendes = {
     x.rotate(tilt); x.drawImage(this.pics[e.kind], -z * 0.5, z * 0.5 - z * 1.07, z, z * 1.133); x.restore();
   },
   effects(x, now) {
-    this.balls = this.balls.filter(b => now - b.at < 420);
-    for (const b of this.balls) { const q = clamp((now - b.at) / 110); if (q < 1) ball3d(x, lerp(this.W / 2, b.x, q), lerp(this.H * 1.05, b.y, q), lerp(46, 16, q), '#fff', '#b9cdf2'); else { const r = (now - b.at - 110) / 310; x.globalAlpha = 1 - r; for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + b.x; dot(x, b.x + Math.cos(a) * r * 62, b.y + Math.sin(a) * r * 62 + r * r * 30, 9 * (1 - r) + 2, '#fff'); } x.globalAlpha = 1; } }
-    this.fx = this.fx.filter(f => now - f.at < 520);
+    if (!this._ballSpr) this._ballSpr = layer(104, 104, 1, c => ball3d(c, 52, 52, 48, '#fff', '#b9cdf2'));
+    let bw = 0;
+    for (let i = 0; i < this.balls.length; i++) if (now - this.balls[i].at < 420) this.balls[bw++] = this.balls[i];
+    this.balls.length = bw;
+    for (const b of this.balls) { const q = clamp((now - b.at) / 110); if (q < 1) { const rad = lerp(46, 16, q); x.drawImage(this._ballSpr, lerp(this.W / 2, b.x, q) - rad, lerp(this.H * 1.05, b.y, q) - rad, rad * 2, rad * 2); } else { const r = (now - b.at - 110) / 310; x.globalAlpha = 1 - r; for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + b.x; dot(x, b.x + Math.cos(a) * r * 62, b.y + Math.sin(a) * r * 62 + r * r * 30, 9 * (1 - r) + 2, '#fff'); } x.globalAlpha = 1; } }
+    let fw = 0;
+    for (let i = 0; i < this.fx.length; i++) if (now - this.fx[i].at < 520) this.fx[fw++] = this.fx[i];
+    this.fx.length = fw;
     for (const f of this.fx) { const p = this.spot(f.elf, f.t), q = Math.max(0, (now - f.at) / 520); if (!p.front) continue; x.save(); x.globalAlpha = 1 - q; x.translate(p.x, p.y - q * 40); x.rotate(q * 5); const z = p.h * (1 - q * 0.7); x.drawImage(this.pics[f.elf.kind], -z * 0.5, -z * 0.57, z, z * 1.133); x.restore(); if (f.text) { x.globalAlpha = 1 - q; this.text(x, f.text, p.y - p.h * 0.6 - q * 30, 24, f.color, p.x); x.globalAlpha = 1; } }
   },
   arrow(x, side, now) { const px = side > 0 ? this.W - 44 - Math.sin(now / 130) * 8 : 44 + Math.sin(now / 130) * 8, y = this.H / 2; dot(x, px, y, 34, 'rgba(10,8,24,.6)'); x.strokeStyle = '#ffd166'; x.lineWidth = 9; x.lineCap = x.lineJoin = 'round'; x.beginPath(); x.moveTo(px - side * 8, y - 16); x.lineTo(px + side * 9, y); x.lineTo(px - side * 8, y + 16); x.stroke(); },

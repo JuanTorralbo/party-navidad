@@ -7,7 +7,7 @@ const Sound = {
   bgmLevel: (() => { const v = parseFloat(localStorage.getItem('bgmLevel')); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.85; })(),
   voiceVol: (() => { const v = parseFloat(localStorage.getItem('voiceVol')); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1; })(),
   voiceName: localStorage.getItem('voiceName') || '',
-  loop: null, currentTheme: null, bgmNodes: new Set(), onState: null, paused: false, synthActive: false, musicGen: 0,
+  loop: null, currentTheme: null, bgmNodes: new Set(), onState: null, paused: false, videoMuted: false, synthActive: false, musicGen: 0,
   track: null, trackGain: null, trackUrl: '', fadeTimer: 0, musicVol: 0.42, customIdx: 0, themeIdx: 0,
   _voice: null, _voicesReady: false, _utt: null, _sayGen: 0, _sayAt: 0, _sayTimer: 0, _duckTimer: 0, _ducked: false,
   catalog: { themes: { race: '/audio/race.mp3', party: '/audio/party.mp3', rush: '/audio/rush.mp3', festive: '/audio/festive.mp3', lobby: '/audio/festive.mp3' }, custom: [] },
@@ -46,7 +46,7 @@ const Sound = {
       this.onState?.();
       if (this.paused) return;
       if (this.track && !this.track._gain) this.attachTrack(this.track);
-      if (this.currentTheme && !this.musicOff && !this.muted && (!this.track || this.track.paused) && !this.loop) {
+      if (this.currentTheme && !this.musicOff && !this.muted && !this.videoMuted && (!this.track || this.track.paused) && !this.loop) {
         this.music(this.currentTheme);
       }
     };
@@ -82,7 +82,7 @@ const Sound = {
       this.hush();
       if (silent) {
         if (this.ctx && this.ctx.state === 'suspended') { try { this.ctx.resume().catch(() => {}); } catch {} }
-        if (!this.muted && !this.musicOff && this.currentTheme) {
+        if (!this.muted && !this.musicOff && !this.videoMuted && this.currentTheme) {
           if (this.track && this.track.paused) this.fadeTrack(this.track, this.musicVol, 180, true);
           else if (!this.track && this.synthActive) this.synthMusic(this.currentTheme);
         }
@@ -92,7 +92,7 @@ const Sound = {
       const resumePlayback = () => {
         if (this.paused) return;
         this.resumeSfx();
-        if (gen !== this.musicGen || this.muted || this.musicOff || !this.currentTheme) return;
+        if (gen !== this.musicGen || this.muted || this.musicOff || this.videoMuted || !this.currentTheme) return;
         if (this.track) {
           this.fadeTrack(this.track, this.musicVol, 180, true);
         } else if (this.synthActive) {
@@ -108,10 +108,36 @@ const Sound = {
       }
     }
   },
+  setVideoMute(on) {
+    on = !!on;
+    if (on === this.videoMuted) return;
+    this.videoMuted = on;
+    if (on) {
+      clearInterval(this.fadeTimer); this.fadeTimer = 0;
+      clearTimeout(this.loop); this.loop = null;
+      if (this.bgmNodes.size) {
+        const nodes = [...this.bgmNodes]; this.bgmNodes.clear();
+        for (const n of nodes) { try { n.stop(); n.disconnect(); } catch {} }
+      }
+      if (this.track) { try { this.track.pause(); } catch {} }
+      if (this.bgm && this.ctx) {
+        this.bgm.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.bgm.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04);
+      }
+    } else if (!this.paused && !this.muted && !this.musicOff && this.currentTheme) {
+      if (this.bgm && this.ctx) {
+        this.bgm.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.bgm.gain.setTargetAtTime(this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel, this.ctx.currentTime, 0.08);
+      }
+      if (this.track && this.track.paused) this.fadeTrack(this.track, this.musicVol, 260, true);
+      else if (!this.track && this.synthActive) this.synthMusic(this.currentTheme);
+      else if (!this.track) this.music(this.currentTheme);
+    }
+  },
   // Conecta un <audio> al bus WebAudio para controlar volumen también en iOS/iPad (donde audio.volume es de solo lectura).
   attachTrack(audio) {
     if (!this.ctx || !this.bgm) return audio._gain || null;
-    if (!this.musicOff) {
+    if (!this.musicOff && !this.videoMuted) {
       this.bgm.gain.cancelScheduledValues(this.ctx.currentTime);
       this.bgm.gain.setValueAtTime(this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel, this.ctx.currentTime);
     }
@@ -129,8 +155,8 @@ const Sound = {
     if (this.out && this.ctx) this.out.gain.setTargetAtTime(this.muted ? 0 : 0.62, this.ctx.currentTime, 0.02);
     if (this.track) {
       if (this.muted) { this.setTrackVol(this.track, 0); this.track.pause(); }
-      else if (!this.paused && !this.musicOff && this.currentTheme) this.fadeTrack(this.track, this.musicVol, 180, true);
-    } else if (!this.paused && !this.muted && !this.musicOff && this.currentTheme) {
+      else if (!this.paused && !this.musicOff && !this.videoMuted && this.currentTheme) this.fadeTrack(this.track, this.musicVol, 180, true);
+    } else if (!this.paused && !this.muted && !this.musicOff && !this.videoMuted && this.currentTheme) {
       this.music(this.currentTheme);
     }
     this.onState?.();
@@ -145,11 +171,11 @@ const Sound = {
         for (const n of nodes) { try { n.stop(); n.disconnect(); } catch {} }
       }
     }
-    if (this.bgm && this.ctx) this.bgm.gain.setTargetAtTime(this.musicOff ? 0 : (this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel), this.ctx.currentTime, 0.04);
+    if (this.bgm && this.ctx) this.bgm.gain.setTargetAtTime(this.musicOff || this.videoMuted ? 0 : (this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel), this.ctx.currentTime, 0.04);
     if (this.track) {
       if (this.musicOff) this.fadeTrack(this.track, 0, 140, false, true);
-      else if (!this.paused && !this.muted && this.currentTheme) this.fadeTrack(this.track, this.musicVol, 240, true);
-    } else if (!this.paused && !this.musicOff && !this.muted && this.currentTheme && !this.loop) {
+      else if (!this.paused && !this.muted && !this.videoMuted && this.currentTheme) this.fadeTrack(this.track, this.musicVol, 240, true);
+    } else if (!this.paused && !this.musicOff && !this.muted && !this.videoMuted && this.currentTheme && !this.loop) {
       this.music(this.currentTheme);
     }
     this.onState?.();
@@ -170,7 +196,7 @@ const Sound = {
   setBgmLevel(v) {
     this.bgmLevel = Math.max(0, Math.min(1, +v || 0));
     localStorage.setItem('bgmLevel', String(this.bgmLevel));
-    if (this.bgm && this.ctx && !this.musicOff) this.bgm.gain.setTargetAtTime(this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel, this.ctx.currentTime, 0.03);
+    if (this.bgm && this.ctx && !this.musicOff && !this.videoMuted) this.bgm.gain.setTargetAtTime(this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel, this.ctx.currentTime, 0.03);
   },
   setVoiceVol(v) {
     this.voiceVol = Math.max(0, Math.min(1, +v || 0));
@@ -313,12 +339,12 @@ const Sound = {
   },
   duck(on) {
     this._ducked = !!on;
-    if (this.bgm && this.ctx && !this.musicOff) {
+    if (this.bgm && this.ctx && !this.musicOff && !this.videoMuted) {
       const t = this.ctx.currentTime;
       this.bgm.gain.cancelScheduledValues(t);
       this.bgm.gain.setTargetAtTime(on ? this.bgmLevel * 0.22 : this.bgmLevel, t, on ? 0.035 : 0.14);
     }
-    if (this.track && !this.track._gain && !this.musicOff && !this.muted) {
+    if (this.track && !this.track._gain && !this.musicOff && !this.videoMuted && !this.muted) {
       try { this.track.volume = Math.max(0, Math.min(1, on ? this.musicVol * 0.25 : this.musicVol)); } catch {}
     }
   },
@@ -330,8 +356,10 @@ const Sound = {
     if (!opts.priority && speechSynthesis.speaking && performance.now() - this._sayAt < 750) return;
     this.initVoices();
     const voice = this._voice || this.pickVoice();
-    const all = speechSynthesis.getVoices();
-    if (all.length && !voice) return;
+    if (!voice) {
+      const all = speechSynthesis.getVoices();
+      if (all.length) return;
+    }
     const gen = ++this._sayGen;
     clearTimeout(this._sayTimer); clearTimeout(this._duckTimer);
     const u = new SpeechSynthesisUtterance(clean);
@@ -393,7 +421,7 @@ const Sound = {
   fadeTrack(audio, to, ms = 220, playFirst = false, pauseEnd = false) {
     clearInterval(this.fadeTimer);
     this.attachTrack(audio);
-    if ((playFirst || to > 0) && this.bgm && this.ctx && !this.musicOff) {
+    if ((playFirst || to > 0) && this.bgm && this.ctx && !this.musicOff && !this.videoMuted) {
       this.bgm.gain.cancelScheduledValues(this.ctx.currentTime);
       this.bgm.gain.setValueAtTime(this._ducked ? this.bgmLevel * 0.22 : this.bgmLevel, this.ctx.currentTime);
     }
@@ -456,9 +484,9 @@ const Sound = {
     const gen = ++this.musicGen;
     this.currentTheme = id;
     this.musicVol = vol ?? (id === 'lobby' ? 0.22 : 0.42); // en la sala, de fondo: que se pueda hablar
-    if (this.paused || this.muted || this.musicOff) return;
+    if (this.paused || this.muted || this.musicOff || this.videoMuted) return;
     this.loadCatalog().then(() => {
-      if (gen !== this.musicGen || this.paused || this.currentTheme !== id || this.muted || this.musicOff) return;
+      if (gen !== this.musicGen || this.paused || this.videoMuted || this.currentTheme !== id || this.muted || this.musicOff) return;
       const url = this.pickTrackUrl(id);
       const audio = new Audio(url);
       audio.loop = true;
@@ -479,15 +507,15 @@ const Sound = {
       if (p && p.then) {
         p.then(() => {
           if (gen !== this.musicGen) { try { audio.pause(); } catch {} return; }
-          if (!this.paused && this.track === audio && !this.muted && !this.musicOff) this.fadeTrack(audio, this.musicVol, 350);
+          if (!this.paused && !this.videoMuted && this.track === audio && !this.muted && !this.musicOff) this.fadeTrack(audio, this.musicVol, 350);
           else { try { audio.pause(); } catch {} }
         }).catch(err => {
           // Si el navegador aún bloquea autoplay o se pausó durante la carga, no degradar a sintetizador.
-          if (gen !== this.musicGen || this.paused || this.muted || this.musicOff) return;
+          if (gen !== this.musicGen || this.paused || this.videoMuted || this.muted || this.musicOff) return;
           if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) return;
           fallback();
         });
-      } else if (!this.paused) {
+      } else if (!this.paused && !this.videoMuted) {
         this.fadeTrack(audio, this.musicVol, 350);
       } else {
         try { audio.pause(); } catch {}
@@ -495,7 +523,7 @@ const Sound = {
     });
   },
   synthMusic(id) {
-    if (this.paused || this.currentTheme !== id || !this.ready() || this.musicOff) return;
+    if (this.paused || this.videoMuted || this.currentTheme !== id || !this.ready() || this.musicOff) return;
     this.synthActive = true;
     if (this.bgm && this.ctx) {
       this.bgm.gain.cancelScheduledValues(this.ctx.currentTime);

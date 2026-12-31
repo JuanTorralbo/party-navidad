@@ -111,3 +111,143 @@ class WhoView extends WinterPanel {
   event() {}
   over(s) { this.state(s); if (s.winner !== null) Sound.gold(); super.over(s); }
 }
+
+const WA_LABELS = { yes: ['✅', 'SÍ', 'yes'], no: ['❌', 'NO', 'no'], maybe: ['🤷', 'A VECES', 'maybe'], hot: ['🔥', '¡CALIENTE!', 'hot'] };
+class WhoAmIView extends WinterPanel {
+  start(s) { this.box.className = 'whoami'; this.key = ''; this.s = null; this.state(s); }
+  ansHtml(a) {
+    const [ic, lbl, cls] = WA_LABELS[a.v] || WA_LABELS.maybe;
+    return `<div class="wa-ans ${cls}">${avatarImg(a)}<span>${esc(a.name)}</span><b>${ic} ${lbl}</b></div>`;
+  }
+  tryHtml(t) {
+    return `<span class="wa-try ${t.close ? 'close' : ''}">${t.close ? '🔥 ¡Casi! ' : '❌ '}${esc(t.text)}</span>`;
+  }
+  state(s) {
+    const prev = this.s;
+    this.s = s;
+    const key = `${s.phase}|${s.round}|${s.guesser}|${s.clues?.length || 0}|${s.confirms || 0}|${s.needConfirms || 1}|${s.people?.length || 0}`;
+    if (key === this.key && prev) return;
+    const sameTurn = prev && prev.phase === 'turn' && s.phase === 'turn' && prev.round === s.round && prev.guesser === s.guesser;
+    const freshTurn = !prev || prev.round !== s.round || prev.phase !== s.phase;
+    this.key = key;
+    if (sameTurn && this.box.querySelector('.wa-clues')) {
+      const cluesEl = this.box.querySelector('.wa-clues');
+      cluesEl.innerHTML = [0, 1, 2].map(i => {
+        const c = s.clues?.[i];
+        return c
+          ? `<div class="wa-clue on"><i>💡</i><span>${esc(c)}</span></div>`
+          : `<div class="wa-clue off"><i>🔒</i><span>Pista ${i + 1} disponible</span></div>`;
+      }).join('');
+      const hero = this.box.querySelector('.wa-hero');
+      let confEl = hero?.querySelector('.wa-conf');
+      if (s.confirms > 0) {
+        const txt = `🗣️ Confirmando acierto de voz: ${s.confirms}/${s.needConfirms}`;
+        if (!confEl && hero) { confEl = document.createElement('div'); confEl.className = 'wa-conf'; hero.appendChild(confEl); }
+        if (confEl) confEl.textContent = txt;
+      } else if (confEl) confEl.remove();
+      const foot = this.box.querySelector('footer');
+      if (foot) {
+        const order = [...s.people].sort((a, b) => b.points - a.points);
+        foot.innerHTML = order.map(p => `<div class="face ${s.scores ? 't' + p.team : 'solo'} ${p.id === s.guesser ? 'in' : ''} ${p.gained ? 'won' : ''}">${avatarImg(p)}<span>${esc(p.name)}</span><small>${p.points}${p.gained ? ` <b>+${p.gained}</b>` : ''}</small></div>`).join('');
+      }
+      return;
+    }
+    this.close();
+    if (s.phase === 'countdown' || s.round < 0) {
+      this.box.innerHTML = `<header><span class="topic">🏷️ ¿Qué soy yo?</span><span class="tps">${this.teams(s.scores)}</span></header><div class="q"><h1>¡Atentos a vuestro móvil!</h1><p style="font-size:3.2vh;color:var(--soft);margin-top:1.4vh">Todos veréis la tarjeta secreta menos quien adivina</p></div><footer>${(s.people || []).map(p => `<div class="face ${s.scores ? 't' + p.team : 'solo'}">${avatarImg(p)}<span>${esc(p.name)}</span></div>`).join('')}</footer>`;
+      return;
+    }
+    const g = s.people.find(p => p.id === s.guesser) || { name: '?', look: 0, color: 0 };
+    const rev = s.phase === 'reveal' || s.phase === 'finished';
+    const order = [...s.people].sort((a, b) => b.points - a.points);
+    const out = s.outcome;
+    const resLine = out
+      ? (out.won ? (out.how === 'voice' ? `🗣️ ¡Acertado de voz! +${out.gained}` : `🎯 ¡Acertado! +${out.gained}`)
+        : out.how === 'pass' ? '⏭️ Se ha rendido' : '⏰ ¡Se acabó el tiempo!')
+      : '';
+    const cluesSlots = [0, 1, 2].map(i => {
+      const c = s.clues?.[i];
+      return c
+        ? `<div class="wa-clue on"><i>💡</i><span>${esc(c)}</span></div>`
+        : `<div class="wa-clue off"><i>🔒</i><span>Pista ${i + 1} disponible</span></div>`;
+    }).join('');
+    const confPill = !rev && s.confirms > 0
+      ? `<div class="wa-conf">🗣️ Confirmando acierto de voz: ${s.confirms}/${s.needConfirms}</div>`
+      : '';
+    const animateFlip = rev && prev && prev.phase === 'turn';
+    this.box.innerHTML = `<header><span class="topic">${esc(s.category || '🏷️ ¿Qué soy yo?')}</span><span class="num">Turno ${s.round + 1} de ${s.total}</span><span class="tps">${this.teams(s.scores)}</span></header>
+      <div class="time"><i></i></div>
+      <div class="wa-main">
+        <div class="wa-hero">
+          <div class="wa-who">${avatarImg(g)}<div><small>${rev ? 'La tarjeta de' : 'Adivina ahora'}</small><b>${esc(g.name)}</b></div></div>
+          <div class="wa-card${rev && !animateFlip ? ' flip' : ''}${out?.won ? ' won' : ''}">
+            <div class="wa-face wa-front">
+              <div class="wa-qmark">?</div>
+              <strong>${esc(s.category || 'Secreto')}</strong>
+              <small>Todos lo ven en su móvil menos ${esc(g.name)}</small>
+            </div>
+            <div class="wa-face wa-back">
+              <div class="wa-emo">${esc(s.card?.emoji || '🏷️')}</div>
+              <strong>${esc(s.card?.word || '')}</strong>
+              ${resLine ? `<em class="${out?.won ? 'ok' : 'no'}">${esc(resLine)}</em>` : ''}
+            </div>
+          </div>
+          ${confPill}
+        </div>
+        <div class="wa-side">
+          <div class="wa-clues">${cluesSlots}</div>
+          <div class="wa-feed" id="waFeed">${(s.answers || []).slice(-6).reverse().map(a => this.ansHtml(a)).join('') || '<p class="wa-empty">Pregunta al salón en voz alta · El salón responde en sus móviles</p>'}</div>
+          <div class="wa-tries" id="waTries">${(s.attempts || []).slice(-5).map(t => this.tryHtml(t)).join('')}</div>
+        </div>
+      </div>
+      <footer>${order.map(p => `<div class="face ${s.scores ? 't' + p.team : 'solo'} ${p.id === s.guesser ? 'in' : ''} ${p.gained ? 'won' : ''}">${avatarImg(p)}<span>${esc(p.name)}</span><small>${p.points}${p.gained ? ` <b>+${p.gained}</b>` : ''}</small></div>`).join('')}</footer>`;
+    if (animateFlip) {
+      const cardEl = this.box.querySelector('.wa-card');
+      if (cardEl) { void cardEl.offsetWidth; requestAnimationFrame(() => cardEl.classList.add('flip')); }
+    }
+    const bar = this.box.querySelector('.time i');
+    if (s.phase === 'turn' && s.endsAt) {
+      this.bar(bar, s.startsAt, s.endsAt);
+      for (let n = 5; n > 0; n--) if (s.endsAt - n * 1000 > viewNow()) this.later(s.endsAt - n * 1000, () => Sound.tickHot());
+    } else if (bar) bar.style.transform = 'scaleX(0)';
+    if (freshTurn && s.phase === 'turn') {
+      Sound.go();
+      const catClean = (s.category || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+      Sound.say(`Turno de ${g.name}. Categoría: ${catClean}`, { rate: 1.05, priority: true });
+    }
+  }
+  event(e) {
+    if (e.type === 'ans' && e.item) {
+      const feed = $('waFeed');
+      if (feed) {
+        feed.querySelector('.wa-empty')?.remove();
+        feed.insertAdjacentHTML('afterbegin', this.ansHtml(e.item));
+        while (feed.children.length > 6) feed.lastElementChild.remove();
+      }
+      if (e.item.v === 'hot') { Sound.streak(2); Stage.flash('#ffd166', 0.12); }
+      else if (e.item.v === 'yes') Sound.pop();
+      else if (e.item.v === 'no') Sound.tone(240, { dur: 0.08, vol: 0.14 });
+      else Sound.flip();
+    } else if (e.type === 'attempt') {
+      const tries = $('waTries');
+      if (tries) {
+        tries.insertAdjacentHTML('beforeend', this.tryHtml(e));
+        while (tries.children.length > 5) tries.firstElementChild.remove();
+      }
+      e.close ? Sound.streak(1) : Sound.wrong();
+    } else if (e.type === 'clue') {
+      Sound.bell(880, 0, 0.14);
+      if (e.text) Sound.say(`Pista ${e.n}. ${e.text}`, { rate: 1.04 });
+    } else if (e.type === 'solved') {
+      Stage.flash('#ffd166', 0.25); Stage.shake(0.32);
+      Stage.burst(this.W * 0.34, this.H * 0.5, ['#ffd166', '#57e38d', '#ffffff'], 28, 6);
+      Sound.gold();
+      if (typeof burstConfetti === 'function') burstConfetti();
+      if (e.card?.word) Sound.say(`¡Correcto! Era ${e.card.word}`, { rate: 1.06, priority: true });
+    } else if (e.type === 'miss') {
+      Sound.wrong();
+      if (e.card?.word) Sound.say(`Se acabó. Era ${e.card.word}`, { rate: 1.04, priority: true });
+    }
+  }
+  over(s) { this.close(); this.s = { ...this.s, ...s, phase: 'finished' }; super.over(s); }
+}

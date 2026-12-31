@@ -58,7 +58,7 @@ function create(room, io, opts = {}) {
     id: meta.id, startAt: m.startAt, width: W, g: G, hand: HAND, reach: REACH, fort: FORT, worth, sleigh: SLEIGH, sleighs,
     people: list().map(({ id, name, team, look, color, x, frozenUntil, giant }) => ({ id, name, team, look, color, x, frozenUntil, giant })), ...state(),
   });
-  const push = coalesce(() => io.toHost('game:state', state()), 16);
+  const push = coalesce(() => io.toHost('game:state', state()), 33);
   const toBoth = (p, ev) => { io.toHost('game:event', { ...ev, id: p.id }); io.toPlayer(p.id, 'game:event', ev); };
 
   io.toHost('game:start', hostState());
@@ -95,8 +95,8 @@ function create(room, io, opts = {}) {
     balls.set(ball.n, ball);
     p.thrown++; p.up = true; p.a = a; p.p = 0; p.reloadAt = t + RELOAD_MS; p.downAt = p.exposedUntil = t + EXPOSED_MS;
     const { n, owner, team, t0, x0, y0, vx, vy, big } = ball;
-    io.toHost('game:event', { type: 'throw', ball: { n, owner, team, t0, x0, y0, vx, vy, big } });
-    push();
+    io.toHost('game:event', { type: 'throw', ball: { n, owner, team, t0: Math.round(t0), x0: +x0.toFixed(2), y0: +y0.toFixed(2), vx: +vx.toFixed(2), vy: +vy.toFixed(2), big } });
+    push.flush();
   }
 
   const at = (b, t) => { const s = (t - b.t0) / 1000; return [b.x0 + b.vx * s, b.y0 + b.vy * s - G * s * s / 2]; };
@@ -111,7 +111,7 @@ function create(room, io, opts = {}) {
       io.toPlayers('game:event', { type: 'blizzard' });
       push();
     }
-    for (const p of list()) if (t >= p.downAt) duck(p);
+    for (const p of people.values()) if (t >= p.downAt) duck(p);
     for (const b of balls.values()) {
       if (m.phase !== 'playing') return;
       for (let k = b.last; k < t && balls.has(b.n) && m.phase === 'playing';) { k = Math.min(t, k + 8); collide(b, k); }
@@ -124,31 +124,40 @@ function create(room, io, opts = {}) {
     if (!p || p.giant || ++p.charge < GIANT_AT) return;
     p.giant = true; toBoth(p, { type: 'giant' });
   }
+  function endBall(b, how, x, y, t, extra) {
+    balls.delete(b.n);
+    io.toHost('game:event', { type: 'land', n: b.n, how, x: +x.toFixed(2), y: +y.toFixed(2), t: Math.round(t), ...extra });
+  }
   function collide(b, t) {
-    const [x, y] = at(b, t), end = (how, extra) => { balls.delete(b.n); io.toHost('game:event', { type: 'land', n: b.n, how, x: +x.toFixed(2), y: +y.toFixed(2), t, ...extra }); };
+    const sSec = (t - b.t0) / 1000;
+    const x = b.x0 + b.vx * sSec, y = b.y0 + b.vy * sSec - G * sSec * sSec / 2;
     const owner = people.get(b.owner);
-    const s = sleighs.find(s => !s.gone && t >= s.t0 && t <= s.t0 + SLEIGH.dur);
-    if (s && near(x, y, sleighX(s, t), SLEIGH.y, SLEIGH.r)) { s.gone = true; end('sleigh', { pass: sleighs.indexOf(s) }); return point(owner, b.team, Math.round(worth[b.team] * SLEIGH.points / HIT), 'sleigh'); }
+    let hitSleigh = null, passIdx = -1;
+    for (let i = 0; i < sleighs.length; i++) {
+      const s = sleighs[i];
+      if (!s.gone && t >= s.t0 && t <= s.t0 + SLEIGH.dur) { hitSleigh = s; passIdx = i; break; }
+    }
+    if (hitSleigh && near(x, y, sleighX(hitSleigh, t), SLEIGH.y, SLEIGH.r)) { hitSleigh.gone = true; endBall(b, 'sleigh', x, y, t, { pass: passIdx }); return point(owner, b.team, Math.round(worth[b.team] * SLEIGH.points / HIT), 'sleigh'); }
     for (const p of people.values()) {
       const ahead = (x - p.x) * (p.team ? -1 : 1);
       const more = b.big ? 0.5 : 0, wall = y < FORT.h + more && ahead > -FORT.back && ahead < FORT.front;
       const struck = (p.up && (near(x, y, p.x, 2.25, 0.68 + more) || near(x, y, p.x, 1.6, 0.55 + more))) || (b.big && wall);
       if (p.team !== b.team && t > p.safeUntil && struck) {
         p.frozenUntil = t + FREEZE_MS; p.safeUntil = p.frozenUntil + SAFE_MS; p.taken++;
-        duck(p); end('hit', { victim: p.id, big: b.big }); charge(p); charge(owner);
+        duck(p); endBall(b, 'hit', x, y, t, { victim: p.id, big: b.big }); charge(p); charge(owner);
         toBoth(p, { type: 'frozen', until: p.frozenUntil, by: owner?.name || '' });
         return point(owner, b.team, worth[b.team] * (blizzard ? 2 : 1), 'hit');
       }
-      if (!b.big && p.team !== b.team && y < FORT.h && ahead > -FORT.back && ahead < FORT.front) return end('wall');
+      if (!b.big && p.team !== b.team && y < FORT.h && ahead > -FORT.back && ahead < FORT.front) return endBall(b, 'wall', x, y, t);
     }
-    if (y <= 0.05) return end('ground');
+    if (y <= 0.05) return endBall(b, 'ground', x, y, t);
     if (x < -4 || x > W + 4) balls.delete(b.n);
   }
 
   function point(p, team, points, how) {
     scores[team] += points;
     if (p) { p.hits++; p.points += points; toBoth(p, { type: 'score', points, how }); }
-    push();
+    push.flush();
     if (sudden) finish();
   }
 

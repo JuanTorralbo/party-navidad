@@ -144,7 +144,12 @@ class RaceView {
       x.save(); x.translate(px, gy); x.rotate(shake); x.drawImage(this.obstacles[(j * 7 + 3) % 4], -m, -1.5 * m, 2 * m, 1.7 * m); x.restore();
     });
 
-    const mine = [...this.runners.values()].filter(r => r.team === i).sort((a, b) => b.slot - a.slot);
+    if (this._lanesSz !== this.runners.size) {
+      this._lanesSz = this.runners.size;
+      this._lanes = [0, 1].map(ti => [...this.runners.values()].filter(r => r.team === ti).sort((a, b) => b.slot - a.slot));
+      this._leads = this._lanes.map(arr => arr.length ? arr[arr.length - 1].slot : 0);
+    }
+    const mine = this._lanes[i];
     const server = viewNow();
     for (const r of mine) {
       const p = (server - r.takeoff) / this.s.jumpMs;
@@ -161,7 +166,7 @@ class RaceView {
     const turbo = moving && server < T.turbo;
     if (turbo && Math.random() < s * 60) this.particles.push({ x: sx - 1.4 * m, y: i * lh + gy - (0.4 + Math.random() * 1.6) * m, vx: -(2 + Math.random() * 5) * m, vy: (Math.random() - 0.6) * 1.4 * m, g: 1.2 * m, r: m * (0.12 + Math.random() * 0.2), life: 1, decay: 1.5, gold: true });
     this.magic(x, i, T, turbo ? (T.turbo - server) / 3000 : 0, dt);
-    const lead = Math.min(...mine.map(r => r.slot));
+    const lead = this._leads[i];
     for (const r of mine) {
       const px = this.runnerX(r), tripped = now - r.trippedAt < 420, y = gy - r.y * m;
       const k = 1 - 0.4 * r.y / JUMP_HEIGHT;

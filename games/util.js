@@ -81,8 +81,12 @@ const NEXT_MS = 7500;      // y el de cada partida, cuando se juegan varias segu
 const MIN_GRACE = 100, MAX_LAG = 250;
 function noteLag(player, sentAt) {
   if (!player || !Number.isFinite(sentAt)) return;
-  const late = clamp(now() - sentAt, 0, MAX_LAG);
-  player.lag = Math.max(late, (player.lag ?? 0) * 0.995);
+  const t = now();
+  const late = clamp(t - sentAt, 0, MAX_LAG);
+  const dt = Math.max(0, t - (player._lagAt ?? t));
+  player._lagAt = t;
+  // Decaimiento por tiempo real (tau = 4 s): un pico aislado de 250 ms vuelve a lo normal en ~4.5 s en vez de minutos.
+  player.lag = Math.max(late, (player.lag ?? 0) * Math.exp(-dt / 4000));
 }
 // Cuánto hay que esperar antes de castigar, por si su toque viene de camino. 100 ms cubren los picos
 // sueltos de una WiFi normal; solo a quien la tiene peor se le da más. Acertar no espera nunca.

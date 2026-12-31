@@ -1,8 +1,8 @@
 // Pantalla grande: sala, selector de juego, modo fiesta y partida.
 // Cada juego es una vista con: resize(W,H,k), start(s), state(s), event(e), over(s), frame(ctx,dt).
-const VIEWS = { 'karts': KartView, 'polilla': MothView, 'impostor': ImpostorView, 'quien': WhoView, 'duendes': ElfView, 'bandeja-de-nieve': SnowTrayView, 'caza-el-color': ColorHuntView, 'sopla-el-regalo': BlowGiftView, 'agita-la-zambomba': ShakeRhythmView, 'estatua-de-hielo': IceStatueView, 'camarero-navideno': WaiterView, 'quiz': QuizView, 'bolas-de-nieve': SnowballView, 'papa-noel': SantaView, 'carrera-de-renos': RaceView, 'dibuja': DrawView, 'apaga-la-llama': FlameView, 'domino': DominoView, 'oca': OcaView, 'parchis': ParchisView, 'ahorcado': HangmanView, 'bingo': BingoView, 'serpientes': SnakeView, 'flota': FleetView, 'stop': StopView, 'calibrar': CalibrateView };
-const GO_TEXT = { 'karts': '¡Gas!', 'polilla': '¡Haced trampas!', 'impostor': '¡Al móvil!', 'quien': '¡Preguntad!', 'duendes': '¡A cazar!', 'bandeja-de-nieve': '¡Plano!', 'caza-el-color': '¡A buscar!', 'sopla-el-regalo': '¡A soplar!', 'agita-la-zambomba': '¡A agitar!', 'estatua-de-hielo': '¡Posturas!', 'camarero-navideno': '¡Equilibrio!', 'quiz': '¡Vamos!', 'bolas-de-nieve': '¡Fuego!', 'papa-noel': '¡Adelante!', 'carrera-de-renos': '¡A correr!', 'dibuja': '¡A dibujar!', 'apaga-la-llama': '¡TOCA!', 'domino': '¡Al dominó!', 'oca': '¡A tirar!', 'parchis': '¡A jugar!', 'ahorcado': '¡A adivinar!', 'bingo': '¡Suerte!', 'serpientes': '¡A comer!', 'flota': '¡Al ataque!', 'stop': '¡Atentos!', 'calibrar': 'Mira el anillo' };
-const MUSIC = { 'karts': 'race', 'polilla': 'lobby', 'impostor': 'lobby', 'quien': 'lobby', 'quiz': 'lobby', 'bandeja-de-nieve': 'party', 'caza-el-color': 'rush', 'sopla-el-regalo': 'festive', 'agita-la-zambomba': 'rush', 'estatua-de-hielo': 'festive', 'camarero-navideno': 'party', 'carrera-de-renos': 'race', 'bolas-de-nieve': 'party', 'duendes': 'party', 'apaga-la-llama': 'rush', 'dibuja': 'festive', 'domino': 'festive', 'oca': 'party', 'parchis': 'festive', 'ahorcado': 'festive', 'bingo': 'festive', 'serpientes': 'rush', 'flota': 'party', 'stop': 'lobby' };
+const VIEWS = { 'karts': KartView, 'polilla': MothView, 'impostor': ImpostorView, 'quien': WhoView, 'que-soy': WhoAmIView, 'duendes': ElfView, 'bandeja-de-nieve': SnowTrayView, 'caza-el-color': ColorHuntView, 'sopla-el-regalo': BlowGiftView, 'agita-la-zambomba': ShakeRhythmView, 'estatua-de-hielo': IceStatueView, 'camarero-navideno': WaiterView, 'quiz': QuizView, 'adivina-la-cancion': SongView, 'bolas-de-nieve': SnowballView, 'papa-noel': SantaView, 'carrera-de-renos': RaceView, 'dibuja': DrawView, 'apaga-la-llama': FlameView, 'domino': DominoView, 'oca': OcaView, 'parchis': ParchisView, 'ahorcado': HangmanView, 'bingo': BingoView, 'serpientes': SnakeView, 'flota': FleetView, 'stop': StopView, 'calibrar': CalibrateView };
+const GO_TEXT = { 'karts': '¡Gas!', 'polilla': '¡Haced trampas!', 'impostor': '¡Al móvil!', 'quien': '¡Preguntad!', 'que-soy': '¡A preguntar!', 'duendes': '¡A cazar!', 'bandeja-de-nieve': '¡Plano!', 'caza-el-color': '¡A buscar!', 'sopla-el-regalo': '¡A soplar!', 'agita-la-zambomba': '¡A agitar!', 'estatua-de-hielo': '¡Posturas!', 'camarero-navideno': '¡Equilibrio!', 'quiz': '¡Vamos!', 'adivina-la-cancion': '¡Oído!', 'bolas-de-nieve': '¡Fuego!', 'papa-noel': '¡Adelante!', 'carrera-de-renos': '¡A correr!', 'dibuja': '¡A dibujar!', 'apaga-la-llama': '¡TOCA!', 'domino': '¡Al dominó!', 'oca': '¡A tirar!', 'parchis': '¡A jugar!', 'ahorcado': '¡A adivinar!', 'bingo': '¡Suerte!', 'serpientes': '¡A comer!', 'flota': '¡Al ataque!', 'stop': '¡Atentos!', 'calibrar': 'Mira el anillo' };
+const MUSIC = { 'karts': 'race', 'polilla': 'lobby', 'impostor': 'lobby', 'quien': 'lobby', 'que-soy': 'lobby', 'quiz': 'lobby', 'adivina-la-cancion': 'lobby', 'bandeja-de-nieve': 'party', 'caza-el-color': 'rush', 'sopla-el-regalo': 'festive', 'agita-la-zambomba': 'rush', 'estatua-de-hielo': 'festive', 'camarero-navideno': 'party', 'carrera-de-renos': 'race', 'bolas-de-nieve': 'party', 'duendes': 'party', 'apaga-la-llama': 'rush', 'dibuja': 'festive', 'domino': 'festive', 'oca': 'party', 'parchis': 'festive', 'ahorcado': 'festive', 'bingo': 'festive', 'serpientes': 'rush', 'flota': 'party', 'stop': 'lobby' };
 
 // ---------- Conexión ----------
 let roomUrl = '', knownHumans = null, isMiniHost = !MINI, lobbyDirty = false;
@@ -49,9 +49,16 @@ socket.on('mini:host', d => { // le toca hacer de tele: sigue la fiesta por dond
   renderLobby(d.lobby);
 });
 socket.on('lobby', renderLobby);
+socket.on('host:qr', d => {
+  if (!d?.url || !d?.qr) return;
+  roomUrl = d.url;
+  $('qr').src = d.qr;
+  $('url').textContent = d.url.replace(/^https?:\/\//, '').split('?')[0];
+});
 socket.on('ranking', showRanking);
 let reactStamp = [], lastComboAt = 0;
 socket.on('react', d => {
+  if (MINI) return;
   const layer = $('reactLayer'); if (!layer || !d?.emoji) return;
   if (layer.childElementCount >= 20) layer.firstElementChild?.remove();
   const el = document.createElement('div');
@@ -81,6 +88,7 @@ socket.on('react', d => {
   }
 });
 socket.on('poke', d => {
+  if (MINI) return;
   const layer = $('reactLayer'); if (!layer || !d?.from || !d?.to) return;
   const chip = document.querySelector(`.chip[data-id="${d.to.id}"]`);
   if (chip) {
@@ -203,8 +211,12 @@ function renderLobby(l) {
   wasAllReady = allReady;
   $('score').textContent = `${l.score[0]} – ${l.score[1]}`;
   const cam = $('camBadge');
-  cam.textContent = l.secure ? '📸 Cámara y volante listos' : '⚠️ Sin HTTPS (sin cámara)';
-  cam.className = `badge ${l.secure ? 'ok' : 'warn'}`;
+  cam.textContent = l.qrLan ? '🏠 QR del wifi de casa' : l.publicUrl ? '🌐 Internet (4G/5G) + WiFi · HTTPS' : l.secure ? '📸 Cámara y volante listos' : '⚠️ Sin HTTPS (sin cámara)';
+  const qm = $('qrMode');
+  qm.hidden = l.qrLan == null; qm.dataset.lan = l.qrLan ? 1 : '';
+  qm.textContent = l.qrLan ? '🌐 Cambiar a QR de internet' : '🏠 Cambiar a QR del wifi';
+  qm.title = l.qrLan ? 'Para quien juega con datos móviles' : 'Va directo, con menos retardo. Solo para móviles conectados al wifi de casa';
+  cam.className = `badge ${l.publicUrl || l.secure ? 'ok' : 'warn'}`;
   [0, 1].forEach(t => {
     const list = l.players.filter(p => p.team === t);
     $('c' + t).textContent = list.length ? `(${list.length})` : '';
@@ -260,7 +272,7 @@ const bothTeams = () => [0, 1].every(t => lobby.players.some(p => p.team === t))
 let favs = [], catFilter = 'all';
 const REAL_GAMES = ['duendes', 'karts', 'bandeja-de-nieve', 'caza-el-color', 'sopla-el-regalo', 'agita-la-zambomba', 'estatua-de-hielo', 'camarero-navideno'];
 const ACTION_GAMES = ['karts', 'bolas-de-nieve', 'papa-noel', 'carrera-de-renos', 'apaga-la-llama', 'serpientes'];
-const PARTY_GAMES = ['polilla', 'impostor', 'quien', 'quiz', 'dibuja', 'stop'];
+const PARTY_GAMES = ['polilla', 'impostor', 'quien', 'que-soy', 'quiz', 'adivina-la-cancion', 'dibuja', 'stop'];
 const CLASSICS = ['bingo', 'serpientes', 'flota', 'stop', 'domino', 'oca', 'parchis', 'ahorcado'];
 function inCategory(id, cat) {
   if (cat === 'all') return true;
@@ -407,12 +419,13 @@ function buildGames(games) { // una sola vez: las miniaturas salen del propio ju
   const key = games.map(g => g.id).join();
   if (key === drawn) return sortGames();
   drawn = key;
-  $('games').innerHTML = games.map(g => {
-    const mode = g.id === 'duendes' || g.id === 'caza-el-color' ? '<b class="tag ar">📸 Cámara</b>'
-      : g.id === 'sopla-el-regalo' ? '<b class="tag ar">🎤 Micrófono</b>'
-      : ['karts', 'bandeja-de-nieve', 'agita-la-zambomba', 'estatua-de-hielo', 'camarero-navideno'].includes(g.id) ? '<b class="tag ar">📱 Sensor</b>' : '';
+  $('games').innerHTML = games.map((g, idx) => {
+    const mode = g.id === 'duendes' || g.id === 'caza-el-color' ? '<b class="tag ar">📸<small> Cámara</small></b>'
+      : g.id === 'sopla-el-regalo' ? '<b class="tag ar">🎤<small> Micrófono</small></b>'
+      : g.id === 'adivina-la-cancion' ? '<b class="tag ar">🎵<small> Karaoke</small></b>'
+      : ['karts', 'bandeja-de-nieve', 'agita-la-zambomba', 'estatua-de-hielo', 'camarero-navideno'].includes(g.id) ? '<b class="tag ar">📱<small> Sensor</small></b>' : '';
     const range = `<b class="tag">${g.minPlayers}${g.maxPlayers ? '–' + g.maxPlayers : '+'} jug.</b>`;
-    return `<div class="gcard" data-id="${g.id}"><button class="game" data-id="${g.id}"><canvas style="display:none"></canvas><img class="cover" src="/img/cover-${g.id}.jpg" alt=""><div class="tags">${mode}${range}</div><span><b>${esc(g.name)}</b><i>${esc(g.description)}</i><em></em></span></button><button class="fav" type="button"></button></div>`;
+    return `<div class="gcard" data-id="${g.id}"><button class="game" data-id="${g.id}"><canvas style="display:none"></canvas><img class="cover" decoding="async"${idx >= 8 ? ' loading="lazy"' : ''} src="/img/cover-${g.id}.jpg" alt=""><div class="tags">${mode}${range}</div><span><b>${esc(g.name)}</b><i>${esc(g.description)}</i><em></em></span></button><button class="fav" type="button"></button></div>`;
   }).join('');
   sortGames();
   games.forEach(g => {
@@ -516,6 +529,7 @@ function drawThumb(id, canvas) {
 $('shuffle').onclick = () => socket.emit('host:shuffle');
 $('bots').onclick = () => socket.emit('host:bots');
 $('clearbots').onclick = () => socket.emit('host:clearbots');
+$('qrMode').onclick = () => socket.emit('host:qrmode', !$('qrMode').dataset.lan);
 $('copyUrl').onclick = async () => {
   if (!roomUrl) return;
   try { await navigator.clipboard.writeText(roomUrl); } catch { const i = document.createElement('input'); i.value = roomUrl; document.body.appendChild(i); i.select(); document.execCommand('copy'); i.remove(); }
@@ -537,7 +551,9 @@ const updateAudioUI = () => {
   if ($('pauseMusic')) $('pauseMusic').textContent = Sound.musicOff ? '🎵 Música: no' : '🎵 Música: sí';
   if ($('pauseVoice')) $('pauseVoice').textContent = Sound.voiceOff ? '🗣️ Voz: no' : '🗣️ Voz: sí';
   if ($('trackNow')) $('trackNow').textContent = trackLabel();
-  $('audioHint').hidden = !Sound.isLocked();
+  // Se quita un poco después: si desapareciera en mitad del primer clic, los botones se moverían y el clic se perdería.
+  if (Sound.isLocked()) $('audioHint').hidden = false; else setTimeout(() => { $('audioHint').hidden = !Sound.isLocked(); }, 600);
+  Stage.view?.onMute?.(Sound.muted);
 };
 Sound.onState = updateAudioUI;
 $('mute').onclick = () => { Sound.unlock(); Sound.toggle(); updateAudioUI(); };
@@ -594,9 +610,10 @@ function moveGridFocus(key) {
   if (!cards.length) { $('bots')?.focus(); return; }
   const idx = cards.indexOf(document.activeElement);
   if (idx < 0) { cards[0].focus(); cards[0].scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
-  const r0 = cards[0].getBoundingClientRect();
+  const allVisible = [...document.querySelectorAll('.gcard:not([hidden])')];
+  const r0 = allVisible[0].getBoundingClientRect();
   let cols = 1;
-  while (cols < cards.length && Math.abs(cards[cols].getBoundingClientRect().top - r0.top) < 12) cols++;
+  while (cols < allVisible.length && Math.abs(allVisible[cols].getBoundingClientRect().top - r0.top) < 12) cols++;
   let next = idx;
   if (key === 'ArrowRight') next = Math.min(cards.length - 1, idx + 1);
   else if (key === 'ArrowLeft') next = Math.max(0, idx - 1);
@@ -609,6 +626,16 @@ const CAT_KEYS = ['all', 'playable', 'fav', 'real', 'action', 'party', 'classic'
 addEventListener('pointerdown', () => { if (!window.gamePaused) Sound.unlock(); });
 addEventListener('keydown', e => {
   if (!window.gamePaused) Sound.unlock();
+  if (e.key === 'Escape') {
+    if ($('filmBox').firstChild) return closeFilm();
+    if ([$('help'), $('tuneBox'), $('rankBox'), $('audioBox'), $('rouletteBox')].some(d => d && d.style.display === 'flex')) { closeRoulette(); closeHelp(); return; }
+    if ($('quitBox').style.display === 'flex') { $('quitBox').style.display = 'none'; return; }
+    if (window.gamePaused) { socket.emit('host:pause', false); return; }
+    if (Stage.view) { askQuit(); return; }
+    if (party) { $('pPause')?.click(); return; }
+    if ($('partyBox').style.display === 'flex') { $('partyBox').style.display = 'none'; sendPanel(); }
+    return;
+  }
   if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
   if (!e.ctrlKey && !e.metaKey && !e.altKey) {
     const k = e.key.toLowerCase();
@@ -622,14 +649,6 @@ addEventListener('keydown', e => {
       if (k >= '1' && k <= '7') { const c = CAT_KEYS[Number(k) - 1]; if (c) { e.preventDefault(); showKbdHint(); catFilter = c; applyFilter(); return; } }
     }
   }
-  if (e.key !== 'Escape') return;
-  if ($('filmBox').firstChild) return closeFilm();
-  if ([$('help'), $('tuneBox'), $('rankBox'), $('audioBox'), $('rouletteBox')].some(d => d && d.style.display === 'flex')) { closeRoulette(); closeHelp(); }
-  else if ($('quitBox').style.display === 'flex') $('quitBox').style.display = 'none';
-  else if (window.gamePaused) socket.emit('host:pause', false);
-  else if (Stage.view) askQuit();
-  else if (party) $('pPause')?.click();
-  else if ($('partyBox').style.display === 'flex') { $('partyBox').style.display = 'none'; sendPanel(); }
 });
 for (const id of ['help', 'tuneBox', 'rankBox', 'audioBox', 'rouletteBox', 'quitBox', 'partyBox']) {
   const m = $(id);
@@ -646,14 +665,15 @@ function showHelp(g) {
   $('helpTitle').textContent = g.name;
   const now = optionsOf(g, lastOpts[g.id], bothTeams());
   drawOptions($('choices'), g, now, bothTeams(), o => { $('helpList').innerHTML = gameRules(g, o.mode).map(t => `<li>${esc(t)}</li>`).join(''); });
-  $('help').style.display = 'flex'; $('help').firstElementChild.scrollTop = 0;
+  $('help').style.display = 'flex';
+  if ($('helpMid')) $('helpMid').scrollTop = 0;
   $('helpGo').onclick = () => { remember(g.id, now); closeHelp(); socket.emit('host:start', g.id, now); };
   $('helpGo').focus({ preventScroll: true });
 }
 // Lo elegido en cada juego se recuerda para la próxima vez.
 const lastOpts = store.get('opts') || {};
 const remember = (id, o) => { lastOpts[id] = { ...o }; store.set('opts', lastOpts); };
-function closeHelp() { $('help').style.display = $('tuneBox').style.display = $('rankBox').style.display = 'none'; if ($('audioBox')) $('audioBox').style.display = 'none'; }
+function closeHelp() { closeRoulette(); $('help').style.display = $('tuneBox').style.display = $('rankBox').style.display = 'none'; if ($('audioBox')) $('audioBox').style.display = 'none'; }
 $('helpBack').onclick = $('tuneBack').onclick = $('rankBack').onclick = closeHelp;
 if ($('audioBack')) $('audioBack').onclick = closeHelp;
 
@@ -672,10 +692,9 @@ function podiumStageHtml(entries, valOf, unit = ' pts') {
   const top3 = entries.slice(0, 3);
   const placeOf = e => e.place ?? (entries.findIndex(o => valOf(o) === valOf(e)) + 1);
   const slots = [top3[1] ? { e: top3[1], col: 2 } : null, { e: top3[0], col: 1 }, top3[2] ? { e: top3[2], col: 3 } : null];
-  return `<div class="podium-stage">${slots.map(s => {
-    if (!s) return '<div></div>';
-    const pl = placeOf(s.e);
-    return `<div class="step p${s.col}">${medal(pl)}${avatarImg(s.e)}<b>${pl === 1 ? '👑 ' : ''}${esc(s.e.name)}</b><strong>${valOf(s.e)}${unit}</strong></div>`;
+  return `<div class="podium-stage">${slots.filter(Boolean).map(({ e, col }) => {
+    const pl = placeOf(e); // con empate, los dos cajones miden lo mismo
+    return `<div class="step p${pl} c${col}"><div class="who">${pl === 1 ? '<em>👑</em>' : ''}${avatarImg(e)}<b>${esc(e.name)}</b><strong>${valOf(e)}${unit}</strong></div><div class="blk">${pl}</div></div>`;
   }).join('')}</div>`;
 }
 const partyStage = points => podiumStageHtml([...points.values()].sort((a, b) => b.points - a.points), e => e.points, ' pts');
@@ -758,9 +777,9 @@ let panelSent = '', partyEnd = null; // cómo acabó la última fiesta, para ver
 function sendPanel() {
   if (!lobby || !isMiniHost) return;
   const g = party && games.find(q => q.id === party.now);
-  const panel = lobby.playing || Stage.view ? { view: 'game', party: !!party }
-    : g ? { view: 'next', name: g.name, n: party.total - party.queue.length + 1, total: party.total, paused: !!party.paused }
-    : { view: 'lobby', end: partyEnd, bots: lobby.players.filter(p => p.bot).length, noTv: !!lobby.noTv, party: lobby.players.length > 1, both: bothTeams(), favs, games: byFavorite(games, favs).map(q => ({ id: q.id, name: q.name, why: missing(q), choiceLabel: q.choiceLabel, choices: q.choices, mode: q.mode, time: q.time, rounds: q.rounds, last: lastOpts[q.id] })) };
+  const panel = lobby.playing || Stage.view ? { view: 'game', inParty: !!party, gameId: currentGameId }
+    : g ? { view: 'next', inParty: true, name: g.name, n: party.total - party.queue.length + 1, total: party.total, paused: !!party.paused }
+    : { view: 'lobby', inParty: false, end: partyEnd, bots: lobby.players.filter(p => p.bot).length, noTv: !!lobby.noTv, party: lobby.players.length > 1, both: bothTeams(), favs, games: byFavorite(games, favs).map(q => ({ id: q.id, name: q.name, why: missing(q), choiceLabel: q.choiceLabel, choices: q.choices, mode: q.mode, time: q.time, rounds: q.rounds, last: lastOpts[q.id] })) };
   const text = JSON.stringify(panel); if (text === panelSent) return;
   panelSent = text; socket.emit('host:panel', panel);
 }
@@ -768,10 +787,10 @@ socket.on('host:refused', () => { if (party) { party.startedAt = 0; partyLobby()
 socket.on('remote', d => {
   if (d.do === 'quit' && lobby?.noTv) return void socket.emit('host:stop');
   if (d.do === 'begin' && lobby?.noTv && lobby.playing) return void socket.emit('host:input', { type: 'begin' });
-  if (d.do === 'rematch' && (isGameOver || !lobby?.playing)) return void socket.emit('host:rematch');
-  if (d.do === 'random' && (isGameOver || !lobby?.playing)) return void socket.emit('host:random');
   if (!lobby || (lobby.playing && !isGameOver)) return;
   if (party) { const b = { go: 'pGo', pause: 'pPause', skip: 'pSkip', stop: 'pStop' }[d.do]; if (b && party.now) $(b).click(); return; }
+  if (d.do === 'rematch' && (isGameOver || !lobby?.playing)) return void socket.emit('host:rematch');
+  if (d.do === 'random' && (isGameOver || !lobby?.playing)) return void socket.emit('host:random');
   if (d.do === 'fav') return void socket.emit('host:fav', d.game);
   if (d.do === 'play') {
     const g = games.find(q => q.id === d.game); if (!g || missing(g)) return;
@@ -779,14 +798,18 @@ socket.on('remote', d => {
     closeHelp(); $('partyBox').style.display = 'none';
     if (isGameOver) socket.emit('host:stop');
     socket.emit('host:start', g.id, o);
-  } else if (d.do === 'bots') socket.emit('host:bots');
-  else if (d.do === 'nobots') socket.emit('host:clearbots');
-  else if (d.do === 'shuffle') socket.emit('host:shuffle');
-  else if (d.do === 'move' && typeof d.id === 'string') socket.emit('host:move', d.id);
-  else if (d.do === 'kick' && typeof d.id === 'string') socket.emit('host:kick', d.id);
-  else if (d.do === 'party' && Object.hasOwn(PRESETS, d.size)) {
+  } else if (['bots', 'nobots', 'shuffle', 'move', 'kick'].includes(d.do)) {
+    if (isGameOver) socket.emit('host:stop');
+    if (d.do === 'bots') socket.emit('host:bots');
+    else if (d.do === 'nobots') socket.emit('host:clearbots');
+    else if (d.do === 'shuffle') socket.emit('host:shuffle');
+    else if (d.do === 'move' && typeof d.id === 'string') socket.emit('host:move', d.id);
+    else if (d.do === 'kick' && typeof d.id === 'string') socket.emit('host:kick', d.id);
+  } else if (d.do === 'party' && Object.hasOwn(PRESETS, d.size)) {
     const list = PRESETS[d.size](games.filter(q => !missing(q))); if (!list.length) return;
-    closeHelp(); startParty(list.map(q => q.id), Object.hasOwn(PARTY_MODES, d.mode) ? d.mode : 'auto', Object.hasOwn(PARTY_SIZES, d.len) ? d.len : 'normal');
+    closeHelp();
+    if (isGameOver) socket.emit('host:stop');
+    startParty(list.map(q => q.id), Object.hasOwn(PARTY_MODES, d.mode) ? d.mode : 'auto', Object.hasOwn(PARTY_SIZES, d.len) ? d.len : 'normal');
   }
 });
 
@@ -803,7 +826,9 @@ const fmtPause = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `E
 function applyPause(paused, by, shift = 0, silent = false, elapsed = 0) {
   Clock.setPaused(paused, shift, silent);
   Stage.paused = paused;
+  if (!paused) Stage.wake();
   Sound.setPaused(paused, silent);
+  Stage.view?.onPause?.(paused);
   document.getAnimations().forEach(a => { try { if (paused) { if (a.playState === 'running') { a._p = true; a.pause(); } } else if (a._p) { a._p = false; a.play(); } } catch {} });
   const box = $('pauseBox'); if (!box) return;
   if (paused && by) {
@@ -828,7 +853,7 @@ socket.on('game:pause', d => {
   if (!d.paused && d.ending) {
     stopPauseClock();
     if ($('pauseBox')) $('pauseBox').style.display = 'none';
-    Clock.setPaused(false, d.shift || 0, true); Stage.paused = false; Sound.setPaused(false, true);
+    Clock.setPaused(false, d.shift || 0, true); Stage.paused = false; Stage.wake(); Sound.setPaused(false, true);
     document.getAnimations().forEach(a => { try { if (a._p) { a._p = false; a.play(); } } catch {} });
     return;
   }
@@ -840,7 +865,7 @@ if ($('pauseSkip')) $('pauseSkip').onclick = () => { if (party) socket.emit('hos
 if ($('pauseQuit')) $('pauseQuit').onclick = () => askQuit();
 
 function leaveGame() {
-  cancelCountdown(); clearOver(); Stage.close(); Sound.hush();
+  cancelCountdown(); clearOver(); Stage.close(); Sound.setVideoMute(false); Sound.hush();
   isGameOver = false; currentGameId = ''; lastAnnouncedId = ''; pendingRematch = null;
   $('reactLayer')?.querySelectorAll('.confetti').forEach(n => n.remove());
   if (window.gamePaused) applyPause(false, null, 0, true);
@@ -848,8 +873,18 @@ function leaveGame() {
   if ($('pauseBox')) $('pauseBox').style.display = 'none';
   $('quitBox').style.display = 'none';
   if (Sound.currentTheme !== 'lobby') Sound.music('lobby');
+  if (document.body.classList.contains('in-game')) curtain();
   overlay(''); $('lobby').style.display = 'grid'; $('game').style.display = 'none';
+  document.body.classList.remove('in-game');
   if (lobbyDirty && lobby && !lobby.playing) renderLobby(lobby);
+}
+// Telón de invierno que se abre al entrar y al salir de un juego.
+function curtain() {
+  if (MINI || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  $('curtain')?.remove();
+  const c = document.createElement('div'); c.id = 'curtain'; c.setAttribute('aria-hidden', 'true');
+  c.innerHTML = '<i></i><i></i>' + Array.from({ length: 14 }, (_, k) => `<u style="left:${(k * 37 + 9) % 100}%;top:${(k * 53 + 11) % 90}%;--s:${3 + k % 4 * 1.6}vh;--d:${(k % 5) * 45}ms">❄</u>`).join('');
+  document.body.append(c); setTimeout(() => c.remove(), 1100);
 }
 function overlay(html) { $('overlay').innerHTML = html; $('overlay').style.display = html ? 'flex' : 'none'; }
 
@@ -867,6 +902,7 @@ socket.on('game:start', s => {
   if ($('kbdHint')) $('kbdHint').hidden = true;
   if ($('pauseTv')) $('pauseTv').style.display = s.id === 'calibrar' ? 'none' : '';
   $('lobby').style.display = 'none'; $('game').style.display = 'block';
+  document.body.classList.add('in-game'); curtain();
   const view = new View();
   Stage.open(view); closeFilm(); view.start(s);
   if (restorePaused) {
@@ -881,8 +917,8 @@ socket.on('game:start', s => {
   }
   if (s.phase !== 'countdown') return;
   cancelCountdown = countdown(s.startAt,
-    n => { overlay(`<span class="pop">${n}</span>`); Sound.tick(); },
-    () => { const txt = GO_TEXT[s.id] || '¡Ya!'; overlay(`<span class="pop${txt.length > 10 ? ' long' : ''}">${txt}</span>`); Sound.go(); if (s.id !== 'calibrar' && txt) Sound.say(txt, { rate: 1.1, pitch: 1.08, priority: true }); clearOver(); overTimer = afterGameMs(600, () => { overTimer = null; overlay(''); }); });
+    n => { overlay(`<span class="cd" style="--c:${['#ffd166', '#57e38d', '#ffd166', '#ff6b7a'][n] || '#8ce0ff'}"><i></i><b>${n}</b></span>`); Sound.tick(); },
+    () => { const txt = GO_TEXT[s.id] || '¡Ya!'; overlay(`<span class="pop go${txt.length > 10 ? ' long' : ''}">${txt}</span>`); Sound.go(); if (s.id !== 'calibrar' && txt) Sound.say(txt, { rate: 1.1, pitch: 1.08, priority: true }); clearOver(); overTimer = afterGameMs(600, () => { overTimer = null; overlay(''); }); });
 });
 socket.on('game:state', s => Stage.view?.state(s));
 socket.on('game:event', e => Stage.view?.event(e));
@@ -924,12 +960,12 @@ socket.on('game:over', s => {
     const showStage = !s.partial && s.free && s.podium.length >= 2;
     const stageHtml = showStage ? podiumStageHtml(s.podium, e => e.pts, '') : '';
     const restList = (showStage ? s.podium.slice(3, 16) : s.podium.slice(0, 16));
-    const listHtml = restList.length ? `<div class="podium ${restList.length > 8 ? 'many' : ''}">${restList.map(e => `<span class="${e.team === undefined ? '' : 'in' + e.team}">${medal(e.place)}${avatarImg(e)}<i>${esc(e.name)}</i><b>${s.partial ? e.total : e.pts}</b>${s.partial ? (e.pts && e.pts !== e.total ? `<small>+${e.pts}</small>` : '') : s.counts ? `<small>+${e.points} 🏅</small>` : ''}</span>`).join('')}</div>` : '';
+    const listHtml = restList.length ? `<div class="podium ${restList.length > (showStage ? 3 : 8) ? 'many' : ''}">${restList.map(e => `<span class="${e.team === undefined ? '' : 'in' + e.team}">${medal(e.place)}${avatarImg(e)}<i>${esc(e.name)}</i><b>${s.partial ? e.total : e.pts}</b>${s.partial ? (e.pts && e.pts !== e.total ? `<small>+${e.pts}</small>` : '') : s.counts ? `<small>+${e.points} 🏅</small>` : ''}</span>`).join('')}</div>` : '';
     const acts = !s.partial && !party && !MINI
       ? `<div class="result-acts"><button class="btn" id="tvRematch" type="button">🔁 ¡Revancha ya!</button><button class="btn ghost" id="tvRandom" type="button">🎲 Otro juego</button><button class="btn ghost" id="tvLobby" type="button">🏠 Volver a la sala</button></div><div id="rematchNote" hidden></div>`
       : '';
     const barDur = s.partial ? '6.4s' : '9.9s';
-    overlay(`<div class="result pop" style="--c:${s.winner === null ? 'var(--gold)' : TEAM[s.winner].main}"><h1 class="${title.length > 26 ? 'long' : ''}">${title}</h1>${awardTag ? `<div class="award-pill">${awardTag}</div>` : ''}${matchText(s) ? `<p class="match">${matchText(s)}</p>` : ''}${s.note && !(s.match && !s.partial) ? `<p>${s.plainNote ? '' : 'Lo mejor: '}${esc(s.note)}</p>` : ''}${sidesHtml(s)}${stageHtml}${listHtml}<small>${s.partial ? 'Puntos de cada persona hasta ahora. Enseguida, la siguiente.' : s.counts ? 'Puntos de cada persona en este juego. Con 🏅, lo que suma al ranking general.' : 'Puntos de cada persona. No suman al ranking general: hacen falta dos personas.'}</small>${acts}<div class="res-bar" aria-hidden="true"><i style="--dur:${barDur}"></i></div></div>`);
+    overlay(`<div class="result rise-in${showStage && restList.length ? (restList.length > 6 ? ' tight full' : ' tight') : ''}" style="--c:${s.winner === null ? 'var(--gold)' : TEAM[s.winner].main}"><h1 class="${title.length > 26 ? 'long' : ''}">${title}</h1>${awardTag ? `<div class="award-pill">${awardTag}</div>` : ''}${matchText(s) ? `<p class="match">${matchText(s)}</p>` : ''}${s.note && !(s.match && !s.partial) ? `<p>${s.plainNote ? '' : 'Lo mejor: '}${esc(s.note)}</p>` : ''}${sidesHtml(s)}${stageHtml}${listHtml}<small>${s.partial ? 'Puntos de cada persona hasta ahora. Enseguida, la siguiente.' : s.counts ? 'Puntos de cada persona en este juego. Con 🏅, lo que suma al ranking general.' : 'Puntos de cada persona. No suman al ranking general: hacen falta dos personas.'}</small>${acts}<div class="res-bar" aria-hidden="true"><i style="--dur:${barDur}"></i></div></div>`);
     if (pendingRematch) showRematchNote(pendingRematch);
     if ($('tvRematch')) { $('tvRematch').onclick = () => { $('tvRematch').disabled = true; socket.emit('host:rematch'); }; $('tvRematch').focus({ preventScroll: true }); }
     if ($('tvRandom')) $('tvRandom').onclick = () => { $('tvRandom').disabled = true; socket.emit('host:random'); };
@@ -949,8 +985,10 @@ $('quitGo').onclick = () => { $('quitBox').style.display = 'none'; if (party) st
 
 // ---------- Fondo ----------
 let resizeTimer = 0;
-function drawBackground() { const c = $('scene'); if (!c || c.style.display === 'none') return; c.width = innerWidth; c.height = innerHeight; drawWinterScene(c); }
+function drawBackground() { const c = $('scene'), bg = $('sceneBg'); if (!c || c.style.display === 'none' || bg?.classList.contains('on')) return; c.width = innerWidth; c.height = innerHeight; drawWinterScene(c); }
+window.drawBackground = drawBackground;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { drawBackground(); Stage.resize(); }, 120); });
-drawBackground();
+// Solo pinta el lienzo de respaldo si host-bg.jpg falla o tarda más de 220 ms (evita bloquear el arranque).
+if (!MINI) setTimeout(() => { if (!$('sceneBg')?.classList.contains('on')) drawBackground(); }, 220);
 
 socket.connect();

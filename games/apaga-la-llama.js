@@ -7,7 +7,7 @@ const { now, clamp, coalesce, stampOf, roster, createMatch, byTeams } = require(
 // (tocar aviva el fuego). Se avisa antes y se juzga con la hora real del toque.
 const WARN_MS = 1000, WATER_MS = 2600, WIND_MS = 2200, WIND_GRACE = 220, WIND_COST = 2;
 const MAX_TAPS_PER_SEC = 20; // anti-trampas básico
-const PUSH_MS = 16;          // 60 Hz máx: evita inundar la red sin añadir retraso visible
+const PUSH_MS = 33;          // 30 Hz máx: la tele interpola suave a 60 FPS con ~50% menos tráfico de red
 
 const meta = {
   id: 'apaga-la-llama', name: 'Apaga la llama', emoji: '🔥', minPlayers: 2, mode: 'equipos',
@@ -52,7 +52,7 @@ function create(room, io, opts = {}) {
   const state = (withOwners = false) => ({
     id: meta.id, phase: m.phase, startAt, teamed,
     ...(withOwners ? { owners: teamed ? null : [...runners.values()].map(({ name, look, color, team, fire }) => ({ name, look, color, team, fire })) } : {}),
-    teams: teams.map(t => ({ taps: t.taps, goal: t.goal, size: t.size, life: Math.max(0, 1 - t.taps / t.goal) })),
+    teams: teams.map(t => ({ taps: t.taps, goal: t.goal, size: t.size, life: Math.max(0, +(1 - t.taps / t.goal).toFixed(4)) })),
   });
   const push = coalesce(() => io.toHost('game:state', state(false)), PUSH_MS);
 

@@ -8,7 +8,8 @@ class ElfView {
   static demo() { return { phase: 'playing', endAt: 0, scores: [40, 60], elves: [{ n: 1, kind: 'duende', y0: -50, p0: 0, a: 0, w: 1, f: 0, d: 2.6, at: -9999, until: 1e12 }, { n: 2, kind: 'dorado', y0: 60, p0: 0, a: 0, w: 1, f: 0, d: 2.9, at: -9999, until: 1e12 }, { n: 3, kind: 'duende', y0: 115, p0: 0, a: 0, w: 1, f: 0, d: 2.4, at: -9999, until: 1e12 }], people: [{ id: 1, name: 'Lucía', look: 3, color: 0, team: 0, yaw: -40, pitch: 0, points: 40 }, { id: 2, name: 'Mateo', look: 1, color: 1, team: 1, yaw: 70, pitch: 0, points: 60 }] }; }
   start(s) { this.looks = new Map(); this.state(s); if (s.phase === 'setup') this.setup(); else if (!this.bare) $('panel').innerHTML = ''; }
   state(s) {
-    this.s = s; this.elves = new Map(s.elves.map(e => [e.n, e]));
+    this.s = s;
+    if (Array.isArray(s.elves)) this.elves = new Map(s.elves.map(e => [e.n, e]));
     for (const p of s.people) { const o = this.looks.get(p.id); if (!o) this.looks.set(p.id, { yaw: p.yaw, to: p.yaw }); }
     if (s.phase === 'setup' && this.bare !== true) this.setup();
     if (this.W) this.sprites();
@@ -56,6 +57,7 @@ class ElfView {
   event(e) {
     const t = viewNow();
     if (e.type === 'look') { const o = this.looks.get(e.id); if (o) o.to = e.yaw; }
+    if (e.type === 'looks' && Array.isArray(e.l)) { for (const [id, yaw] of e.l) { const o = this.looks.get(id); if (o) o.to = yaw; } }
     if (e.type === 'rush') {
       this.rushAt = t;
       Stage.flash('#ffd166', 0.24); Stage.shake(0.35); Sound.gold();
@@ -93,7 +95,7 @@ class ElfView {
       x.drawImage(this.img[e.kind], px - h * 0.8 * z, py + h * 0.5 - h * 1.6 * z - hop, h * 1.6 * z, h * 1.7 * z);
     }
     for (const p of s.people) { const o = this.looks.get(p.id), r = this.hr; x.drawImage(this.heads.get(p.id), o.x - r, o.y - r, r * 2, r * 2); x.strokeStyle = s.scores ? TEAM[p.team].main : '#fff'; x.lineWidth = r * 0.16; x.beginPath(); x.arc(o.x, o.y, r, 0, TAU); x.stroke(); }
-    this.fx = this.fx.filter(f => t - f.at < 1100);
+    advance(this.fx, f => t - f.at < 1100);
     for (const f of this.fx) { const q = clamp((t - f.at) / 1100); x.globalAlpha = 1 - q; x.strokeStyle = f.color; x.lineWidth = 8 * u * (1 - q); x.beginPath(); x.arc(f.x, f.y, (20 + q * 90) * u, 0, TAU); x.stroke(); outlined(x, f.text, f.x, f.y - q * 70 * u, 46 * u, f.color, Math.min(1, (1 - q) * 2)); }
     if (this.bare) return;
     // Clasificación de cada equipo, a los lados

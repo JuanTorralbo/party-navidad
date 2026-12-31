@@ -18,7 +18,7 @@ const slowLink = () => socket.io.engine?.transport?.name === 'polling';
 // segundos, que es la que menos error tiene.
 window.gamePaused = false;
 const Clock = {
-  offset: 0, rtt: null, last: null, synced: false, samples: [], timer: 0, burstTimers: [], every: 1000, back: 0, asked: 0, waiters: [], frozen: null, epoch: 0,
+  offset: 0, rtt: null, last: null, synced: false, samples: [], timer: 0, burstTimers: [], every: 1000, back: 0, asked: 0, lastTx: 0, waiters: [], frozen: null, epoch: 0,
   now() { return this.frozen !== null ? this.frozen : performance.now() + this.offset; },
   clearBurst() { while (this.burstTimers.length) clearTimeout(this.burstTimers.pop()); },
   burst(n = 4, step = 65, jitter = 0) {
@@ -70,6 +70,8 @@ const Clock = {
     if (socket.io?.engine?.transport && socket.io.engine.transport.writable === false) return;
     const sent = performance.now();
     if (!force && (slowLink() || window.gamePaused) && sent - this.asked < 950) return;
+    // Si el mando ya está enviando tráfico continuo (<90 ms), el WiFi sigue despierto: no hace falta inundar con 10 RPCs/s.
+    if (!force && this.synced && this.samples.length >= 4 && sent - this.lastTx < 90 && sent - this.asked < 500) return;
     this.asked = sent;
     const ep = this.epoch;
     socket.volatile.emit('clock', this.synced ? sent + this.offset : null, this.last, server => {
@@ -83,10 +85,12 @@ const Clock = {
         return;
       }
       this.samples.push({ rtt, offset: server + rtt / 2 - back, at: back });
-      while (this.samples.length > 3 && (this.samples.length > 16 || back - this.samples[0].at > 30000)) this.samples.shift();
+      while (this.samples.length > 4 && (this.samples.length > 32 || back - this.samples[0].at > 30000)) this.samples.shift();
       const best = [...this.samples].sort((a, b) => a.rtt - b.rtt).slice(0, Math.min(3, this.samples.length));
       const offsets = best.map(s => s.offset).sort((a, b) => a - b);
-      this.offset = offsets[offsets.length >> 1];
+      const target = offsets[offsets.length >> 1];
+      if (!this.synced || Math.abs(target - this.offset) > 60) this.offset = target;
+      else this.offset += Math.max(-4, Math.min(4, target - this.offset)); // suaviza tirones por asimetría puntual de WiFi
       this.rtt = this.rtt === null ? rtt : this.rtt * 0.7 + rtt * 0.3; this.synced = true;
       if (this.waiters.length) { const list = this.waiters.splice(0); list.forEach(w => w.go()); }
     });
@@ -128,17 +132,14 @@ function countdown(startAt, onTick, onGo, clock = () => Clock.now()) {
   let timer, dead = false, lastN = -1;
   const next = () => {
     if (dead) return;
+    const left = startAt - clock();
+    if (left <= 4) return onGo();
     if (window.gamePaused) {
-      const leftP = startAt - clock();
-      if (leftP > 4) {
-        const nP = Math.ceil(leftP / 1000);
-        if (nP !== lastN) { lastN = nP; onTick(nP); }
-      }
+      const nP = Math.ceil(left / 1000);
+      if (nP !== lastN) { lastN = nP; onTick(nP); }
       addEventListener('game:resumed', next, { once: true });
       return;
     }
-    const left = startAt - clock();
-    if (left <= 4) return onGo();
     const n = Math.ceil(left / 1000);
     if (n !== lastN) { lastN = n; onTick(n); }
     timer = setTimeout(next, Math.max(4, left - (n - 1) * 1000));

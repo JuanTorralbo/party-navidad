@@ -47,7 +47,7 @@ function create(room, io, opts = {}) {
   }
   const list = () => [...people.values()];
   const progress = () => [0, 1].map(t => mean(list().filter(p => p.team === t).map(p => p.pos)));
-  const state = () => ({ phase: m.phase, t: now(), endAt, cycle, people: list().map(p => [p.id, +p.pos.toFixed(4), p.on ? 1 : 0, p.done ? 1 : 0]) });
+  const state = () => ({ phase: m.phase, t: Math.round(now()), endAt, cycle, people: list().map(p => [p.id, +p.pos.toFixed(4), p.on ? 1 : 0, p.done ? 1 : 0]) });
   const hostState = () => ({
     id: meta.id, startAt: m.startAt, endAt, walkMs: WALK_MS, turnMs: TURN_MS,
     teams, roster: list().map(({ id, name, team, look, color }) => ({ id, name, team, look, color })), ...state(),
@@ -102,10 +102,12 @@ function create(room, io, opts = {}) {
 
   function step() {
     const t = now(), dt = Math.min(100, Math.max(0, t - last)); last = t;
-    if (t >= cycle.end) { prevCycle = cycle; cycle = plan(cycle.end + 250); list().filter(p => p.bot).forEach(botPlan); push(); }
-    for (const p of list()) {
+    if (t >= cycle.end) { prevCycle = cycle; cycle = plan(cycle.end + 250); for (const p of people.values()) if (p.bot) botPlan(p); push(); }
+    let anyMoving = false;
+    for (const p of people.values()) {
       if (p.bot) botStep(p, t);
       if (!p.on) continue;
+      anyMoving = true;
       const adv = clamp(t - Math.max(p.since || 0, t - dt), 0, 100);
       p.since = t;
       move(p, adv);
@@ -115,7 +117,7 @@ function create(room, io, opts = {}) {
       if (m.phase === 'finished') return;
     }
     if (t >= endAt) return finish(teams ? leader(progress(), 0.005) : null);
-    if (t - lastPush >= PUSH_MS) push();
+    if (anyMoving && t - lastPush >= PUSH_MS) push();
   }
 
   function botPlan(p) {

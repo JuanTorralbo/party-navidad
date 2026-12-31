@@ -192,7 +192,15 @@ $('soloBtn').onclick = () => {
 };
 $('name').onkeydown = $('room').onkeydown = e => { if (e.key === 'Enter') join(false); };
 socket.on('connect', () => { $('lost').style.display = 'none'; if (me || pendingHandoff || (sessionStorage.getItem('room') && $('name').value.trim())) join(true); });
-socket.on('disconnect', () => { if (me) { $('lost').textContent = 'Reconectando… (toca para reintentar)'; $('lost').style.display = 'block'; } });
+let lostTimer = 0;
+socket.on('connect', () => clearTimeout(lostTimer));
+socket.on('disconnect', () => {
+  if (!me) return;
+  $('lost').textContent = 'Reconectando… (toca para reintentar)'; $('lost').style.display = 'block';
+  clearTimeout(lostTimer);
+  // La dirección de internet cambia si se corta el túnel: esta ya no volverá. Con el mismo nombre se recupera el sitio.
+  lostTimer = setTimeout(() => { if (!socket.connected) $('lost').textContent = 'Sin conexión. Escanea otra vez el QR de la tele y entra con el mismo nombre'; }, 15000);
+});
 $('lost').onclick = () => { if (!socket.connected) { $('lost').textContent = 'Reintentando…'; socket.connect(); } };
 
 $('tm0').onclick = () => socket.emit('player:team', 0);
@@ -243,7 +251,7 @@ function renderVoteBox(l, force = false) {
   row.innerHTML = shown.map(g => {
     const c = counts.get(g.id) || 0;
     return `<button type="button" class="vote-btn${myVote === g.id ? ' on' : ''}" data-vt="${esc(g.id)}">${esc(g.emoji || '🎮')} ${esc(g.name)}${c ? ` · <b>${c}</b>` : ''}</button>`;
-  }).join('') + (rest.length > need ? '<button type="button" class="vote-btn more" id="voteMore">🔀 Otros</button>' : '');
+  }).join('') + (need > 0 && rest.length > need ? '<button type="button" class="vote-btn more" id="voteMore">🔀 Otros</button>' : '');
   row.querySelectorAll('[data-vt]').forEach(b => {
     b.onclick = () => { buzz(14); socket.emit('player:vote', b.dataset.vt); };
   });
@@ -258,8 +266,13 @@ if ($('rematchBtn')) $('rematchBtn').onclick = () => {
   socket.emit('player:rematch');
 };
 socket.on('rematch', d => {
+  if (!d) return;
+  const ob = $('obRematch');
+  if (ob && !$('overBoss')?.hidden) {
+    ob.textContent = d.ready ? `🔥 ¡Revancha (${d.count}/${d.total})!` : `🔁 Revancha (${d.count}/${d.total})`;
+  }
   const b = $('rematchBtn');
-  if (!b || !d || b.hidden) return;
+  if (!b || b.hidden) return;
   if (d.by?.id === me?.id) { b.disabled = true; b.classList.add('sent'); }
   b.textContent = d.ready ? `🔥 ¡Revancha (${d.count}/${d.total})! ¡VAMOS!` : `🔥 Revancha (${d.count}/${d.total})${b.disabled ? ' ✅' : ' · ¡Pulsa!'}`;
   if (d.ready) { buzz([30, 30, 60]); pulse('#ffd166', 280); }
@@ -354,22 +367,32 @@ let boss = false, panel = null, lastLobbyPanel = null, bossView = '', bossMode =
 const BOSS_CATS = {
   real: new Set(['duendes', 'karts', 'bandeja-de-nieve', 'caza-el-color', 'sopla-el-regalo', 'agita-la-zambomba', 'estatua-de-hielo', 'camarero-navideno']),
   action: new Set(['apaga-la-llama', 'carrera-de-renos', 'bolas-de-nieve', 'papa-noel', 'serpientes']),
-  party: new Set(['quiz', 'dibuja', 'polilla', 'impostor', 'quien', 'stop']),
+  party: new Set(['quiz', 'adivina-la-cancion', 'dibuja', 'polilla', 'impostor', 'quien', 'que-soy', 'stop']),
   classic: new Set(['domino', 'oca', 'parchis', 'ahorcado', 'bingo', 'flota']),
 };
+function absorbPanel(p) {
+  if (!p) return;
+  panel = p;
+  if (p.games) lastLobbyPanel = p;
+  else if (p.lobbyGames) lastLobbyPanel = { view: 'lobby', games: p.lobbyGames, favs: p.lobbyFavs || [], party: !!p.lobbyParty, both: [0, 1].every(t => (lastLobby?.players || []).some(x => x.team === t)) };
+}
 function setBoss(on) {
   if (on === boss) return;
   boss = on; if (!on) { panel = null; lastLobbyPanel = null; return drawBoss(); }
-  socket.emit('boss:panel', p => { if (p) { panel = p; if (p.games) lastLobbyPanel = p; } drawBoss(); });
+  socket.emit('boss:panel', p => { absorbPanel(p); drawBoss(); });
 }
-socket.on('panel', p => { boss = true; panel = p; if (p?.games) lastLobbyPanel = p; drawBoss(); });
+socket.on('panel', p => { boss = true; absorbPanel(p); drawBoss(); });
 const act = d => { socket.emit('boss:do', d); buzz(15); };
 function drawBoss() {
   const lob = boss && panel?.view === 'lobby', next = boss && panel?.view === 'next';
   $('bossBtn').hidden = !lob; $('bossNext').hidden = !next;
   if ($('overBoss')) $('overBoss').hidden = !boss || !showing('over') || !!$('rematchBtn')?.hidden;
   if (me) waitText();
-  if (!lob) { if (!['invitar', 'sensores', 'sala'].includes(bossView)) closeBoss(); } else if ($('boss').classList.contains('on') && bossView === '') openBoss('');
+  if (!lob) {
+    if (!(showing('over') && !panel?.inParty) && !['invitar', 'sensores', 'sala'].includes(bossView)) closeBoss();
+  } else if ($('boss').classList.contains('on') && bossView === '') {
+    if (document.activeElement?.id !== 'bSearch') renderBossList();
+  }
   if (next) {
     $('bossNext').innerHTML = `<p>Juego ${panel.n} de ${panel.total}: ${esc(panel.name)}</p><div><button class="btn" data-do="go">Empezar ya</button><button class="btn ghost" data-do="pause">${panel.paused ? 'Seguir cuenta' : 'Pausar'}</button><button class="btn ghost" data-do="skip">Saltar</button><button class="btn ghost" data-do="stop">Terminar</button></div>`;
     $('bossNext').querySelectorAll('button').forEach(b => {
@@ -474,12 +497,12 @@ function openBoss(view) {
   const g = srcPanel.games.find(q => q.id === view);
   if (g) {
     const now = optionsOf(g, g.last, srcPanel.both); $('bossTitle').textContent = g.name;
-    body.innerHTML = `<img class="cover" src="/img/cover-${g.id}.jpg" alt="" onerror="this.remove()"><div id="bossOpts"></div><button class="btn big" id="bossGo">${room.noTv ? '¡A jugar!' : 'Empezar en la tele'}</button>`;
+    body.innerHTML = `<img class="cover" src="/img/cover-${g.id}.jpg" alt="" onerror="this.remove()"><div id="bossOpts"></div><div class="boss-foot"><button class="btn big" id="bossGo">${room.noTv ? '¡A jugar!' : 'Empezar en la tele'}</button></div>`;
     drawOptions($('bossOpts'), g, now, srcPanel.both);
     $('bossGo').onclick = () => { act({ do: 'play', game: g.id, opts: now }); closeBoss(); };
   } else if (view === 'fiesta') {
     let size = bossSize; $('bossTitle').textContent = 'Modo fiesta';
-    body.innerHTML = `<h3>¿Cuántos juegos?</h3><div class="bo" id="bSize"><button data-c="fav">⭐ Los favoritos</button><button data-c="real">📱 Mundo real</button><button data-c="3">⚡ Rápida: 3 juegos</button><button data-c="5">🎄 Normal: 5 juegos</button><button data-c="classic">🎲 Los clásicos</button><button data-c="all">✨ Todos</button></div><h3>¿Cómo se juega?</h3><div class="bo two" id="bMode"><button data-c="auto">🎁 Lo habitual</button><button data-c="solo">👤 Individual</button><button data-c="equipos">👥 Por equipos</button><button data-c="mix">🔀 Alternando</button></div><h3>¿Partidas cortas o largas?</h3><div class="bo three" id="bLen"><button data-c="corta">⚡ Cortas</button><button data-c="normal">🎄 Normales</button><button data-c="larga">⏳ Largas</button></div><button class="btn big" id="bossGo">Empezar la fiesta</button>`;
+    body.innerHTML = `<h3>¿Cuántos juegos?</h3><div class="bo" id="bSize"><button data-c="fav">⭐ Los favoritos</button><button data-c="real">📱 Mundo real</button><button data-c="3">⚡ Rápida: 3 juegos</button><button data-c="5">🎄 Normal: 5 juegos</button><button data-c="classic">🎲 Los clásicos</button><button data-c="all">✨ Todos</button></div><h3>¿Cómo se juega?</h3><div class="bo two" id="bMode"><button data-c="auto">🎁 Lo habitual</button><button data-c="solo">👤 Individual</button><button data-c="equipos">👥 Por equipos</button><button data-c="mix">🔀 Alternando</button></div><h3>¿Partidas cortas o largas?</h3><div class="bo three" id="bLen"><button data-c="corta">⚡ Cortas</button><button data-c="normal">🎄 Normales</button><button data-c="larga">⏳ Largas</button></div><div class="boss-foot"><button class="btn big" id="bossGo">Empezar la fiesta</button></div>`;
     const mark = () => { for (const [id, now, set] of [['bSize', size, v => { size = bossSize = v; }], ['bMode', bossMode, v => { bossMode = v; }], ['bLen', bossLen, v => { bossLen = v; }]]) $(id).querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.c === now); b.onclick = () => { set(b.dataset.c); mark(); }; }); }; mark();
     $('bossGo').onclick = () => { act({ do: 'party', size, mode: bossMode, len: bossLen }); closeBoss(); };
   } else if (view === 'sala') {
@@ -499,32 +522,47 @@ function openBoss(view) {
       ['all', '✨ Todos'], ['votes', `🗳️ Votados${vCounts.size ? ` (${vCounts.size})` : ''}`],
       ['fav', '⭐ Favoritos'], ['real', '📱 Real'], ['action', '⚡ Acción'], ['party', '🧠 Mesa'], ['classic', '🎲 Clásicos'],
     ];
-    const qNorm = bossQuery.trim().toLowerCase();
-    const list = [...srcPanel.games]
-      .filter(q => {
-        if (bossCat === 'fav' && !srcPanel.favs.includes(q.id)) return false;
-        if (bossCat === 'votes' && !vCounts.has(q.id)) return false;
-        if (BOSS_CATS[bossCat] && !BOSS_CATS[bossCat].has(q.id)) return false;
-        if (qNorm && !q.name.toLowerCase().includes(qNorm)) return false;
-        return true;
-      })
-      .sort((a, b) => (vCounts.get(b.id) || 0) - (vCounts.get(a.id) || 0));
     body.innerHTML = `<div class="b-quick"><button type="button" id="bRnd">🎲 Sorpresa</button><button type="button" id="bFiesta" ${srcPanel.party ? '' : 'disabled'}>🎉 Fiesta</button><button type="button" id="bRoom">👥 Sala</button></div>
       <div class="b-pills">${pills.map(([id, lbl]) => `<button type="button" data-bc="${id}" aria-pressed="${bossCat === id}">${lbl}</button>`).join('')}</div>
-      <input class="b-search" id="bSearch" type="search" placeholder="🔎 Buscar entre 25 juegos…" value="${esc(bossQuery)}">
-      ${list.length ? list.map(q => {
-        const vc = vCounts.get(q.id) || 0;
-        return `<div class="bgr"><button class="bg" data-g="${q.id}" ${q.why ? 'disabled' : ''}><img src="/img/cover-${q.id}.jpg" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><span>${esc(q.name)}${vc ? `<b class="vbadge">🗳️ ${vc}</b>` : ''}${q.why ? `<small>${esc(q.why)}</small>` : ''}</span></button><button class="fav" data-f="${q.id}" aria-pressed="${srcPanel.favs.includes(q.id)}" aria-label="${srcPanel.favs.includes(q.id) ? 'Quitar de' : 'Poner en'} favoritos: ${esc(q.name)}">${srcPanel.favs.includes(q.id) ? '★' : '☆'}</button></div>`;
-      }).join('') : '<p class="soft" style="padding:18px 0">No hay juegos en este filtro.</p>'}`;
+      <input class="b-search" id="bSearch" type="search" placeholder="🔎 Buscar entre ${srcPanel.games.length} juegos…" value="${esc(bossQuery)}">
+      <div id="bossList" class="b-list"></div>`;
     if ($('bRnd')) $('bRnd').onclick = () => { act({ do: 'random' }); closeBoss(); };
     if ($('bFiesta')) $('bFiesta').onclick = () => openBoss('fiesta');
     if ($('bRoom')) $('bRoom').onclick = () => openBoss('sala');
-    body.querySelectorAll('[data-bc]').forEach(b => { b.onclick = () => { bossCat = b.dataset.bc; openBoss(''); }; });
-    if ($('bSearch')) $('bSearch').oninput = e => { bossQuery = e.target.value; openBoss(''); const s = $('bSearch'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } };
-    body.querySelectorAll('.fav').forEach(b => { b.onclick = () => act({ do: 'fav', game: b.dataset.f }); });
-    body.querySelectorAll('.bg').forEach(b => { b.onclick = () => openBoss(b.dataset.g); });
+    body.querySelectorAll('[data-bc]').forEach(b => {
+      b.onclick = () => {
+        bossCat = b.dataset.bc;
+        body.querySelectorAll('[data-bc]').forEach(x => x.setAttribute('aria-pressed', x.dataset.bc === bossCat));
+        renderBossList();
+      };
+    });
+    if ($('bSearch')) $('bSearch').oninput = e => { bossQuery = e.target.value; renderBossList(); };
+    renderBossList();
   }
   body.scrollTop = top;
+}
+function renderBossList() {
+  const srcPanel = panel?.games ? panel : lastLobbyPanel;
+  const box = $('bossList');
+  if (!srcPanel?.games || !box) return;
+  const vCounts = new Map();
+  for (const gid of Object.values(lastLobby?.votes || {})) vCounts.set(gid, (vCounts.get(gid) || 0) + 1);
+  const qNorm = bossQuery.trim().toLowerCase();
+  const list = [...srcPanel.games]
+    .filter(q => {
+      if (bossCat === 'fav' && !srcPanel.favs.includes(q.id)) return false;
+      if (bossCat === 'votes' && !vCounts.has(q.id)) return false;
+      if (BOSS_CATS[bossCat] && !BOSS_CATS[bossCat].has(q.id)) return false;
+      if (qNorm && !q.name.toLowerCase().includes(qNorm)) return false;
+      return true;
+    })
+    .sort((a, b) => (vCounts.get(b.id) || 0) - (vCounts.get(a.id) || 0));
+  box.innerHTML = list.length ? list.map(q => {
+    const vc = vCounts.get(q.id) || 0;
+    return `<div class="bgr"><button class="bg" data-g="${q.id}" ${q.why ? 'disabled' : ''}><img src="/img/cover-${q.id}.jpg" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><span>${esc(q.name)}${vc ? `<b class="vbadge">🗳️ ${vc}</b>` : ''}${q.why ? `<small>${esc(q.why)}</small>` : ''}</span></button><button class="fav" data-f="${q.id}" aria-pressed="${srcPanel.favs.includes(q.id)}" aria-label="${srcPanel.favs.includes(q.id) ? 'Quitar de' : 'Poner en'} favoritos: ${esc(q.name)}">${srcPanel.favs.includes(q.id) ? '★' : '☆'}</button></div>`;
+  }).join('') : '<p class="soft" style="padding:18px 0">No hay juegos en este filtro.</p>';
+  box.querySelectorAll('.fav').forEach(b => { b.onclick = () => act({ do: 'fav', game: b.dataset.f }); });
+  box.querySelectorAll('.bg').forEach(b => { b.onclick = () => openBoss(b.dataset.g); });
 }
 $('bossBtn').onclick = () => openBoss('');
 $('bossBack').onclick = () => (bossView && bossView !== 'invitar' && bossView !== 'sensores' ? openBoss('') : closeBoss());
@@ -654,13 +692,15 @@ socket.on('game:over', r => {
   }
   $('overTeams').innerHTML = r.sides ? `<small>Por equipos · vas con el ${TEAM[r.team].name}</small>${sidesHtml(r)}` : '';
   $('overRank').innerHTML = r.partial ? 'Enseguida empieza la siguiente…' : r.points ? `<b>+${r.points}</b> para el ranking${r.general ? `. Vas en el puesto ${r.general}` : ''}` : '';
+  const blockRematch = !!r.partial || !!panel?.inParty || panel?.gameId === 'calibrar' || pad === PADS.calibrar;
   if ($('rematchBtn')) {
-    $('rematchBtn').hidden = !!r.partial;
+    $('rematchBtn').hidden = blockRematch;
     $('rematchBtn').disabled = false;
     $('rematchBtn').classList.remove('sent');
     $('rematchBtn').textContent = '🔁 Pedir revancha';
   }
-  if ($('overBoss')) $('overBoss').hidden = !boss || !!r.partial;
+  if ($('obRematch')) $('obRematch').textContent = '🔁 Revancha';
+  if ($('overBoss')) $('overBoss').hidden = !boss || blockRematch;
 });
 
 // El aviso sale en el mismo instante del contacto; lo visual va después.

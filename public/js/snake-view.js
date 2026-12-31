@@ -80,11 +80,16 @@ class SnakeView {
     for (let b = -Rw; y1 + b > -1; b -= Rw) sy.push(b);
     x.globalAlpha = ghost ? 0.45 + 0.3 * Math.sin(t / 70) : 1; x.lineCap = x.lineJoin = 'round';
     for (const a of sx) for (const b of sy) {
-      const line = dy => { x.beginPath(); pts.forEach(([px, py], i) => { const qx = ox + (px + a + 0.5) * g, qy = oy + (py + b + 0.5) * g + dy; i ? x.lineTo(qx, qy) : x.moveTo(qx, qy); }); };
-      line(g * 0.16); x.strokeStyle = 'rgba(2,8,28,.42)'; x.lineWidth = g * 0.84; x.stroke();
-      line(0); x.strokeStyle = this.teams ? TEAM[p.team].main : tint(c, -0.55); x.lineWidth = g * 0.88; x.stroke(); x.strokeStyle = c; x.lineWidth = g * (this.teams ? 0.56 : 0.66); x.stroke();
-      x.setLineDash([g * 0.42, g * 0.58]); x.lineCap = 'butt'; x.strokeStyle = 'rgba(255,255,255,.5)'; x.stroke(); x.setLineDash([]); x.lineCap = 'round'; // rayas de bufanda
-      line(-g * 0.15); x.strokeStyle = 'rgba(255,255,255,.32)'; x.lineWidth = g * 0.12; x.stroke();
+      const p2 = new Path2D();
+      for (let i = 0; i < pts.length; i++) {
+        const qx = ox + (pts[i][0] + a + 0.5) * g, qy = oy + (pts[i][1] + b + 0.5) * g;
+        i ? p2.lineTo(qx, qy) : p2.moveTo(qx, qy);
+      }
+      x.translate(0, g * 0.16); x.strokeStyle = 'rgba(2,8,28,.42)'; x.lineWidth = g * 0.84; x.stroke(p2);
+      x.translate(0, -g * 0.16); x.strokeStyle = this.teams ? TEAM[p.team].main : tint(c, -0.55); x.lineWidth = g * 0.88; x.stroke(p2); x.strokeStyle = c; x.lineWidth = g * (this.teams ? 0.56 : 0.66); x.stroke(p2);
+      x.setLineDash([g * 0.42, g * 0.58]); x.lineCap = 'butt'; x.strokeStyle = 'rgba(255,255,255,.5)'; x.stroke(p2); x.setLineDash([]); x.lineCap = 'round'; // rayas de bufanda
+      x.translate(0, -g * 0.15); x.strokeStyle = 'rgba(255,255,255,.32)'; x.lineWidth = g * 0.12; x.stroke(p2);
+      x.translate(0, g * 0.15);
     }
     x.globalAlpha = 1; return pts[0];
   }
@@ -104,7 +109,10 @@ class SnakeView {
     advance(this.sparks, p => { p.life -= h * 1.9; p.x += p.vx * h; p.y += p.vy * h; p.vx *= 1 - 2.6 * h; p.vy *= 1 - 2.6 * h; }); for (const p of this.sparks) { x.globalAlpha = Math.max(0, p.life); x.fillStyle = p.color; x.fillRect(p.x - p.r / 2, p.y - p.r / 2, p.r, p.r); } x.globalAlpha = 1;
     x.restore();
     for (const p of live) { const fresh = this.phase === 'countdown' || t - p.seen < 3200, a = fresh ? 1 : 0.82, w = p.tag.w, ty = p.hy - g * 1.35 - p.tag.h < oy - 10 * u ? p.hy + g * 0.95 : p.hy - g * 1.35 - p.tag.h; x.globalAlpha = a; x.drawImage(p.tag.c, clamp(p.hx - w / 2, ox, ox + this.bw - w), ty, w, p.tag.h); } x.globalAlpha = 1;
-    this.texts = this.texts.filter(e => t - e.at < 1000); for (const e of this.texts) { const q = (t - e.at) / 1000; outlined(x, e.text, e.x, e.y - g * (0.8 + q * 1.6), g * 0.95 * e.z, e.c, 1 - q * q); }
+    let tw = 0;
+    for (let i = 0; i < this.texts.length; i++) if (t - this.texts[i].at < 1000) this.texts[tw++] = this.texts[i];
+    this.texts.length = tw;
+    for (const e of this.texts) { const q = (t - e.at) / 1000; outlined(x, e.text, e.x, e.y - g * (0.8 + q * 1.6), g * 0.95 * e.z, e.c, 1 - q * q); }
     this.hud(x, t, dt); this.confetti.frame(x, dt, H);
   }
   hud(x, t, dt) {

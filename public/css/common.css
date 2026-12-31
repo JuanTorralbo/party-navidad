@@ -3,6 +3,11 @@
   --ink:#0b1630;--panel:rgba(10,18,40,.82);--line:rgba(255,222,150,.2);--soft:#c4d4ec;
 }
 *{box-sizing:border-box}
+/* Accesibilidad (js/access.js) */
+:where(body,#play,#over,#panel,#lobby,#pauseScreen){font-size:calc(16px*var(--tx,1))}
+.hc{--soft:#fff;--line:rgba(255,255,255,.7);--panel:rgba(3,7,20,.97)}
+.hc .soft,.hc small{opacity:1;color:#fff}
+.hc button:focus-visible,.hc input:focus-visible{outline-color:#ffd166}
 body{margin:0;font-family:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;background:linear-gradient(#060e24,#0f274a 60%,#224669);min-height:100vh}
 button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 button:focus-visible,input:focus-visible{outline:4px solid #fff;outline-offset:3px}

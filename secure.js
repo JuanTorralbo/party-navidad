@@ -27,7 +27,12 @@ module.exports = function certificate(dir, hosts) {
     ])];
     fs.writeFileSync(conf, `[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=Party Navidad\n[ext]\nsubjectAltName=${sans.join(',')}\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n`);
     // 365 días: iPhone / iOS Safari rechaza certificados con más de 398 días de validez.
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '365', '-sha256', '-config', conf, '-keyout', keyFile, '-out', certFile], { stdio: 'ignore', timeout: 20000 });
+    // ECDSA P-256 acelera 5–10× el handshake TLS en móviles frente a RSA-2048 (con respaldo RSA si OpenSSL es antiguo).
+    try {
+      execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '365', '-sha256', '-config', conf, '-keyout', keyFile, '-out', certFile], { stdio: 'ignore', timeout: 20000 });
+    } catch {
+      execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '365', '-sha256', '-config', conf, '-keyout', keyFile, '-out', certFile], { stdio: 'ignore', timeout: 20000 });
+    }
     fs.chmodSync(keyFile, 0o600);
     return read();
   } catch (e) { console.error('Sin HTTPS (el juego de realidad aumentada irá sin cámara):', e.message.split('\n')[0]); return null; } finally { try { fs.unlinkSync(conf); } catch {} }
