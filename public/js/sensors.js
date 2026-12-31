@@ -369,9 +369,9 @@ const Sensors = {
 // ¿Está apoyado en una mesa? En la mano, hasta el pulso más firme se mueve algo en un par de segundos; sobre un mueble, nada.
 function restDetector(limit = 0.004, ms = 2500) {
   const nowMs = () => (typeof Clock !== 'undefined' ? Clock.now() : performance.now());
-  let ax = 9, ay = 9, since = nowMs();
+  let ax = 9, ay = 9, az = 9, since = nowMs();
   return {
-    push(gx, gy) { if (Math.hypot(gx - ax, gy - ay) > limit) { ax = gx; ay = gy; since = nowMs(); } },
+    push(gx, gy, gz = 0) { if (Math.hypot(gx - ax, gy - ay, gz - az) > limit) { ax = gx; ay = gy; az = gz; since = nowMs(); } }, // los tres ejes: de pie, el pulso solo se nota en gz
     reset() { ax = 9; since = nowMs(); },
     get resting() { return ax !== 9 && nowMs() - since > ms; },
   };

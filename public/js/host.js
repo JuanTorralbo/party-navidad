@@ -18,7 +18,7 @@ socket.on('connect', () => {
     if (partyRoom && partyRoom !== res.token) { party = null; clearInterval(partyTimer); }
     if (!party) restoreParty(res.token);
     roomUrl = res.url;
-    $('qr').src = res.qr; $('code').textContent = res.code; $('url').textContent = res.url.replace(/^https?:\/\//, '').split('?')[0];
+    $('qr').src = res.qr; $('code').textContent = res.code; QrPop.set(res.qr, res.code); $('url').textContent = res.url.replace(/^https?:\/\//, '').split('?')[0];
     showRanking(res.ranking); renderLobby(res.lobby);
   });
 });
@@ -33,6 +33,15 @@ if (MINI) {
   addEventListener('visibilitychange', () => { if (document.hidden) socket.emit('mini:away'); });
   socket.on('mini:off', () => { isMiniHost = false; party = null; clearInterval(partyTimer); });
 }
+// El QR, a mano en cualquier momento: en la pausa, entre juego y juego, con la tecla Q o pedido desde el móvil que manda.
+const QrPop = {
+  timer: 0, seen: null,
+  set(qr, code) { document.querySelectorAll('.qr-img').forEach(i => { i.src = qr; }); if (code) document.querySelectorAll('.qr-code').forEach(b => { b.textContent = code; }); },
+  show() { if (MINI || $('pauseBox').style.display === 'flex') return; /* en la pausa ya sale */ this.note(''); $('qrPop').hidden = false; clearTimeout(this.timer); this.timer = setTimeout(() => this.hide(), 60000); },
+  hide() { clearTimeout(this.timer); $('qrPop').hidden = true; },
+  note(name) { document.querySelectorAll('.qr-note').forEach(n => { n.classList.toggle('in', !!name); n.textContent = name ? `✅ ${name} ya está dentro` : '¿Falta alguien? Que lo escanee'; }); },
+  people(list) { const now = list.filter(p => !p.bot), fresh = this.seen && now.filter(p => !this.seen.has(p.id)); this.seen = new Set(now.map(p => p.id)); if (fresh?.length) this.note(fresh.map(p => p.name).join(' y ')); },
+};
 let wasId = ''; // si hacía de tele y se le cortó, lo dice para que no se espere a la conexión vieja
 function watch() {
   isMiniHost = false; party = null; clearInterval(partyTimer); const was = wasId; wasId = socket.id;
@@ -52,7 +61,7 @@ socket.on('lobby', renderLobby);
 socket.on('host:qr', d => {
   if (!d?.url || !d?.qr) return;
   roomUrl = d.url;
-  $('qr').src = d.qr;
+  $('qr').src = d.qr; QrPop.set(d.qr);
   $('url').textContent = d.url.replace(/^https?:\/\//, '').split('?')[0];
 });
 socket.on('ranking', showRanking);
@@ -191,6 +200,7 @@ function renderLobby(l) {
   const humans = new Set(l.players.filter(p => !p.bot).map(p => p.id));
   if (knownHumans && !l.playing && [...humans].some(id => !knownHumans.has(id))) Sound.join();
   knownHumans = humans;
+  QrPop.people(l.players);
   lobby = l; if (l.games) games = l.games;
   if (l.favs) favs = l.favs;
   if (MINI) { if (!l.playing) { leaveGame(); if (party) partyLobby(); } return sendPanel(); }
@@ -221,26 +231,28 @@ function renderLobby(l) {
     const list = l.players.filter(p => p.team === t);
     $('c' + t).textContent = list.length ? `(${list.length})` : '';
     const box = $('team' + t);
+    box.closest('.team')?.classList.toggle('many', list.length > 4);
     if (!list.length) { box.innerHTML = '<span class="none">Nadie todavía</span>'; return; }
     box.querySelector('.none')?.remove();
     const keep = new Set(list.map(p => p.id));
     box.querySelectorAll('.chip').forEach(el => { if (!keep.has(el.dataset.id)) el.remove(); });
     list.forEach((p, idx) => {
       let el = box.querySelector(`.chip[data-id="${p.id}"]`);
-      const sig = `${p.name}|${p.look}|${p.color}|${p.ready ? 1 : 0}|${p.streak || 0}|${p.id === l.boss ? 1 : 0}|${p.bot ? 1 : 0}`;
+      const sig = `${p.name}|${p.look}|${p.color}|${p.ready ? 1 : 0}|${p.streak || 0}|${p.id === l.boss ? 1 : 0}|${p.id === l.fixed ? 1 : 0}|${p.bot ? 1 : 0}`;
       if (!el) {
         el = document.createElement('span');
         el.className = 'chip';
         el.dataset.id = p.id;
         el.title = 'Clic para cambiar de equipo';
-        el.onclick = e => { if (e.target.closest('.kick')) return; socket.emit('host:move', p.id); };
+        el.onclick = e => { if (e.target.closest('.kick,.crown')) return; socket.emit('host:move', p.id); };
       }
       if (el.dataset.sig !== sig) {
         const oldDot = el.querySelector('i');
         const dotCls = oldDot ? oldDot.className : '', dotTitle = oldDot ? oldDot.title : '';
         el.dataset.sig = sig;
-        el.innerHTML = `${avatarImg(p)}${esc(p.name)}${p.ready ? '<span class="rdy-ok" title="Listo">✓</span>' : ''}${p.streak >= 2 ? `<b class="stk" title="Racha de victorias">🔥${p.streak}</b>` : ''}${p.id === l.boss ? '<u title="Puede elegir juego desde su móvil">📱</u>' : ''}${p.bot ? '' : '<i></i>'}<button class="kick" type="button" data-kick="${p.id}" aria-label="Sacar a ${esc(p.name)}" title="Sacar de la sala">×</button>`;
+        el.innerHTML = `${avatarImg(p)}${esc(p.name)}${p.ready ? '<span class="rdy-ok" title="Listo">✓</span>' : ''}${p.streak >= 2 ? `<b class="stk" title="Racha de victorias">🔥${p.streak}</b>` : ''}${p.id === l.boss ? '<u title="Puede elegir juego desde su móvil">📱</u>' : ''}${p.bot ? '' : `<i></i><button class="crown${p.id === l.fixed ? ' on' : ''}" type="button" aria-pressed="${p.id === l.fixed}" aria-label="Mando fijo para ${esc(p.name)}" title="${p.id === l.fixed ? 'Su móvil manda siempre. Clic para quitarlo' : 'Que su móvil mande siempre, aunque entre el último'}">👑</button>`}<button class="kick" type="button" data-kick="${p.id}" aria-label="Sacar a ${esc(p.name)}" title="Sacar de la sala">×</button>`;
         if (dotCls) { const nd = el.querySelector('i'); if (nd) { nd.className = dotCls; nd.title = dotTitle; } }
+        if (el.querySelector('.crown')) el.querySelector('.crown').onclick = e => { e.stopPropagation(); socket.emit('host:boss', p.id); };
         el.querySelector('.kick').onclick = e => { e.stopPropagation(); socket.emit('host:kick', p.id); };
       }
       el.classList.toggle('off', !p.connected);
@@ -756,20 +768,27 @@ function nextInParty() {
     const finTitle = best.length === 1 ? `¡${best[0].name} gana la fiesta!` : best.length ? '¡Empate en la fiesta!' : 'Fin de la fiesta';
     const stageHtml = partyStage(party.points), restTable = board(party.points, stageHtml ? 3 : 0);
     $('partyCard').innerHTML = `<h1>${esc(finTitle)}</h1>${stageHtml}${awardsHtml(rank.awards)}${restTable}<div class="actions"><button class="btn big" id="pEnd">Volver a la sala</button></div>`;
-    partyEnd = { best: best.map(e => e.name), list: all.sort((a, b) => b.points - a.points).slice(0, 12).map(e => [e.name, e.points]) };
+    partyEnd = { best: best.map(e => e.name), table: [...party.points].map(([id, e]) => [id, e.points]), list: all.sort((a, b) => b.points - a.points).slice(0, 12).map(e => [e.name, e.points]) };
     Sound.partyWin(); burstConfetti(); Sound.say(finTitle, { priority: true }); party = null; saveParty(); if (MINI) $('partyBox').style.display = 'none'; $('pEnd').onclick = () => { $('partyBox').style.display = 'none'; sendPanel(); }; $('pEnd').focus(); sendPanel(); return;
   }
   const mode = !bothTeams() ? 'solo' : partyMode === 'mix' ? (party.flip ? 'solo' : 'equipos') : partyMode === 'auto' ? g.mode : partyMode;
   let left = PARTY_WAIT, paused = false; party.now = g.id; saveParty();
-  $('partyCard').innerHTML = `<p class="pnum">Modo fiesta · Juego ${n} de ${party.total}</p><h1>${esc(g.name)}<small class="pm">${MODE_NAMES[mode]}</small></h1>${table}<ul>${gameRules(g, mode).map(t => `<li>${esc(t)}</li>`).join('')}</ul><div class="actions"><button class="btn big" id="pGo"></button><button class="btn big ghost" id="pPause">Pausar</button><button class="btn big ghost" id="pSkip">Saltar</button><button class="btn big ghost" id="pStop">Terminar</button></div>`;
+  $('partyCard').innerHTML = `<p class="pnum">Modo fiesta · Juego ${n} de ${party.total}</p><h1>${esc(g.name)}<small class="pm">${MODE_NAMES[mode]}</small></h1>${table}<ul>${gameRules(g, mode).map(t => `<li>${esc(t)}</li>`).join('')}</ul><div class="actions"><button class="btn big" id="pGo"></button><button class="btn big ghost" id="pPause">Pausar</button><button class="btn big ghost" id="pSkip">Saltar</button><button class="btn big ghost" id="pQr">📲 QR</button><button class="btn big ghost" id="pStop">Terminar</button></div>`;
   const label = () => { $('pGo').textContent = paused ? 'Empezar ahora' : `Empezar (${left})`; $('pPause').textContent = paused ? 'Seguir cuenta' : 'Pausar'; }; label();
   const go = () => { clearInterval(partyTimer); $('partyBox').style.display = 'none'; party.queue.shift(); party.now = ''; party.startedAt = Date.now(); party.flip = !party.flip; saveParty(); socket.emit('host:start', g.id, partyOptions(g, mode, partySize)); };
-  $('pGo').onclick = go;
+  $('pGo').onclick = go; fitParty();
+  $('pQr').onclick = () => { if (!paused) $('pPause').click(); QrPop.show(); };
   $('pPause').onclick = () => { paused = !paused; party.paused = paused; label(); sendPanel(); };
   party.paused = false; sendPanel();
   $('pSkip').onclick = () => { party.queue.shift(); nextInParty(); }; $('pStop').onclick = stopParty; $('pGo').focus();
   partyTimer = setInterval(() => { if (paused) return; if (--left <= 0) go(); else label(); }, 1000);
 }
+// Entre juego y juego las reglas se leen desde el sofá: la letra es grande y solo baja si no cabe con los botones.
+function fitParty() {
+  const c = $('partyCard'); let k = 1; c.style.setProperty('--fit', k);
+  while (k > 0.55 && c.scrollHeight > c.clientHeight + 1) c.style.setProperty('--fit', (k -= 0.05).toFixed(2));
+}
+addEventListener('resize', () => { if ($('partyBox').style.display === 'flex' && $('pGo')) fitParty(); });
 function stopParty() { clearInterval(partyTimer); party = null; saveParty(); $('partyBox').style.display = 'none'; if (Stage.view) socket.emit('host:stop'); sendPanel(); }
 
 // ---------- Mando a distancia: quien manda en la sala elige desde su móvil ----------
@@ -778,13 +797,14 @@ function sendPanel() {
   if (!lobby || !isMiniHost) return;
   const g = party && games.find(q => q.id === party.now);
   const panel = lobby.playing || Stage.view ? { view: 'game', inParty: !!party, gameId: currentGameId }
-    : g ? { view: 'next', inParty: true, name: g.name, n: party.total - party.queue.length + 1, total: party.total, paused: !!party.paused }
+    : g ? { view: 'next', inParty: true, name: g.name, emoji: g.emoji, table: [...party.points].map(([id, e]) => [id, e.points]), n: party.total - party.queue.length + 1, total: party.total, paused: !!party.paused }
     : { view: 'lobby', inParty: false, end: partyEnd, bots: lobby.players.filter(p => p.bot).length, noTv: !!lobby.noTv, party: lobby.players.length > 1, both: bothTeams(), favs, games: byFavorite(games, favs).map(q => ({ id: q.id, name: q.name, why: missing(q), choiceLabel: q.choiceLabel, choices: q.choices, mode: q.mode, time: q.time, rounds: q.rounds, last: lastOpts[q.id] })) };
   const text = JSON.stringify(panel); if (text === panelSent) return;
   panelSent = text; socket.emit('host:panel', panel);
 }
 socket.on('host:refused', () => { if (party) { party.startedAt = 0; partyLobby(); } });
 socket.on('remote', d => {
+  if (d.do === 'qr') return void QrPop.show();
   if (d.do === 'quit' && lobby?.noTv) return void socket.emit('host:stop');
   if (d.do === 'begin' && lobby?.noTv && lobby.playing) return void socket.emit('host:input', { type: 'begin' });
   if (!lobby || (lobby.playing && !isGameOver)) return;
@@ -823,7 +843,11 @@ let cancelCountdown = () => {}, overTimer = null, pauseTick = 0, pauseStart = 0,
 const clearOver = () => { if (overTimer) { overTimer(); overTimer = null; } };
 const stopPauseClock = () => { clearInterval(pauseTick); pauseTick = 0; if ($('pauseClock')) $('pauseClock').textContent = ''; };
 const fmtPause = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `En pausa ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+$('qrClose').onclick = () => QrPop.hide();
+addEventListener('keydown', e => { if (e.key.toLowerCase() === 'q' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) $('qrPop').hidden ? QrPop.show() : QrPop.hide(); });
 function applyPause(paused, by, shift = 0, silent = false, elapsed = 0) {
+  if (paused) QrPop.hide();
+  if (paused && !silent) QrPop.note('');
   Clock.setPaused(paused, shift, silent);
   Stage.paused = paused;
   if (!paused) Stage.wake();
@@ -931,7 +955,9 @@ socket.on('game:over', s => {
   if (window.gamePaused) applyPause(false, null, 0, true);
   Stage.paused = false;
   if ($('pauseBox')) $('pauseBox').style.display = 'none';
-  Stage.view.over(s); Sound.music(false);
+  // Si el final de un juego falla al dibujarse, el resultado tiene que salir igual.
+  try { Stage.view.over(s); } catch (e) { setTimeout(() => { throw e; }); }
+  Sound.music(false);
   if ('lag' in s) return; // ajuste de la tele: lleva su propio cartel
   if (party && !s.partial) { for (const e of s.podium) { const o = party.points.get(e.id) || { points: 0 }; party.points.set(e.id, { name: e.name, look: e.look, color: e.color, points: o.points + e.points }); } saveParty(); }
   clearOver();

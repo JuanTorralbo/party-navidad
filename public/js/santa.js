@@ -16,9 +16,9 @@ class SantaView {
   }
   build() {
     const { W, H, k } = this, rows = [...this.people.values()].sort((a, b) => a.team - b.team), n = rows.length;
-    this.crowd = n > 8; this.x0 = W * (this.crowd ? 0.13 : 0.06); this.x1 = W * 0.655; this.rows = rows;
+    this.crowd = n > 4; this.x0 = W * (this.crowd ? 0.13 : 0.06); this.x1 = W * 0.655; this.rows = rows;
     const top = H * 0.605, bot = H * 0.96, base = clamp((bot - top) / Math.max(1, n - 1) * 0.74, H * 0.062, H * 0.1);
-    rows.forEach((p, i) => { const q = n > 1 ? i / (n - 1) : 0.6; p.y = lerp(top, bot, q); p.m = base * lerp(0.86, 1.08, q); p.tag = nameTag(p.name, runnerColor(p.color), Math.min(clamp(H * 0.021, 12, 24), n > 8 ? (bot - top) / (n - 1) / 1.6 : 99), k); });
+    rows.forEach((p, i) => { const q = n > 1 ? i / (n - 1) : 0.6; p.y = lerp(top, bot, q); p.m = base * lerp(0.86, 1.08, q); p.tag = nameTag(p.name, runnerColor(p.color), Math.min(clamp(H * 0.021, 12, 24), n > 8 ? (bot - top) / (n - 1) / 1.6 / sceneText() : 99), k); });
     const split = rows.findIndex(p => p.team === 1), mid = split > 0 ? (rows[split - 1].y + rows[split].y) / 2 : H * 0.78;
     this.back = layer(W, H, k, x => {
       const hor = H * 0.48;
@@ -80,7 +80,7 @@ class SantaView {
       const cheer = p.done || (this.phase === 'finished' && this.winner !== null && p.team === this.winner);
       putBuddy(x, p.m, this.k, p, px + shake, p.y, caught ? 'frozen' : cheer ? 'cheer' : 'run', p.run);
     }
-    for (const p of this.rows) { const px = this.xOf(p), side = this.crowd; x.drawImage(p.tag.c, Math.max(H * 0.022, side ? px - p.m * 0.62 - p.tag.w : px - p.tag.w / 2), side ? p.y - p.tag.h : p.y - p.m * 2.28 - p.tag.h, p.tag.w, p.tag.h); } // con mucha gente, el nombre va detrás
+    for (const p of this.rows) { const px = this.xOf(p), side = this.crowd; x.drawImage(p.tag.c, Math.max(H * 0.022, side ? px - p.m * 0.62 - p.tag.w : px - p.tag.w / 2), side ? p.y - p.tag.h : p.y - p.m * 2.28 - p.tag.h, p.tag.w, p.tag.h); } // desde 5 personas el nombre va detrás: encima taparía la cara de la fila anterior
 
     x.fillStyle = 'rgba(60,30,90,.3)'; x.beginPath(); x.ellipse(sx, sy, 1.1 * m, 0.2 * m, 0, 0, TAU); x.fill();
     const img = this.santas[playing && (q < 0.5 || back) ? 0 : looking ? 2 : 1], w = turning ? Math.max(0.08, Math.abs(Math.cos(q * Math.PI))) : fq ? 1 - 0.78 * Math.sin(fq * Math.PI) : 1, hop = fq ? Math.sin(fq * Math.PI) * 0.16 * m : turning ? Math.sin(q * Math.PI) * 0.16 * m : back ? Math.abs(Math.sin(t / 260)) * 0.04 * m : 0;

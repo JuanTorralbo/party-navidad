@@ -85,13 +85,13 @@ class MiniSocketIO {
   }
 }
 
-async function startServer() {
+async function startServer(extra = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'party-nav-e2e-'));
   const port = 35000 + Math.floor(Math.random() * 10000);
   const httpsPort = port + 443;
   const child = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),
-    env: { ...process.env, PORT: String(port), HTTPS_PORT: String(httpsPort), DATA_DIR: tmpDir, NO_OPEN: '1', NO_CAFFEINATE: '1', NO_TUNNEL: '1' },
+    env: { ...process.env, PORT: String(port), HTTPS_PORT: String(httpsPort), DATA_DIR: tmpDir, NO_OPEN: '1', NO_CAFFEINATE: '1', NO_TUNNEL: '1', ...extra },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await new Promise((resolve, reject) => {
@@ -103,6 +103,7 @@ async function startServer() {
   });
   const wsUrl = `ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`;
   return {
+    child,
     port,
     wsUrl,
     async stop() {
@@ -415,4 +416,100 @@ test('E2E perfil en vivo (player:profile), Boss 2.0 (remote) y desbloqueo de rev
     host.close(); p1.close(); p2.close();
     await srv.stop();
   }
+});
+
+test('E2E QR: la tele cambia entre la dirección de internet y la del wifi, y un móvil no puede', async () => {
+  const srv = await startServer({ PUBLIC_URL: 'https://publica.example' });
+  const host = new MiniSocketIO(srv.wsUrl), phone = new MiniSocketIO(srv.wsUrl);
+  try {
+    await Promise.all([host.connect(), phone.connect()]);
+    const { code, url } = await host.emitAck('host:create', {});
+    assert.equal(url, `https://publica.example/play?room=${code}`);
+    await phone.emitAck('player:join', { code, name: 'Ana', token: 'tok-ana' });
+
+    let from = host.mark();
+    host.emit('host:qrmode', true);
+    const lan = await host.waitFor('host:qr', null, from);
+    assert.match(lan.url, new RegExp(`^http://[^/]+:${srv.port}/play\\?room=${code}$`));
+    assert.equal((await host.waitFor('lobby', l => l.qrLan === true, from)).qrLan, true);
+
+    from = host.mark();
+    phone.emit('host:qrmode', false); // solo manda la tele
+    host.emit('host:qrmode', false);
+    assert.equal((await host.waitFor('host:qr', null, from)).url, url);
+  } finally { host.close(); phone.close(); await srv.stop(); }
+});
+
+test('E2E túnel: el mensaje de error de cloudflared no se toma por la dirección del juego', { skip: process.platform === 'win32' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'party-nav-tunel-')), bin = path.join(dir, 'cloudflared');
+  fs.writeFileSync(bin, '#!/bin/sh\necho \'failed: Post "https://api.trycloudflare.com/tunnel"\' >&2\nexec sleep 30\n', { mode: 0o755 });
+  const srv = await startServer({ NO_TUNNEL: '', CLOUDFLARED_BIN: bin });
+  let out = ''; srv.child.stdout.on('data', c => { out += c; });
+  try {
+    await new Promise(r => setTimeout(r, 2500));
+    assert.doesNotMatch(out, /Acceso público.*api\.trycloudflare/);
+    const st = await (await fetch(`http://127.0.0.1:${srv.port}/api/status`)).json();
+    assert.equal(st.publicUrl, '');
+  } finally { await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('E2E fiesta: los móviles saben qué juego viene, cómo van y que no se puede pedir revancha', async () => {
+  const srv = await startServer();
+  const host = new MiniSocketIO(srv.wsUrl), ana = new MiniSocketIO(srv.wsUrl), leo = new MiniSocketIO(srv.wsUrl);
+  try {
+    await Promise.all([host.connect(), ana.connect(), leo.connect()]);
+    const { code } = await host.emitAck('host:create', {});
+    const a = await ana.emitAck('player:join', { code, name: 'Ana', token: 'tok-ana' });
+    await leo.emitAck('player:join', { code, name: 'Leo', token: 'tok-leo' });
+    let from = leo.mark();
+    host.emit('host:panel', { view: 'next', inParty: true, name: 'La Oca', emoji: '🪿', n: 2, total: 3, table: [[a.player.id, 8]] });
+    const next = await leo.waitFor('news', null, from);
+    assert.deepEqual([next.inParty, next.name, next.emoji, next.n, next.total], [true, 'La Oca', '🪿', 2, 3]);
+    assert.deepEqual(next.table, [[a.player.id, 8]]);
+    from = leo.mark();
+    host.emit('host:panel', { view: 'game', inParty: true, gameId: 'oca' });
+    assert.equal((await leo.waitFor('news', null, from)).inParty, true);
+    from = leo.mark();
+    host.emit('host:panel', { view: 'lobby', inParty: false, games: [] });
+    assert.equal((await leo.waitFor('news', null, from)).inParty, false);
+  } finally { host.close(); ana.close(); leo.close(); await srv.stop(); }
+});
+
+test('E2E mando fijo: manda quien lo tiene aunque entre el último, vale tras reiniciar y nadie se lo quita', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'party-jefe-'));
+  const lob = (s, pred, from) => s.waitFor('lobby', pred, from);
+  let srv = await startServer({ DATA_DIR: dir });
+  let host = new MiniSocketIO(srv.wsUrl), a = new MiniSocketIO(srv.wsUrl), b = new MiniSocketIO(srv.wsUrl);
+  try {
+    await Promise.all([host.connect(), a.connect(), b.connect()]);
+    const { code } = await host.emitAck('host:create', {});
+    const ana = (await a.emitAck('player:join', { code, name: 'Ana', token: 'tok-jefe-a', device: 'movil-de-ana-1' })).player.id;
+    let m = host.mark();
+    const leo = (await b.emitAck('player:join', { code, name: 'Leo', token: 'tok-jefe-b', device: 'movil-de-leo-1' })).player.id;
+    assert.equal((await lob(host, l => l.players.length === 2, m)).boss, ana, 'sin mando fijo manda el primero');
+    b.emit('boss:fix', true); await new Promise(r => setTimeout(r, 120));
+    m = host.mark(); host.emit('host:boss', leo);
+    const l1 = await lob(host, l => l.fixed === leo, m); assert.equal(l1.boss, leo);
+    a.emit('boss:fix', true); a.emit('host:boss', ana); await new Promise(r => setTimeout(r, 150));
+    m = host.mark(); await b.emitAck('player:profile', { name: 'Leónidas' });
+    const l2 = await lob(host, l => l.players.some(p => p.name === 'Leónidas'), m);
+    assert.equal(l2.boss, leo, 'ni otro móvil se lo queda ni se pierde al cambiar de nombre');
+  } finally { host.close(); a.close(); b.close(); await srv.stop(); }
+
+  // Otro día: entra el último y con partida en marcha, y aun así manda él.
+  srv = await startServer({ DATA_DIR: dir }); host = new MiniSocketIO(srv.wsUrl); a = new MiniSocketIO(srv.wsUrl); b = new MiniSocketIO(srv.wsUrl);
+  try {
+    await Promise.all([host.connect(), a.connect(), b.connect()]);
+    const { code } = await host.emitAck('host:create', { fresh: true });
+    const ana = (await a.emitAck('player:join', { code, name: 'Ana', token: 'tok-jefe-c', device: 'movil-de-ana-1' })).player.id;
+    let m = host.mark(); host.emit('host:start', 'calibrar', {}); await host.waitFor('game:start', s => s.id === 'calibrar', m);
+    const inv = await a.emitAck('invite'); assert.equal(inv.code, code); assert.match(inv.qr, /^data:image\/svg/);
+    m = host.mark();
+    const leo = (await b.emitAck('player:join', { code, name: 'Otro nombre', token: 'tok-jefe-d', device: 'movil-de-leo-1' })).player.id;
+    const l = await lob(host, x => x.players.length === 2, m);
+    assert.equal(l.playing, true); assert.equal(l.boss, leo, 'se reconoce su móvil aunque cambie de nombre'); assert.notEqual(l.boss, ana);
+    m = host.mark(); b.emit('boss:do', { do: 'qr' }); await host.waitFor('remote', d => d.do === 'qr', m);
+    m = host.mark(); a.emit('boss:do', { do: 'shuffle' }); await new Promise(r => setTimeout(r, 120));
+    assert.equal(host.events.slice(m).some(e => e.name === 'remote'), false, 'el que entró primero ya no manda');
+  } finally { host.close(); a.close(); b.close(); await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

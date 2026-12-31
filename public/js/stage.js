@@ -141,14 +141,19 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) Stag
 
 const FONT = 'ui-rounded,"SF Pro Rounded",system-ui,sans-serif';
 const probe = makeCanvas(1, 1).getContext('2d');
+// Con «Texto grande» en la tele también crecen, algo menos, los rótulos dibujados en la escena.
+const sceneText = () => typeof Access === 'undefined' ? 1 : 1 + (Access.size - 1) * 0.6;
 // Etiqueta con el nombre, dibujada una vez.
 function nameTag(text, bg, fs, k, ink = '#20131c') {
+  fs *= sceneText();
   const font = `800 ${fs}px ${FONT}`; probe.font = font;
   const w = probe.measureText(text).width + fs * 1.1, h = fs * 1.55;
   return { w, h, c: layer(w, h, k, x => { x.fillStyle = bg; x.beginPath(); x.roundRect(0, 0, w, h, h / 2); x.fill(); x.fillStyle = ink; x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, w / 2, h * 0.54); }) };
 }
 function outlined(x, text, px, py, size, fill, alpha = 1, maxWidth = 0) {
+  const grow = sceneText(); size *= grow;
   x.globalAlpha = alpha; x.font = `900 ${size}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+  if (grow > 1 && !maxWidth) maxWidth = innerWidth * 0.94;
   x.lineWidth = size * 0.2; x.strokeStyle = 'rgba(16,10,30,.85)';
   if (maxWidth > 0) { x.strokeText(text, px, py, maxWidth); x.fillStyle = fill; x.fillText(text, px, py, maxWidth); }
   else { x.strokeText(text, px, py); x.fillStyle = fill; x.fillText(text, px, py); }

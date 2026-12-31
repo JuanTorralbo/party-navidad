@@ -1,4 +1,4 @@
-# 🎄 Party Navidad (v0.12.0)
+# 🎄 Party Navidad (v0.13.0)
 
 Juegos de fiesta estilo **AirConsole**: un ordenador/tele hace de pantalla y los **móviles de los jugadores son los mandos** (sin instalar nada, solo escanear un QR).
 
@@ -27,9 +27,15 @@ npm start
 
 ## Accesibilidad
 
+- **Pantalla completa:** el móvil se pone en pantalla completa al pulsar «Entrar» y, si se pierde (al bloquearlo, cambiar de aplicación o recargar), vuelve con el siguiente toque. Se quita con «⛶ Pantalla completa» en la sala de espera. Los iPhone no lo permiten en una página web y ahí no aparece.
 - **Tamaño del texto:** cada móvil tiene tres tamaños (A A A) al entrar, en la sala de espera y en la pausa. En la tele está en «Aa Texto». Se recuerda en cada aparato y, si en una pantalla no cabe, baja lo justo.
 - **Contraste:** textos en blanco puro, fondos más oscuros y bordes marcados.
 - Si el aparato tiene activado «reducir movimiento», se quitan el telón y las animaciones de la cuenta atrás y del podio.
+
+## Mando fijo y QR en cualquier momento
+
+- **👑 Mando fijo**: en la tele, pulsa la corona junto a un nombre y ese móvil manda siempre, aunque entre el último. También se puede desde el móvil que manda: «Elegir juego» → «Gestionar sala» → «Mandar siempre desde este móvil». Se guarda en `data/jefe.json` y vale para otros días. Se reconoce el móvil por una clave propia y, si la dirección del juego ha cambiado, por el nombre con el que entra. Otra pulsación en la corona lo quita.
+- **Añadir a alguien**: el QR sale en la sala, en la pausa (tele y móviles), con el botón «📲 QR» entre juegos de la fiesta y con la tecla **Q** en cualquier momento. Desde el móvil: «📲 Añadir a alguien (QR)». Quien entra a media partida juega en la siguiente.
 
 ## QR del wifi o de internet
 
@@ -46,14 +52,14 @@ Un ordenador de GitHub ejecuta el servidor; la tele y los móviles entran por in
 Cualquiera que tenga la dirección puede entrar, así que no la publiques. Con la gente en la misma casa, el servidor en el ordenador de casa siempre responde antes. En otros servicios basta con `npm start` y `PUBLIC_URL=https://…` (en Render se detecta sola).
 
 ## Vídeo de cómo se juega
-`public/tutorial.mp4` (algo más de 3 minutos, con voz: qué es, cómo se juega y los 27 juegos). Se abre con «Cómo se juega» en la sala de la tele y con «Vídeo: cómo se juega» en la entrada del móvil. Música: «Wish Background», Kevin MacLeod (incompetech.com), CC BY 4.0.
+`public/tutorial.mp4` (1 min 23 s, con voz: qué es, cómo se entra y un repaso rápido a los 27 juegos). Se abre con «Cómo se juega» en la sala de la tele y con «Vídeo: cómo se juega» en la entrada del móvil. Música: «Wish Background», Kevin MacLeod (incompetech.com), CC BY 4.0.
 
 `narracion/` tiene la versión con voz en 1080p y, para cambiar la voz, el vídeo mudo, el guion con los tiempos (`guion.md` y `guion.srt`) y la música aparte.
 
 ## Ver el juego en el móvil (sin mirar a la tele)
 - **Con tele**: en la sala, cada persona puede activar «📺 Ver el juego en este móvil». La imagen sale arriba y el mando, debajo. Durante la partida, la tira «📺 Ver el juego aquí» hace lo mismo. Al tocar la imagen salen las opciones: grande, sonido y quitar.
 - **Tumbando el móvil** la imagen ocupa toda la pantalla; en los juegos de acción el mando queda encima.
-- **Sin ninguna tele**: al abrir la dirección en un móvil, escribe tu nombre y pulsa «📱 Jugar solo con los móviles». «Invitar» enseña el QR, el código y un enlace para mandar. Elige los juegos el primero que entró. Para usar una tableta como pantalla: `/?tele`.
+- **Sin ninguna tele**: al abrir la dirección en un móvil, escribe tu nombre y pulsa «📱 Jugar solo con los móviles». «Invitar» enseña el QR, el código y un enlace para mandar. Elige los juegos quien tenga el mando fijo 👑 y, si no está, el primero que entró. Para usar una tableta como pantalla: `/?tele`.
 - *Duendes* no enseña la tele: usa la cámara. En los juegos de hablar hay que estar juntos (o en una llamada).
 
 ## Ranking general
@@ -126,7 +132,7 @@ Desde el tercer duende seguido (menos de 4 s entre uno y otro), cada uno da 5 pu
 ### 👤👥 Clásicos (2 a 16 personas)
 Con equipos desiguales, los puntos del pequeño valen más.
 - **Bingo**: 90 bolas y cartón de 15 números. Línea 20, doble línea 30 y bingo 100 puntos. Hay que tachar y cantar en el móvil (o activar «Se tacha solo»). Si varias personas cantan casi a la vez, todas cobran. La tele canta los números en voz alta.
-- **Serpientes**: 90 segundos. Se gira con las flechas o deslizando el dedo. Chocar hace perder el cuerpo y un par de segundos; hacer chocar a alguien da puntos.
+- **Serpientes**: 90 segundos. Se gira tocando las flechas o deslizando el dedo (el móvil se adapta solo a cada cual), hacia atrás da media vuelta y, justo antes de chocar, hay un instante para rectificar. Chocar hace perder el cuerpo y un par de segundos; hacer chocar a alguien da puntos.
 - **Hundir la flota**: todas las personas apuntan a la vez y los disparos caen uno detrás de otro en la tele. Tocar da 10 puntos y hundir, 20 más. Quien se queda sin barco sigue disparando.
 - **Stop** (tutti frutti): 3 letras y 5 categorías. 10 puntos si nadie más la ha puesto, 5 si está repetida y 20 si solo tú tienes respuesta. Después, entre todos se tachan las que no valen.
 

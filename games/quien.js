@@ -84,7 +84,8 @@ function create(room, io, opts = {}) {
   const hostState = (withBoard = true) => ({
     id: meta.id, startAt: m.startAt, phase: m.phase, round, until, from, teams, ...(withBoard ? { board } : {}), voted: [...votes.keys()],
     people: list().map(({ id, name, look, color, team, side }) => ({ id, name, look, color, team, side })),
-    sides: sides.map((s, t) => ({ left: [...s.left], skip: s.skip, last: s.last, secret: m.phase === 'finished' || s.last?.win ? secrets[t] : null })),
+    // «boards» y no «sides»: al acabar, «sides» es el marcador de los equipos.
+    boards: sides.map((s, t) => ({ left: [...s.left], skip: s.skip, last: s.last, secret: m.phase === 'finished' || s.last?.win ? secrets[t] : null })),
   });
   const forPlayer = p => {
     const s = sides[p.side];
@@ -189,7 +190,7 @@ function create(room, io, opts = {}) {
     m.phase = 'finished';
     const best = list().sort((a, b) => b.points - a.points)[0], end = hostState();
     m.phase = 'done';
-    const near = t => Math.round((SIZE - sides[t].left.size) / (SIZE - 1) * 100); // quien lo encuentra gana, y cuantas menos caras le queden a uno, mejor
+    const near = t => (sides[t].last?.win ? 100 : Math.min(99, Math.round((SIZE - sides[t].left.size) / (SIZE - 1) * 100))); // quien lo encuentra gana, y cuantas menos caras le queden a uno, mejor
     m.finish(winner, { teams, sides: teams && [near(0), near(1)], unit: ' %', people, scoreOf: p => p.found * 1000 + (teams ? Math.min(999, p.points) : near(p.side) * 9 + Math.min(99, Math.round(p.points / 20))), host: end, note: best?.points ? `${best.name}, por sus preguntas` : '', noteFor: id => { const p = people.get(id); return `${teams ? 'Buscabais' : 'Buscabas'} a ${board[secrets[p.side]].name}. ${plural(p.good, 'pregunta muy buena', 'preguntas muy buenas')}`; } });
   }
 

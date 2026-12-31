@@ -188,13 +188,13 @@ function drawBannerBar(x, W, u, text, sub = '', progress = null) {
     x.beginPath(); x.roundRect(bx + 4 * u, by + bh - 8 * u, (bw - 8 * u) * clamp(progress, 0, 1), 5 * u, 3 * u); x.fill();
   }
   x.fillStyle = '#fff';
-  x.font = `900 ${30 * u}px ${FONT}`;
+  x.font = `900 ${(sub ? 29 : 32) * u}px ${FONT}`;
   x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.fillText(text, W / 2, by + (sub ? 25 * u : bh / 2), bw - 40 * u);
+  x.fillText(text, W / 2, by + (sub ? 20 * u : bh / 2), bw - 40 * u);
   if (sub) {
     x.fillStyle = '#ffd166';
-    x.font = `800 ${19 * u}px ${FONT}`;
-    x.fillText(sub, W / 2, by + 51 * u, bw - 40 * u);
+    x.font = `900 ${26 * u}px ${FONT}`; // de quién es el turno tiene que leerse desde el sofá
+    x.fillText(sub, W / 2, by + 47 * u, bw - 40 * u);
   }
 }
 
@@ -621,7 +621,7 @@ class ParchisView {
       x.beginPath(); x.roundRect(rx, py, rw, ph, 22 * u); x.fill(); x.stroke();
       dot(x, cx, py + ph / 2, 34 * u, col); putFace(x, p, cx, py + ph / 2, 30 * u, this.k);
       const tx = rx + 98 * u, w = rw - 112 * u, areaH = Math.max(28 * u, ph - 52 * u);
-      const cols = names.length <= 1 ? 1 : names.length <= 6 ? 2 : 3, cw = w / cols;
+      const cols = names.length * 34 * u <= areaH ? 1 : names.length <= 6 ? 2 : 3, cw = w / cols;
       const maxRows = Math.max(1, Math.floor(areaH / (24 * u))), cap = maxRows * cols;
       let shown = names;
       if (names.length > cap) {
@@ -631,8 +631,8 @@ class ParchisView {
         shown.push({ name: `+${names.length - (cap - 1)}`, more: true });
       }
       const rows = Math.max(1, Math.ceil(shown.length / cols));
-      const stride = Math.min(42 * u, areaH / rows), fs = Math.min(28 * u, stride * 0.78);
-      const ny0 = py + 12 * u + stride / 2;
+      const stride = Math.min(48 * u, areaH / rows), fs = Math.min(34 * u, stride * 0.78);
+      const ny0 = py + 10 * u + (areaH - rows * stride) / 2 + stride / 2;
       x.textAlign = 'left'; x.textBaseline = 'middle';
       shown.forEach((o, q) => {
         const isNow = active && !o.more && names.length > 1 && o.id === s.turn;

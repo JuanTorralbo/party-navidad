@@ -13,6 +13,8 @@ if (queryRoom) sessionStorage.setItem('room', queryRoom);
 if (pendingHandoff || location.hash.length > 1) history.replaceState(null, '', location.pathname);
 
 // Identifica a este móvil para recuperar su sitio si se bloquea o recarga.
+// Clave propia de este móvil: sirve para reconocer al que tiene el mando fijo aunque entre el último.
+let device = localStorage.getItem('party_dev'); if (!device) localStorage.setItem('party_dev', device = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join(''));
 let token = sessionStorage.getItem('token') || Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join('');
 sessionStorage.setItem('token', token);
 
@@ -41,6 +43,33 @@ if ($('liteBtn')) $('liteBtn').onclick = () => {
   applyLiteMode(next);
   buzz(12);
 };
+
+// ---------- Pantalla completa ----------
+// El navegador solo la permite justo después de un toque: se pide al pulsar «Entrar» y, si se pierde (al bloquear el
+// móvil, cambiar de aplicación o recargar), vuelve con el siguiente toque. En iPhone no existe y no se ofrece.
+const Full = {
+  el: document.documentElement,
+  can: !!(document.fullscreenEnabled || document.webkitFullscreenEnabled) && matchMedia('(pointer: coarse)').matches,
+  want: localStorage.getItem('fullScreen') !== '0',
+  on: () => !!(document.fullscreenElement || document.webkitFullscreenElement),
+  enter() {
+    if (!this.can || !this.want || this.on()) return;
+    try { (this.el.requestFullscreen || this.el.webkitRequestFullscreen).call(this.el, { navigationUI: 'hide' })?.catch?.(() => {}); } catch {}
+  },
+  exit() { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document)?.catch?.(() => {}); } catch {} },
+  draw() { const b = $('fullBtn'); if (!b) return; b.hidden = !this.can; b.classList.toggle('on', this.want); b.textContent = `⛶ Pantalla completa: ${this.want ? 'sí' : 'no'}`; },
+};
+Full.draw();
+$('fullBtn').onclick = () => {
+  Full.want = !Full.want; localStorage.setItem('fullScreen', Full.want ? '1' : '0');
+  if (Full.want) Full.enter(); else if (Full.on()) Full.exit();
+  Full.draw(); buzz(12);
+};
+if (Full.can) addEventListener('pointerup', e => {
+  // Antes de entrar manda el botón «Entrar»; los enlaces y los permisos (cámara, micrófono…) van sin nada en medio.
+  if (!me || Full.on() || e.target.closest?.('a,#fullBtn,#rAsk,#rMic,#rCam,#eCam,#rJump,#eJump,#kJump,#stJump')) return;
+  setTimeout(() => Full.enter(), 0);
+}, true);
 
 const show = id => {
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === id));
@@ -150,7 +179,7 @@ function join(again) {
   if (!code) return void ($('err').textContent = 'Escribe el código que sale en la tele');
   if (!name && !handoff) { if (!again) $('err').textContent = 'Escribe tu nombre'; return; }
   $('err').textContent = '';
-  joining = true;
+  joining = true; if (!again) Full.enter();
   if (!again) { $('joinBtn').disabled = true; $('joinBtn').textContent = 'Entrando…'; }
   clearTimeout(joinTimer);
   joinTimer = setTimeout(() => {
@@ -161,7 +190,7 @@ function join(again) {
   }, 6000);
   if (name) localStorage.setItem('name', name);
   const recovery = localStorage.getItem('party_rec_' + code) || '', savedLook = localStorage.getItem('look');
-  socket.emit('player:join', { code, name, token, recovery, handoff, look: savedLook === null ? null : +savedLook }, res => {
+  socket.emit('player:join', { code, name, token, device, recovery, handoff, look: savedLook === null ? null : +savedLook }, res => {
     joining = false; clearTimeout(joinTimer);
     $('joinBtn').disabled = false; $('joinBtn').textContent = 'Entrar';
     if (res.error) { pendingHandoff = ''; me = null; setBoss(false); tvNote(true); dropRoomStorage(); keepAwake(false); closeBoss(); Mini.leave(); stopPad(); show('join'); $('err').textContent = again ? 'La sala se cerró' : res.error; return; }
@@ -292,9 +321,9 @@ socket.on('lobby', l => {
   const p = me && l.players.find(x => x.id === me.id);
   if (!p) return;
   Object.assign(me, { name: p.name, team: p.team, look: p.look, color: p.color });
-  $('hello').textContent = `¡Hola, ${me.name}!`;
+  $('hello').textContent = `¡Hola, ${me.name}!${l.fixed === me.id ? ' 👑' : ''}`;
   drawLooks();
-  room = { code: l.code, noTv: l.noTv, playing: l.playing, secure: l.secure || '', boss: l.players.find(x => x.id === l.boss)?.name || '' }; $('inviteBtn').hidden = !l.noTv; $('inviteBtn').textContent = `Sala ${l.code} · Invitar`;
+  room = { code: l.code, noTv: l.noTv, playing: l.playing, secure: l.secure || '', boss: l.players.find(x => x.id === l.boss)?.name || '' }; $('inviteBtn').textContent = l.noTv ? `📲 Sala ${l.code} · Invitar` : '📲 Añadir a alguien (QR)';
   setBoss(l.boss === me.id);
   $('tm0').classList.toggle('sel', p.team === 0); $('tm1').classList.toggle('sel', p.team === 1);
   if ($('readyBtn')) {
@@ -323,8 +352,8 @@ socket.on('lobby', l => {
     fillPoke('pokeBox', 'pokeRow', !!l.playing);
     fillPoke('overPoke', 'overPokeRow', false);
   }
-  if ($('boss').classList.contains('on') && bossView === 'sala') openBoss('sala');
   lastLobby = l;
+  if ($('boss').classList.contains('on') && bossView === 'sala' && boss) openBoss('sala');
   renderVoteBox(l);
   if (!l.playing) {
     if (window.gamePaused) applyPause(false, null, 0, true);
@@ -340,23 +369,35 @@ socket.on('player:kicked', () => { me = null; Mini.leave(); closeBoss(); setBoss
 // Lo que se lee mientras se espera: por dónde va la fiesta, quién la ha ganado o quién elige.
 let news = null, room = {};
 function waitText() {
-  const e = news?.end;
+  const e = news?.end, inParty = !!news?.inParty && news.view === 'next' && !room.playing;
+  // En la fiesta, lo primero que se ve es qué juego viene y cómo va cada cual.
+  const ended = !inParty && !room.playing && !!e?.table?.length;
+  $('partyNow').hidden = !inParty && !ended; $('wait').classList.toggle('fiesta', inParty);
+  const t = (inParty ? news.table : e?.table) || [], mine = t.find(([id]) => id === me?.id)?.[1] || 0, place = t.filter(([, p]) => p > mine).length + 1, pts = `${mine} ${mine === 1 ? 'punto' : 'puntos'}`;
+  if (ended) $('partyNow').innerHTML = `<small>🏆 Fin de la fiesta</small><b>${e.best.length === 1 ? (e.best[0] === me?.name && place === 1 ? '¡Has ganado la fiesta!' : `¡Gana ${esc(e.best[0])}!`) : '¡Empate en la fiesta!'}</b>${t.some(([id]) => id === me?.id) ? `<span>Has quedado en el puesto ${place} de ${t.length} · ${pts}</span>` : ''}`;
+  if (inParty) {
+    $('partyNow').innerHTML = `<small>🎉 Modo fiesta · Juego ${news.n} de ${news.total}</small><b>${esc(news.emoji || '')} ${esc(news.name)}</b>${t.length ? `<span>Vas en el puesto ${place} de ${Math.max(t.length, place)} · ${pts}</span>` : ''}<em>Empieza enseguida</em>`;
+  }
   $('waitTxt').innerHTML = room.playing ? 'Hay una partida en marcha.<br>Entras en la siguiente.'
-    : news?.view === 'next' ? (boss ? '' : `Juego ${news.n} de ${news.total}: <b>${esc(news.name)}</b><br>Empieza enseguida.`)
+    : news?.view === 'next' ? ''
     : e?.list?.length ? `<b class="champ">🏆 ${e.best.length === 1 ? `¡${esc(e.best[0])} gana la fiesta!` : '¡Empate en la fiesta!'}</b><br>${e.list.slice(0, 6).map(([n, p], i) => `${i + 1}. ${esc(n)} ${p}`).join(' · ')}`
     : room.noTv ? (boss ? 'Cuando estéis todos, elige juego.' : `${esc(room.boss)} elige el juego.`)
     : 'Mira la pantalla grande.<br>El juego empezará pronto.';
 }
 socket.on('news', n => { news = n; if (me) waitText(); });
-$('inviteBtn').onclick = () => socket.emit('invite', r => {
+// El QR se puede enseñar en cualquier momento: en la sala, en la pausa o al acabar. Quien entra a media partida juega en la siguiente.
+const openInvite = () => socket.emit('invite', r => {
   closeSensorDiag();
   $('boss').classList.add('on'); bossView = 'invitar'; $('bossTitle').textContent = 'Invitar'; $('bossBody').scrollTop = 0;
-  $('bossBody').innerHTML = `<h3>Que lo escaneen con la cámara</h3><img class="qrbox" src="${r.qr}" alt="Código QR de la sala"><h3>O que escriban este código</h3><p class="bigcode">${esc(r.code)}</p><button class="btn big" id="sendUrl">Enviar enlace</button>`;
+  $('bossBody').innerHTML = `<h3>Que lo escaneen con la cámara</h3><img class="qrbox" src="${r.qr}" alt="Código QR de la sala"><h3>O que escriban este código</h3><p class="bigcode">${esc(r.code)}</p><button class="btn big" id="sendUrl">Enviar enlace</button>${boss && !room.noTv ? '<button class="btn ghost" id="qrTv">📺 Enseñar el QR en la tele</button>' : ''}<p class="soft">${room.playing ? 'Quien entre ahora jugará en la siguiente partida.' : 'Se puede entrar en cualquier momento, también a media partida.'}</p>`;
+  if ($('qrTv')) $('qrTv').onclick = () => { act({ do: 'qr' }); $('qrTv').textContent = '✅ Ya sale en la tele'; };
   $('sendUrl').onclick = async () => {
     try { if (navigator.share) return await navigator.share({ title: 'Party Navidad', text: '¡Juega con nosotros!', url: r.url }); await navigator.clipboard.writeText(r.url); $('sendUrl').textContent = '¡Copiado!'; }
     catch (err) { if (err.name !== 'AbortError') $('sendUrl').textContent = r.url.replace(/^https?:\/\//, ''); }
   };
 });
+
+for (const id of ['inviteBtn', 'pauseInvite', 'overInvite']) $(id).onclick = openInvite;
 
 // La tele se ha quedado sin conexión: la sala sigue abierta y conviene saberlo.
 function tvNote(ok) { $('lost').textContent = ok ? 'Reconectando…' : 'La tele se ha desconectado. Esperad un momento…'; $('lost').style.display = ok ? 'none' : 'block'; }
@@ -386,6 +427,7 @@ const act = d => { socket.emit('boss:do', d); buzz(15); };
 function drawBoss() {
   const lob = boss && panel?.view === 'lobby', next = boss && panel?.view === 'next';
   $('bossBtn').hidden = !lob; $('bossNext').hidden = !next;
+  $('overInvite').hidden = !boss;
   if ($('overBoss')) $('overBoss').hidden = !boss || !showing('over') || !!$('rematchBtn')?.hidden;
   if (me) waitText();
   if (!lob) {
@@ -394,7 +436,7 @@ function drawBoss() {
     if (document.activeElement?.id !== 'bSearch') renderBossList();
   }
   if (next) {
-    $('bossNext').innerHTML = `<p>Juego ${panel.n} de ${panel.total}: ${esc(panel.name)}</p><div><button class="btn" data-do="go">Empezar ya</button><button class="btn ghost" data-do="pause">${panel.paused ? 'Seguir cuenta' : 'Pausar'}</button><button class="btn ghost" data-do="skip">Saltar</button><button class="btn ghost" data-do="stop">Terminar</button></div>`;
+    $('bossNext').innerHTML = `<div><button class="btn" data-do="go">Empezar ya</button><button class="btn ghost" data-do="pause">${panel.paused ? 'Seguir cuenta' : 'Pausar'}</button><button class="btn ghost" data-do="skip">Saltar</button><button class="btn ghost" data-do="stop">Terminar</button></div>`;
     $('bossNext').querySelectorAll('button').forEach(b => {
       b.onclick = () => {
         if (b.dataset.do === 'stop' && !b.dataset.sure) {
@@ -509,9 +551,11 @@ function openBoss(view) {
     bossView = 'sala'; $('bossTitle').textContent = 'Gestionar sala';
     const ps = lastLobby?.players || [];
     body.innerHTML = `<div class="botrow"><button class="btn ghost" data-do="shuffle">🔀 Mezclar equipos</button><button class="btn ghost" data-do="bots">🤖 +2 bots</button>${ps.some(x => x.bot) ? '<button class="btn ghost" data-do="nobots">Quitar bots</button>' : ''}</div>
+      ${!lastLobby?.fixedName || lastLobby.fixed === me.id ? `<button class="btn ghost" id="fixBoss" aria-pressed="${lastLobby?.fixed === me.id}">${lastLobby?.fixed === me.id ? '👑 Este móvil manda siempre · Quitar' : '👑 Mandar siempre desde este móvil'}</button>` : ''}
       <h3>Jugadores (${ps.length})</h3>
       ${ps.map(x => `<div class="room-row">${avatarImg(x)}<b>${esc(x.name)}${x.ready ? ' ✅' : ''}${!x.connected && !x.bot ? ' · 💤' : ''}</b><button type="button" data-mv="${x.id}">${x.team ? '🟢→🔴' : '🔴→🟢'}</button>${x.id !== me.id ? `<button type="button" data-kk="${x.id}">✕</button>` : ''}</div>`).join('')}`;
     body.querySelectorAll('[data-do]').forEach(b => { b.onclick = () => act({ do: b.dataset.do }); });
+    if ($('fixBoss')) $('fixBoss').onclick = () => { buzz(15); socket.emit('boss:fix', lastLobby.fixed !== me.id); };
     body.querySelectorAll('[data-mv]').forEach(b => { b.onclick = () => act({ do: 'move', id: b.dataset.mv }); });
     body.querySelectorAll('[data-kk]').forEach(b => { b.onclick = () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '¿Echar?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = '✕'; } }, 2500); return; } act({ do: 'kick', id: b.dataset.kk }); }; });
   } else {
@@ -578,7 +622,7 @@ function applyPause(paused, by, shift = 0, silent = false, elapsed = 0) {
   Clock.setPaused(paused, shift, silent);
   if (paused) { hold(false); document.activeElement?.blur?.(); }
   pad?.onPause?.(paused);
-  document.getAnimations().forEach(a => { try { if (paused) { if (a.playState === 'running') { a._p = true; a.pause(); } } else if (a._p) { a._p = false; a.play(); } } catch {} });
+  document.getAnimations().forEach(a => { try { if (paused) { if (a.playState === 'running' && a.effect?.target?.closest?.('#play')) { a._p = true; a.pause(); } } else if (a._p) { a._p = false; a.play(); } } catch {} });
   const scr = $('pauseScreen');
   if (!scr) return;
   if (paused && by && showing('play')) {
@@ -593,6 +637,7 @@ function applyPause(paused, by, shift = 0, silent = false, elapsed = 0) {
     scr.classList.remove('on');
   }
 }
+// Solo se congela el mando: quien entra con el juego en pausa tiene que ver su sala, no la pantalla a medio aparecer.
 socket.on('game:pause', d => {
   if (!d.paused && d.ending) {
     stopPauseClockM();
@@ -692,7 +737,7 @@ socket.on('game:over', r => {
   }
   $('overTeams').innerHTML = r.sides ? `<small>Por equipos · vas con el ${TEAM[r.team].name}</small>${sidesHtml(r)}` : '';
   $('overRank').innerHTML = r.partial ? 'Enseguida empieza la siguiente…' : r.points ? `<b>+${r.points}</b> para el ranking${r.general ? `. Vas en el puesto ${r.general}` : ''}` : '';
-  const blockRematch = !!r.partial || !!panel?.inParty || panel?.gameId === 'calibrar' || pad === PADS.calibrar;
+  const blockRematch = !!r.partial || !!panel?.inParty || !!news?.inParty || panel?.gameId === 'calibrar' || pad === PADS.calibrar;
   if ($('rematchBtn')) {
     $('rematchBtn').hidden = blockRematch;
     $('rematchBtn').disabled = false;
