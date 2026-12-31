@@ -19,11 +19,19 @@ function faceDisc(p, r, k) {
   return faceCache.get(key);
 }
 const putFace = (x, p, px, py, r, k) => x.drawImage(faceDisc(p, r, k), px - r, py - r, r * 2, r * 2);
-// Texto que se encoge si no cabe.
+// Texto que se encoge si no cabe (con caché de anchura para evitar measureText en cada fotograma).
+const _fitCache = new Map();
 function fitText(x, text, px, py, max, size, weight = 800, align = 'left') {
+  const s = String(text), key = `${weight}|${size.toFixed(1)}|${s}`;
+  let w = _fitCache.get(key);
   x.textAlign = align; x.textBaseline = 'middle'; x.font = `${weight} ${size}px ${FONT}`;
-  const w = x.measureText(text).width; if (w > max) x.font = `${weight} ${Math.max(size * 0.6, size * max / w)}px ${FONT}`;
-  x.fillText(text, px, py, max);
+  if (w === undefined) {
+    if (_fitCache.size > 600) _fitCache.clear();
+    w = x.measureText(s).width;
+    _fitCache.set(key, w);
+  }
+  if (w > max && w > 0) x.font = `${weight} ${Math.max(size * 0.6, size * max / w)}px ${FONT}`;
+  x.fillText(s, px, py, max);
 }
 
 class BingoView {

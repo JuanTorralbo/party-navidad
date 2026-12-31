@@ -27,7 +27,8 @@ const meta = {
 
 function create(room, io, opts = {}) {
   const m = createMatch(io), teams = byTeams(room, opts), PLAY_MS = (opts.time || 50) * 1000;
-  const cachedReady = io.series ? (room.readyCache?.get(meta.id) || null) : null;
+  if (io.series?.n === 1) room.readyCache?.delete(meta.id);
+  const cachedReady = io.series && io.series.n > 1 ? (room.readyCache?.get(meta.id) || null) : null;
   const people = new Map(roster(room).map(p => [p.id, {
     ...p, points: 0, energy: 0, gy: 0, shakes: 0, fouls: 0, upBonus: false, wasUp: false,
     lastShakeAt: 0, foulCd: 0, lastPtsSent: 0, lastPtsAt: 0,
@@ -59,7 +60,8 @@ function create(room, io, opts = {}) {
   });
   const push = coalesce(() => io.toHost('game:state', hostState()), PUSH_MS);
 
-  const prepMs = readyStats().readyTotal > 0 ? SETUP_MS : 1500;
+  const rs0 = readyStats();
+  const prepMs = rs0.readyTotal > 0 ? (rs0.ready >= rs0.readyTotal ? 600 : SETUP_MS) : 1500;
   endAt = now() + prepMs;
   io.toHost('game:start', hostState());
   for (const p of list()) io.toPlayer(p.id, 'game:start', forPlayer(p));

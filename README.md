@@ -24,6 +24,17 @@ npm start
 - **Filtros, botón «Al azar» y atajos en la tele**: pestañas de categoría (`✨ Todos`, `⭐ Favoritos`, `📱 Mundo real`, `⚡ Acción`, `🎭 Fiesta`, `🎲 Clásicos`), botón **`🎲 Al azar`** y atajos de teclado (`P` pausa/reanuda, `M` música, `F` pantalla completa en el lobby, `Esc` cerrar/reanudar).
 - **Probador rápido de sensores en el móvil**: en la sala de espera (`#wait`), cada móvil tiene **`🧭 Probar sensores`** para comprobar inclinación, micrófono o abrir la página HTTPS con calma antes de empezar la primera partida.
 
+
+## Accesibilidad
+
+- **Tamaño del texto:** cada móvil tiene tres tamaños (A A A) al entrar, en la sala de espera y en la pausa. En la tele está en «Aa Texto». Se recuerda en cada aparato y, si en una pantalla no cabe, baja lo justo.
+- **Contraste:** textos en blanco puro, fondos más oscuros y bordes marcados.
+- Si el aparato tiene activado «reducir movimiento», se quitan el telón y las animaciones de la cuenta atrás y del podio.
+
+## QR del wifi o de internet
+
+Con el túnel abierto, la tele tiene un botón para elegir si el QR va por internet (datos móviles) o directo por el wifi de casa, con menos retardo. Si el túnel se corta, el QR vuelve solo al del wifi hasta que haya otra dirección.
+
 ## Jugar desde la nube (GitHub Codespaces)
 Un ordenador de GitHub ejecuta el servidor; la tele y los móviles entran por internet, sin compartir WiFi y sin avisos de certificado.
 1. En la página del repositorio: **Code → Codespaces → Create codespace on main**. El juego arranca solo (`.devcontainer/devcontainer.json`).
@@ -35,7 +46,9 @@ Un ordenador de GitHub ejecuta el servidor; la tele y los móviles entran por in
 Cualquiera que tenga la dirección puede entrar, así que no la publiques. Con la gente en la misma casa, el servidor en el ordenador de casa siempre responde antes. En otros servicios basta con `npm start` y `PUBLIC_URL=https://…` (en Render se detecta sola).
 
 ## Vídeo de cómo se juega
-`public/tutorial.mp4` (casi 2 minutos). Se abre con «Cómo se juega» en la sala de la tele y con «Vídeo: cómo se juega» en la entrada del móvil. Música: «Jingle Bells», Kevin MacLeod (incompetech.com), CC BY 4.0.
+`public/tutorial.mp4` (algo más de 3 minutos, con voz: qué es, cómo se juega y los 27 juegos). Se abre con «Cómo se juega» en la sala de la tele y con «Vídeo: cómo se juega» en la entrada del móvil. Música: «Wish Background», Kevin MacLeod (incompetech.com), CC BY 4.0.
+
+`narracion/` tiene la versión con voz en 1080p y, para cambiar la voz, el vídeo mudo, el guion con los tiempos (`guion.md` y `guion.srt`) y la música aparte.
 
 ## Ver el juego en el móvil (sin mirar a la tele)
 - **Con tele**: en la sala, cada persona puede activar «📺 Ver el juego en este móvil». La imagen sale arriba y el mando, debajo. Durante la partida, la tira «📺 Ver el juego aquí» hace lo mismo. Al tocar la imagen salen las opciones: grande, sonido y quitar.

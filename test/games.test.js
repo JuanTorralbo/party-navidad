@@ -11,6 +11,7 @@ const ranking = require('../ranking');
 const util = require('../games/util');
 const quizPacks = require('../games/quiz-preguntas');
 const ahorcadoPacks = require('../games/ahorcado-palabras');
+const queSoyPacks = require('../games/que-soy-tarjetas');
 const dibuja = require('../games/dibuja');
 
 function makeRoom(specs) {
@@ -69,9 +70,9 @@ function withFakeClock(t, fn) {
   }
 }
 
-test('Todos los juegos (26) arrancan, devuelven estado válido y se detienen sin error en solo y equipos', t => {
+test('Todos los juegos (28) arrancan, devuelven estado válido y se detienen sin error en solo y equipos', t => {
   const all = [...games.list().map(m => games.get(m.id)), games.get('calibrar')];
-  assert.equal(all.length, 26);
+  assert.equal(all.length, 28);
 
   withFakeClock(t, ({ advance }) => {
     for (const Game of all) {
@@ -328,20 +329,57 @@ test('El Ahorcado: opts.choice seguro, ronda 0 no activa turno en cuenta atrás,
   });
 });
 
-test('Quiz: los 8 paquetes tienen 30 preguntas únicas y checkAll no revela antes de openAt', t => {
-  for (const [k, pack] of Object.entries(quizPacks)) {
-    assert.ok(pack.items.length >= 30, `Paquete ${k} solo tiene ${pack.items.length} preguntas`);
-    const texts = new Set(pack.items.map(q => q[0]));
-    assert.equal(texts.size, pack.items.length, `Hay preguntas duplicadas en ${k}`);
+test('Quiz: 24 paquetes con 3844 preguntas únicas, 111 YouTube sin spoilers, Especial España, 50:50, ×2 Doble o nada y más rápido', t => {
+  const packEntries = Object.entries(quizPacks);
+  assert.equal(packEntries.length, 24);
+  for (const reqPack of ['espacio_universo', 'animales_mundo', 'arte_libros', 'inventos_curiosidades', 'espana_cotidiana', 'acertijos', 'videojuegos_tech', 'youtube_es']) {
+    assert.ok(Object.hasOwn(quizPacks, reqPack), `Falta categoría ${reqPack}`);
+    assert.ok(quizPacks[reqPack].items.length >= 80, `${reqPack} debe tener >=80 preguntas`);
+  }
+  const globalTexts = new Set();
+  const ytIds = new Set();
+  let total = 0, ytLive = 0, ytRef = 0;
+  for (const [k, pack] of packEntries) {
+    assert.ok(pack.items.length >= 60, `Paquete ${k} solo tiene ${pack.items.length} preguntas`);
+    const texts = new Set();
     for (const q of pack.items) {
+      total++;
+      assert.ok(typeof q[0] === 'string' && q[0].trim().length >= 2, `Pregunta vacía en ${k}`);
+      const norm = q[0].trim().toLowerCase();
+      assert.ok(!texts.has(norm), `Pregunta duplicada en ${k}: ${q[0]}`);
+      assert.ok(!globalTexts.has(norm), `Pregunta duplicada globalmente (${k}): ${q[0]}`);
+      texts.add(norm); globalTexts.add(norm);
       assert.ok(!/colgado boca abajo.*mamífero/i.test(q[0]), 'Pregunta ambigua murciélago/perezoso eliminada');
+      if (k === 'vf') {
+        assert.equal(typeof q[1], 'boolean', `V/F requiere booleano en ${q[0]}`);
+        assert.ok(typeof q[2] === 'string' && q[2].trim().length >= 4, `V/F requiere explicación en ${q[0]}`);
+      } else {
+        const opts = q[1];
+        assert.ok(Array.isArray(opts) && opts.length === 4, `Faltan opciones en ${q[0]}`);
+        assert.ok(opts.every(o => typeof o === 'string' && o.trim().length > 0), `Opción vacía en ${q[0]}`);
+        assert.equal(new Set(opts.map(o => o.trim().toLowerCase())).size, 4, `Opciones repetidas en ${q[0]}`);
+        if (q[3]) {
+          assert.match(q[3].id, /^[A-Za-z0-9_-]{11}$/, `ID de YouTube inválido en ${q[0]}`);
+          assert.ok(['audio', 'video', 'reveal'].includes(q[3].mode));
+          if (q[3].mode === 'reveal') ytRef++;
+          else {
+            assert.ok(!ytIds.has(q[3].id), `Clip YouTube repetido en youtube_es: ${q[3].id}`);
+            ytIds.add(q[3].id);
+            ytLive++;
+          }
+        }
+      }
     }
   }
+  assert.equal(total, 3844);
+  assert.equal(ytLive, 111);
+  assert.ok(ytRef >= 75, `Esperados >=75 vídeos de referencia en reveal, encontrados ${ytRef}`);
 
   withFakeClock(t, ({ advance }) => {
     const room = makeRoom([{ id: 'a', team: 0 }, { id: 'b', team: 1 }]);
     const io = makeIO();
-    const g = games.start(games.get('quiz'), room, io, { mode: 'solo' });
+    const g = games.start(games.get('quiz'), room, io, { mode: 'solo', rounds: 50, choice: 'solo_es' });
+    assert.equal(g.hostState().total, 50, 'Quiz Especial España debe soportar maratón de 50 preguntas');
     advance(5100); // entra en pregunta 0 pero antes de openAt (1.3s..3.6s)
     assert.equal(g.hostState().phase, 'question');
     room.players.get('b').connected = false;
@@ -349,6 +387,82 @@ test('Quiz: los 8 paquetes tienen 30 preguntas únicas y checkAll no revela ante
     advance(600);
     assert.equal(g.hostState().phase, 'question', 'No debe revelar antes de openAt');
     g.stop();
+
+    // Comprobar paquete YouTube: envía video en question, rechaza opción oculta por 50:50 y muestra fact en reveal
+    const rYt = makeRoom([{ id: 'a', team: 0 }, { id: 'b', team: 1 }]);
+    const ioYt = makeIO();
+    const gYt = games.start(games.get('quiz'), rYt, ioYt, { mode: 'solo', rounds: 4, choice: 'youtube_es' });
+    advance(5100);
+    const hsYt = gYt.hostState();
+    assert.equal(hsYt.phase, 'question');
+    assert.ok(hsYt.video && hsYt.video.id && ['audio', 'video'].includes(hsYt.video.mode), 'Pack YouTube debe enviar clip en question');
+    assert.equal(gYt.playerState('a').current.video, undefined, 'Los móviles no deben recibir iframe de YouTube');
+    advance(2500); // pasa openAt (1800 ms)
+    gYt.input('a', { type: 'half', t: performance.now() });
+    const hiddenOpt = gYt.playerState('a').current.hide[0];
+    gYt.input('a', { type: 'answer', i: hiddenOpt, t: performance.now() }); // debe ser ignorada
+    assert.equal(gYt.hostState().answered.includes('a'), false, 'No se puede enviar una opción ocultada por 50:50');
+    const validOpt = [0, 1, 2, 3].find(i => !gYt.playerState('a').current.hide.includes(i));
+    gYt.input('a', { type: 'answer', i: validOpt, t: performance.now() });
+    gYt.input('b', { type: 'answer', i: 1, t: performance.now() });
+    advance(1000);
+    const revYt = gYt.hostState();
+    assert.equal(revYt.phase, 'reveal');
+    assert.ok(revYt.fact && revYt.fact.length > 5, 'Las preguntas nuevas deben mostrar curiosidad al revelar');
+    assert.ok(revYt.video && revYt.video.id === hsYt.video.id, 'El vídeo sigue presente al revelar');
+    gYt.stop();
+
+    // Comprobar comodín ×2 Doble o nada, premio al más rápido, allRight y penalización -250 al fallar
+    const rDbl = makeRoom([{ id: 'a', name: 'Ana', team: 0 }, { id: 'b', name: 'Luis', team: 1 }]);
+    const ioDbl = makeIO();
+    const gDbl = games.start(games.get('quiz'), rDbl, ioDbl, { mode: 'solo', rounds: 4, choice: 'acertijos' });
+    advance(5100);
+    // Ronda 1: ambos aciertan (buscamos la correcta en quizPacks), Ana usa ×2 y contesta primero
+    const q1Text = gDbl.hostState().text;
+    const q1Data = quizPacks.acertijos.items.find(it => it[0] === q1Text);
+    const c1 = gDbl.hostState().options.indexOf(q1Data[1][0]);
+    advance(4000); // pasa openAt
+    gDbl.input('a', { type: 'bet', t: performance.now() });
+    assert.equal(gDbl.playerState('a').current.bet, true);
+    assert.equal(gDbl.playerState('a').current.dbl, false);
+    assert.ok(gDbl.hostState().bets.includes('a'), 'La TV debe ver quién activó ×2 en directo');
+    gDbl.input('a', { type: 'answer', i: c1, t: performance.now() });
+    advance(600);
+    gDbl.input('b', { type: 'answer', i: c1, t: performance.now() });
+    advance(700);
+    const rev1 = gDbl.hostState();
+    assert.equal(rev1.phase, 'reveal');
+    assert.equal(rev1.allRight, true, 'Cuando aciertan todos debe marcar allRight');
+    assert.equal(rev1.noneRight, false);
+    assert.equal(rev1.fastest?.id, 'a', 'Ana debe figurar como la más rápida');
+    const a1 = rev1.people.find(p => p.id === 'a');
+    const b1 = rev1.people.find(p => p.id === 'b');
+    assert.ok(a1.gained > b1.gained * 1.8, `Con ×2 Ana (${a1.gained}) debe doblar aprox. a Luis (${b1.gained})`);
+
+    // Ronda 2: Ana NO puede volver a usar ×2; Luis activa ×2 y FALLA -> pierde 250 pts (gained === -250) y noneRight === true
+    advance(8000);
+    assert.equal(gDbl.hostState().phase, 'question');
+    assert.equal(gDbl.playerState('a').current.dbl, false, 'El comodín ×2 solo se usa una vez por partida');
+    const q2Text = gDbl.hostState().text;
+    const q2Data = quizPacks.acertijos.items.find(it => it[0] === q2Text);
+    const c2 = gDbl.hostState().options.indexOf(q2Data[1][0]);
+    const wrong2 = (c2 + 1) % 4;
+    advance(4000);
+    gDbl.input('a', { type: 'bet', t: performance.now() });
+    assert.equal(gDbl.playerState('a').current.bet, false, 'No se puede reactivar ×2');
+    gDbl.input('b', { type: 'bet', t: performance.now() });
+    const ptsBefore = b1.points;
+    gDbl.input('a', { type: 'answer', i: wrong2, t: performance.now() });
+    gDbl.input('b', { type: 'answer', i: wrong2, t: performance.now() });
+    advance(700);
+    const rev2 = gDbl.hostState();
+    assert.equal(rev2.phase, 'reveal');
+    assert.equal(rev2.noneRight, true, 'Si fallan todos debe marcar noneRight');
+    assert.equal(rev2.fastest, null);
+    const b2 = rev2.people.find(p => p.id === 'b');
+    assert.equal(b2.gained, -250, 'Fallar con ×2 debe restar 250 puntos');
+    assert.equal(b2.points, ptsBefore - 250);
+    gDbl.stop();
   });
 });
 
@@ -485,7 +599,7 @@ test('Smoke test HTTP del servidor: /api/status, /api/music, / y /play responden
   const httpsPort = port + 443;
   const child = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),
-    env: { ...process.env, PORT: String(port), HTTPS_PORT: String(httpsPort), DATA_DIR: tmpDir, NO_OPEN: '1', NO_CAFFEINATE: '1' },
+    env: { ...process.env, PORT: String(port), HTTPS_PORT: String(httpsPort), DATA_DIR: tmpDir, NO_OPEN: '1', NO_CAFFEINATE: '1', NO_TUNNEL: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   try {
@@ -509,6 +623,7 @@ test('Smoke test HTTP del servidor: /api/status, /api/music, / y /play responden
       '/js/sensors.js', '/js/real-views.js', '/js/real-pads.js', '/js/wheel-pad.js',
       '/img/cover-bandeja-de-nieve.jpg', '/img/cover-caza-el-color.jpg', '/img/cover-sopla-el-regalo.jpg',
       '/img/cover-agita-la-zambomba.jpg', '/img/cover-estatua-de-hielo.jpg', '/img/cover-camarero-navideno.jpg',
+      '/img/cover-que-soy.jpg', '/img/cover-adivina-la-cancion.jpg', '/js/song-view.js',
     ]) {
       const r = await fetch(`http://127.0.0.1:${port}${asset}`);
       assert.equal(r.status, 200, `${asset} debe responder 200`);
@@ -898,9 +1013,9 @@ test('Motor de voz en español: descarta voces robóticas (Eddy/Flo/Reed) y prio
   assert.equal(ctx.__Sound.pickVoice()?.name, 'Mónica (Enhanced)');
 });
 
-test('Seguridad opts.choice contra claves de prototipo en Quiz, Impostor y Ahorcado', t => {
+test('Seguridad opts.choice contra claves de prototipo en Quiz, Impostor, Ahorcado y ¿Qué soy yo?', t => {
   withFakeClock(t, () => {
-    for (const id of ['quiz', 'impostor', 'ahorcado']) {
+    for (const id of ['quiz', 'adivina-la-cancion', 'impostor', 'ahorcado', 'que-soy']) {
       for (const bad of ['__proto__', 'constructor', 'toString']) {
         const room = makeRoom([{ id: 'a', team: 0 }, { id: 'b', team: 1 }, { id: 'c', team: 0 }]);
         const io = makeIO();
@@ -1247,5 +1362,258 @@ test('Regresiones de motor: Dibuja (progress y bots), STOP (toggle ok), Carrera 
     const g5 = games.start(games.get('quiz'), r5, io5, { mode: 'solo', choice: 'vf' });
     assert.equal(g5.playerState('a').instructions.some(line => line.includes('50:50')), false, 'En Verdadero/Falso no debe aparecer la regla del 50:50');
     g5.stop();
+  });
+});
+
+test('¿Qué soy yo?: 240 tarjetas únicas (8 packs), cero spoilers en TV/adivinador, pistas, respuestas del salón, voz/offline y bots', t => {
+  const packEntries = Object.entries(queSoyPacks);
+  assert.equal(packEntries.length, 8);
+  const words = new Set();
+  for (const [k, pack] of packEntries) {
+    assert.equal(pack.cards.length, 30, `Categoría ${k} debe tener 30 tarjetas`);
+    for (const c of pack.cards) {
+      const norm = c.word.trim().toLowerCase();
+      assert.ok(!words.has(norm), `Tarjeta duplicada: ${c.word}`);
+      words.add(norm);
+      assert.ok(c.emoji && c.emoji.length > 0, `Falta emoji en ${c.word}`);
+      assert.equal(c.clues.length, 3, `Faltan 3 pistas en ${c.word}`);
+      assert.ok(c.clues.every(cl => typeof cl === 'string' && cl.trim().length > 4));
+    }
+  }
+  assert.equal(words.size, 240);
+
+  const queSoy = games.get('que-soy');
+  const rules = options.rulesOf(queSoy.meta, { mode: 'solo', time: 60, rounds: 0 });
+  assert.ok(rules.some(r => r.includes('Según cuántos seáis')), `Reglas deberían traducir 0: ${rules.join(' | ')}`);
+  assert.ok(!rules.some(r => r.includes('Turnos: 0')));
+
+  withFakeClock(t, ({ advance }) => {
+    const room = makeRoom([
+      { id: 'a', name: 'Ana', team: 0 },
+      { id: 'b', name: 'Luis', team: 1 },
+      { id: 'c', name: 'Marta', team: 0 },
+      { id: 'd', name: 'Pepe', team: 1 },
+    ]);
+    const io = makeIO();
+    const g = games.start(queSoy, room, io, { mode: 'solo', time: 60, rounds: 4, choice: 'mezcla' });
+    advance(5100);
+    assert.equal(g.hostState().phase, 'turn');
+
+    // 1. Cero spoilers: ni la TV ni el adivinador reciben la tarjeta secreta; el público sí
+    const g1 = g.hostState().guesser;
+    const others1 = ['a', 'b', 'c', 'd'].filter(id => id !== g1);
+    assert.equal(g.hostState().card, null, 'La TV nunca debe recibir la tarjeta durante el turno');
+    assert.equal(g.playerState(g1).current.card, null, 'El adivinador nunca debe recibir su tarjeta secreta');
+    const secret1 = g.playerState(others1[0]).current.card;
+    assert.ok(secret1 && typeof secret1.word === 'string' && secret1.word.length > 0, 'El público sí debe ver la tarjeta secreta');
+
+    // 2. Público responde (con cooldown de 320 ms) y llega a TV y al adivinador
+    g.input(others1[0], { type: 'ans', v: 'yes' });
+    g.input(others1[0], { type: 'ans', v: 'no' }); // bloqueado por cooldown
+    assert.equal(io.hostEvents.filter(e => e.ev === 'game:event' && e.d.type === 'ans').length, 1);
+    assert.equal(io.playerEvents.filter(e => e.id === g1 && e.ev === 'game:event' && e.d.type === 'ans' && e.d.item.v === 'yes').length, 1);
+
+    // 3. Pistas progresivas con cooldown (2.8 s)
+    g.input(g1, { type: 'clue' });
+    assert.equal(g.hostState().clues.length, 1);
+    assert.equal(g.hostState().cluesLeft, 2);
+    g.input(g1, { type: 'clue' }); // dentro de 2.8 s -> bloqueado
+    assert.equal(g.hostState().clues.length, 1);
+    advance(2900);
+    g.input(g1, { type: 'clue' });
+    assert.equal(g.hostState().clues.length, 2);
+
+    // 4. Intento fallido y acierto por texto (ignorando mayúsculas/acentos) -> revela y premia ayudante (+60)
+    g.input(g1, { type: 'guess', text: 'zzzzzz' });
+    assert.equal(g.hostState().phase, 'turn');
+    assert.ok(io.hostEvents.some(e => e.ev === 'game:event' && e.d.type === 'attempt' && e.d.text === 'zzzzzz'));
+    const plainWord = secret1.word.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    g.input(g1, { type: 'guess', text: plainWord });
+    assert.equal(g.hostState().phase, 'reveal');
+    assert.equal(g.hostState().card.word, secret1.word, 'Al revelar la TV muestra la tarjeta');
+    assert.equal(g.playerState(g1).current.card.word, secret1.word, 'Al revelar el adivinador ve su tarjeta');
+    assert.ok(g.hostState().people.find(p => p.id === g1).points >= 200);
+    assert.equal(g.hostState().people.find(p => p.id === others1[0]).points, 60, 'Quien ayudó recibe +60 pts');
+
+    // 5. Turno 2: confirmación por voz + recálculo de mayoría al desconectarse alguien (offline)
+    advance(5700);
+    assert.equal(g.hostState().phase, 'turn');
+    const g2 = g.hostState().guesser;
+    const others2 = ['a', 'b', 'c', 'd'].filter(id => id !== g2);
+    assert.equal(g.hostState().needConfirms, 2, 'Con 3 espectadores online hacen falta 2 confirmaciones');
+    g.input(others2[0], { type: 'confirm' });
+    assert.equal(g.hostState().phase, 'turn', 'Con 1/2 aún no se resuelve');
+    room.players.get(others2[1]).connected = false;
+    g.offline(others2[1]);
+    assert.equal(g.hostState().phase, 'reveal', 'Al bajar a 2 online (mayoría=1), 1 confirmación resuelve por voz');
+    assert.equal(g.hostState().outcome.how, 'voice');
+    room.players.get(others2[1]).connected = true;
+
+    // 6. Turno 3: rendirse (pass) revela sin puntos; Turno 4: leave() del adivinador cierra limpio
+    advance(5700);
+    assert.equal(g.hostState().phase, 'turn');
+    const g3 = g.hostState().guesser;
+    g.input(g3, { type: 'pass' });
+    assert.equal(g.hostState().phase, 'reveal');
+    assert.equal(g.hostState().outcome.won, false);
+    assert.equal(g.hostState().outcome.how, 'pass');
+    assert.ok(g.hostState().card && g.hostState().card.word);
+
+    advance(5700);
+    assert.equal(g.hostState().phase, 'turn');
+    const roundBeforeLeave = g.hostState().round;
+    g.leave(g.hostState().guesser);
+    assert.equal(g.hostState().phase, 'turn', 'Si se va el adivinador, se reasigna el turno sin quemarlo');
+    assert.equal(g.hostState().round, roundBeforeLeave);
+    g.input(g.hostState().guesser, { type: 'pass' });
+    advance(5700);
+    assert.equal(g.hostState().phase, 'finished', 'Tras completarse el turno reasignado, finaliza limpia');
+    g.stop();
+
+    // 7. Partida automática de bots completa hasta finished
+    const rBot = makeRoom([{ id: 'b1', team: 0, bot: true }, { id: 'b2', team: 1, bot: true }]);
+    const ioBot = makeIO();
+    const gBot = games.start(queSoy, rBot, ioBot, { mode: 'solo', time: 45, rounds: 4 });
+    advance(5100);
+    for (let i = 0; i < 600; i++) {
+      advance(500);
+      if (ioBot.hostEvents.some(e => e.ev === 'game:over')) break;
+    }
+    assert.ok(ioBot.hostEvents.some(e => e.ev === 'game:over'), 'Los bots deben completar la partida de ¿Qué soy yo?');
+    gBot.stop();
+
+    // 8. Regresión serie real-world: Partida 2+ con readyCache arranca en ~600ms (no se congela 25s en prep)
+    const rSer = makeRoom([{ id: 'a', team: 0 }, { id: 'b', team: 1 }]);
+    rSer.readyCache = new Map([['sopla-el-regalo', new Set(['a', 'b'])]]);
+    const ioSer = makeIO();
+    ioSer.series = { n: 2, total: 3, last: false };
+    const gSer = games.get('sopla-el-regalo').create(rSer, ioSer, { mode: 'solo' });
+    assert.equal(gSer.hostState().phase, 'prep');
+    advance(700);
+    assert.equal(gSer.hostState().phase, 'playing', 'Partida 2+ en serie con todos ya listos debe arrancar en <1s');
+    gSer.stop();
+  });
+});
+
+test('Adivina la Canción: catálogo verificado (karaoke + vocal), 2 fases, bonus karaoke, pedir letra, comodines y bots', t => {
+  const songPacks = require('../games/adivina-la-cancion-temas');
+  const packEntries = Object.entries(songPacks);
+  assert.equal(packEntries.length, 5);
+  for (const reqPack of ['oro_es', 'pop_90_2000', 'actual_es', 'verbena_latino', 'internacional']) {
+    assert.ok(Object.hasOwn(songPacks, reqPack), `Falta paquete ${reqPack}`);
+  }
+  const allIds = new Set(), titles = new Set();
+  let totalSongs = 0, esSongs = 0;
+  for (const [k, pack] of packEntries) {
+    assert.ok(pack.songs.length >= 20, `Paquete ${k} debe tener >=20 canciones`);
+    for (const s of pack.songs) {
+      totalSongs++;
+      if (k !== 'internacional') esSongs++;
+      assert.ok(typeof s.title === 'string' && s.title.length >= 2);
+      assert.ok(typeof s.artist === 'string' && s.artist.length >= 2);
+      assert.ok(!titles.has(s.title.toLowerCase()), `Canción duplicada: ${s.title}`);
+      titles.add(s.title.toLowerCase());
+      assert.match(s.karaoke.id, /^[A-Za-z0-9_-]{11}$/, `Karaoke ID inválido en ${s.title}`);
+      assert.match(s.vocal.id, /^[A-Za-z0-9_-]{11}$/, `Vocal ID inválido en ${s.title}`);
+      assert.notEqual(s.karaoke.id, s.vocal.id, `Karaoke y vocal deben ser distintos en ${s.title}`);
+      assert.ok(!allIds.has(s.karaoke.id), `Karaoke ID repetido: ${s.karaoke.id}`);
+      assert.ok(!allIds.has(s.vocal.id), `Vocal ID repetido: ${s.vocal.id}`);
+      allIds.add(s.karaoke.id); allIds.add(s.vocal.id);
+    }
+  }
+  assert.equal(totalSongs, 1377);
+  assert.equal(esSongs, 1354);
+
+  const songGame = games.get('adivina-la-cancion');
+  assert.ok(songGame);
+  const findSong = opts => {
+    const all = Object.values(songPacks).flatMap(p => p.songs);
+    return opts.map(o => all.find(s => s.title === o.title && s.artist === o.artist));
+  };
+
+  withFakeClock(t, ({ advance }) => {
+    // 1. Ronda 1: Fase 1 (karaoke) -> Ana acierta en karaoke, luego entra Fase 2 (vocal) y Luis acierta en vocal
+    const room = makeRoom([{ id: 'a', name: 'Ana', team: 0 }, { id: 'b', name: 'Luis', team: 1 }]);
+    const io = makeIO();
+    const g = games.start(songGame, room, io, { mode: 'solo', rounds: 4, time: 12, choice: 'mezcla' });
+    advance(5100);
+    const s1k = g.hostState();
+    assert.equal(s1k.phase, 'karaoke', 'Debe empezar en fase karaoke');
+    assert.equal(s1k.video.mode, 'karaoke');
+    assert.equal(s1k.year, undefined, 'El año no se revela hasta la fase con letra');
+    assert.equal(g.playerState('a').current.stage, 'karaoke');
+    assert.equal(g.playerState('a').current.video, undefined, 'Los móviles no reciben vídeo YouTube');
+
+    // Localizamos la canción correcta a partir del karaoke.id
+    const allS = Object.values(songPacks).flatMap(p => p.songs);
+    const song1 = allS.find(x => x.karaoke.id === s1k.video.id);
+    assert.ok(song1, 'La fase 1 debe reproducir un karaoke del catálogo');
+    const c1 = s1k.options.findIndex(o => o.title === song1.title && o.artist === song1.artist);
+    assert.ok(c1 >= 0);
+
+    advance(1600); // pasa openAt (1400ms)
+    g.input('a', { type: 'answer', i: c1, t: performance.now() });
+    assert.equal(g.hostState().phase, 'karaoke', 'Con 1/2 aún esperando, sigue en karaoke');
+
+    // Luis pulsa "Pedir letra": como es el único humano sin contestar, salta de inmediato a Fase 2 (vocal)
+    g.input('b', { type: 'wantVocal', t: performance.now() });
+    advance(500);
+    const s1v = g.hostState();
+    assert.equal(s1v.phase, 'vocal', 'Al pedir letra todos los indecisos, pasa a fase con letra');
+    assert.equal(s1v.video.id, song1.vocal.id, 'La fase 2 debe cambiar al vídeo con letra/voz');
+    assert.equal(s1v.video.mode, 'vocal');
+    assert.equal(s1v.year, song1.year);
+
+    // Luis acierta en fase vocal -> revela y Ana gana más puntos que Luis por acertar en karaoke
+    advance(800);
+    g.input('b', { type: 'answer', i: c1, t: performance.now() });
+    advance(600);
+    const rev1 = g.hostState();
+    assert.equal(rev1.phase, 'reveal');
+    assert.equal(rev1.video.id, song1.vocal.id);
+    assert.equal(rev1.video.mode, 'reveal');
+    assert.equal(rev1.allRight, true);
+    assert.equal(rev1.karaokeCount, 1);
+    assert.equal(rev1.fastest?.id, 'a');
+    assert.equal(rev1.fastest?.stage, 'karaoke');
+    const ana1 = rev1.people.find(p => p.id === 'a');
+    const luis1 = rev1.people.find(p => p.id === 'b');
+    assert.ok(ana1.gained > luis1.gained + 300, `Acertar en karaoke (${ana1.gained}) debe superar claramente a vocal (${luis1.gained})`);
+
+    // 2. Ronda 2: 50:50 + ×2 Doble fallado (-250) + ambos responden en karaoke -> reveal destapa el videoclip vocal
+    advance(7400);
+    const s2k = g.hostState();
+    assert.equal(s2k.phase, 'karaoke');
+    const song2 = allS.find(x => x.karaoke.id === s2k.video.id);
+    const c2 = s2k.options.findIndex(o => o.title === song2.title && o.artist === song2.artist);
+    const wrong2 = (c2 + 1) % 4;
+    advance(1600);
+    g.input('a', { type: 'half', t: performance.now() });
+    const h2 = g.playerState('a').current.hide;
+    assert.equal(h2.length, 2);
+    assert.ok(!h2.includes(c2), '50:50 nunca oculta la canción correcta');
+    g.input('b', { type: 'bet', t: performance.now() });
+    const ptsBefore = luis1.points;
+    g.input('a', { type: 'answer', i: c2, t: performance.now() });
+    g.input('b', { type: 'answer', i: wrong2, t: performance.now() });
+    advance(600);
+    const rev2 = g.hostState();
+    assert.equal(rev2.phase, 'reveal');
+    assert.equal(rev2.video.id, song2.vocal.id, 'Incluso si todos responden en karaoke, reveal muestra el vídeo vocal');
+    assert.equal(rev2.people.find(p => p.id === 'b').gained, -250);
+    assert.equal(rev2.people.find(p => p.id === 'b').points, ptsBefore - 250);
+    g.stop();
+
+    // 3. Partida completa de bots hasta game:over sin bloqueo
+    const rBot = makeRoom([{ id: 'b1', team: 0, bot: true }, { id: 'b2', team: 1, bot: true }, { id: 'b3', team: 0, bot: true }]);
+    const ioBot = makeIO();
+    const gBot = games.start(songGame, rBot, ioBot, { mode: 'equipos', rounds: 4, time: 8, choice: 'oro_es' });
+    advance(5100);
+    for (let i = 0; i < 400; i++) {
+      advance(500);
+      if (ioBot.hostEvents.some(e => e.ev === 'game:over')) break;
+    }
+    assert.ok(ioBot.hostEvents.some(e => e.ev === 'game:over'), 'Los bots deben completar Adivina la Canción sin atascos');
+    gBot.stop();
   });
 });

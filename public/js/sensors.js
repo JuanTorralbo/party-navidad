@@ -131,9 +131,11 @@ const Sensors = {
       }
     } catch { genSensor = null; genLive = false; }
 
+    const onResumed = () => { prevG = null; prevT = 0; prevMotT = 0; };
     addEventListener('deviceorientation', onOri);
     addEventListener('deviceorientationabsolute', onAbs);
     addEventListener('devicemotion', onMot);
+    addEventListener('game:resumed', onResumed);
 
     return () => {
       alive = false;
@@ -141,6 +143,7 @@ const Sensors = {
       removeEventListener('deviceorientation', onOri);
       removeEventListener('deviceorientationabsolute', onAbs);
       removeEventListener('devicemotion', onMot);
+      removeEventListener('game:resumed', onResumed);
     };
   },
 
@@ -365,12 +368,13 @@ const Sensors = {
 
 // ¿Está apoyado en una mesa? En la mano, hasta el pulso más firme se mueve algo en un par de segundos; sobre un mueble, nada.
 function restDetector(limit = 0.004, ms = 2500) {
-  let ax = 9, ay = 9, since = performance.now();
+  const nowMs = () => (typeof Clock !== 'undefined' ? Clock.now() : performance.now());
+  let ax = 9, ay = 9, since = nowMs();
   return {
-    push(gx, gy) { if (Math.hypot(gx - ax, gy - ay) > limit) { ax = gx; ay = gy; since = performance.now(); } },
-    reset() { ax = 9; since = performance.now(); },
-    get resting() { return ax !== 9 && performance.now() - since > ms; },
+    push(gx, gy) { if (Math.hypot(gx - ax, gy - ay) > limit) { ax = gx; ay = gy; since = nowMs(); } },
+    reset() { ax = 9; since = nowMs(); },
+    get resting() { return ax !== 9 && nowMs() - since > ms; },
   };
 }
 // Algunos navegadores (sobre todo Brave) traen el sensor de movimiento apagado: aquí se dice dónde encenderlo.
-const sensorHelp = () => (Sensors.isIOS() ? '' : '<p class="soft" style="font-size:14px">¿No lo detecta? Toca el icono a la izquierda de la dirección → <b>Permisos</b> → <b>Sensores de movimiento</b> → <b>Permitir</b>, y vuelve a intentarlo.</p>');
+const sensorHelp = () => (Sensors.isIOS() ? '' : '<p class="soft" style="font-size:calc(14px*var(--tx,1))">¿No lo detecta? Toca el icono a la izquierda de la dirección → <b>Permisos</b> → <b>Sensores de movimiento</b> → <b>Permitir</b>, y vuelve a intentarlo.</p>');

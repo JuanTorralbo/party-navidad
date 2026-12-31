@@ -69,7 +69,7 @@ function create(room, io, opts = {}) {
 
   const list = () => [...runners.values()];
   const jumps = r => Math.max(0, r.clean * 10 + r.perfect * 5 - r.hits * 10); // lo que ha hecho cada reno
-  const snapshot = () => ({ phase: m.phase, t: now(), teams: teams.map(t => ({ d: +t.dist.toFixed(3), v: +t.speed.toFixed(3), m: +t.magic.toFixed(2), u: t.turbo })), points: teamed ? null : [...runners.values()].map(r => [r.id, jumps(r)]) });
+  const snapshot = () => ({ phase: m.phase, t: Math.round(now()), teams: teams.map(t => ({ d: +t.dist.toFixed(3), v: +t.speed.toFixed(3), m: +t.magic.toFixed(2), u: Math.round(t.turbo) })), points: teamed ? null : [...runners.values()].map(r => [r.id, jumps(r)]) });
   const hostState = () => ({
     id: meta.id, startAt, teamed, length: LENGTH, gap: GAP, jumpMs: JUMP_MS, course,
     runners: list().map(r => ({ id: r.id, name: r.name, team: r.team, slot: r.slot, color: r.color })), ...snapshot(),
@@ -90,7 +90,13 @@ function create(room, io, opts = {}) {
   function jump(r, t) {
     if (t < r.takeoff + JUMP_MS + COOLDOWN_MS || t < r.stunUntil) return;
     r.takeoff = t; r.landed = false; r.useful = false;
-    io.toHost('game:event', { type: 'jump', id: r.id, t });
+    io.toHost('game:event', { type: 'jump', id: r.id, t: Math.round(t) });
+    // Si un obstáculo pendiente ya queda limpio con este salto recién llegado, se premia al instante (0 ms de espera).
+    while (r.pending.length) {
+      const air = r.pending[0].at - t;
+      if (air >= CLEAR_FROM && air <= CLEAR_TO) judge(r, r.pending.shift());
+      else break;
+    }
   }
 
   function magic(r, jumps) {
@@ -124,27 +130,37 @@ function create(room, io, opts = {}) {
   function step() {
     const t = now(), dt = Math.min(0.1, Math.max(0, (t - last) / 1000)), from = last;
     last = t;
-    for (const [i, team] of teams.entries()) {
-      const all = list().filter(r => r.team === i);
-      const active = all.filter(r => r.bot || room.players.get(r.id)?.connected !== false);
-      const pulling = active.length ? active : all;
-      for (const r of all) {
+    for (let i = 0; i < teams.length; i++) {
+      const team = teams[i];
+      let totalCnt = 0, activeCnt = 0, activePull = 0, allPull = 0;
+      for (const r of runners.values()) {
+        if (r.team !== i) continue;
+        totalCnt++;
         if (r.pull < 1) r.pull = Math.min(1, r.pull + 0.4 * dt); else r.pull = Math.max(1, r.pull - 0.02 * dt);
+        allPull += r.pull;
+        if (r.bot || room.players.get(r.id)?.connected !== false) { activeCnt++; activePull += r.pull; }
       }
-      const offlineDrag = active.length ? 1 : 0.55;
-      team.speed = BASE_SPEED * offlineDrag * pulling.reduce((s, r) => s + r.pull, 0) / Math.max(1, pulling.length) * (t < team.turbo ? TURBO : 1);
+      const pullMean = activeCnt ? activePull / activeCnt : totalCnt ? allPull / totalCnt : 1;
+      const offlineDrag = activeCnt ? 1 : 0.55;
+      team.speed = BASE_SPEED * offlineDrag * pullMean * (t < team.turbo ? TURBO : 1);
       const before = team.dist;
       team.dist += team.speed * dt;
 
-      for (const r of all) {
-        const connected = r.bot || room.players.get(r.id)?.connected !== false;
-        const grace = graceOf(room.players.get(r.id));
+      for (const r of runners.values()) {
+        if (r.team !== i) continue;
+        const rp = room.players.get(r.id);
+        const connected = r.bot || rp?.connected !== false;
+        const grace = graceOf(rp);
         const x0 = before - r.slot * GAP, x1 = team.dist - r.slot * GAP;
         if (r.bot) botThink(r, x1, team.speed, t);
         while (r.next < course.length && course[r.next] <= x1) {
           const at = from + (x1 > x0 ? (course[r.next] - x0) / (x1 - x0) : 1) * (t - from);
-          if (connected || !active.length) r.pending.push({ index: r.next++, at });
-          else r.next++;
+          if (connected || !activeCnt) {
+            const air = at - r.takeoff;
+            // Acertar no espera nunca: si el salto ya cubre el obstáculo, se juzga al instante (0 ms de retraso).
+            if (air >= CLEAR_FROM && air <= CLEAR_TO) judge(r, { index: r.next++, at });
+            else r.pending.push({ index: r.next++, at });
+          } else r.next++;
         }
         while (r.pending.length && t >= r.pending[0].at + grace) judge(r, r.pending.shift());
         if (!r.landed && t >= r.takeoff + JUMP_MS + grace) { // saltar sin obstáculo cansa

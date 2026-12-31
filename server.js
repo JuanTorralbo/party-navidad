@@ -29,7 +29,8 @@ const MAX_ROOMS = 30;          // límite de salas simultáneas en memoria
 const MAX_HANDOFFS = 200;      // límite de pases HTTP -> HTTPS activos
 const LOOKS = 6, COLORS = 12;  // personajes y colores disponibles (se dibujan en public/js/art.js)
 const VERSION = require('./package.json').version;
-const VOLATILE_EVENTS = new Set(['snap', 'look']);
+const VOLATILE_EVENTS = new Set(['snap', 'look', 'looks', 'wheels']);
+const PLAYER_VOLATILE_EVENTS = new Set(['cup', 'snow']);
 const CAM_GAMES = new Set(['duendes', 'caza-el-color']);
 const REACTS = new Set(['🎉', '😂', '🔥', '❄️', '👏', '🎅']);
 const SHOUTS = {
@@ -40,19 +41,61 @@ const SHOUTS = {
 };
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
 server.on('connection', sock => { try { sock.setNoDelay(true); } catch {} });
 const io = new Server(server, {
   perMessageDeflate: false, // comprimir mensajes tan pequeños solo añade espera
-  pingInterval: 5000,       // detecta antes los móviles que se han ido
-  pingTimeout: 7000,
+  pingInterval: 6000,       // detecta antes los móviles que se han ido, tolerando 4G/5G
+  pingTimeout: 12000,
 });
 
-// Compresión gzip + ETag en memoria (asíncrona, sin bloquear ticks de juego): recorta ~900 KB a ~210 KB en WiFi móvil.
+// Compresión gzip + ETag en memoria + bundles JS concatenados inmutables (asíncrono, sin bloquear ticks).
+// Reduce la carga en tele de 31 peticiones a 4 y en móvil de 19 a 4, sin depender de ningún bundler externo.
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const TEXT_MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const gzCache = new Map();
+const bundleCache = new Map(); // 'host' | 'controller' -> { hash, raw, gz, htmlRaw, htmlGz, checkedAt }
 const gzipAsync = buf => new Promise((resolve, reject) => zlib.gzip(buf, { level: 6 }, (e, out) => (e ? reject(e) : resolve(out))));
+const { createHash } = require('crypto');
+
+async function getAppBundle(kind) {
+  const nowMs = Date.now();
+  const cached = bundleCache.get(kind);
+  if (cached && nowMs - cached.checkedAt < 2000) return cached;
+  const htmlPath = path.join(PUBLIC_DIR, kind === 'host' ? 'host.html' : 'controller.html');
+  const cssPath = path.join(PUBLIC_DIR, 'css', 'common.css');
+  const [htmlStat, cssStat] = await Promise.all([fs.promises.stat(htmlPath), fs.promises.stat(cssPath)]);
+  const htmlSrc = cached && cached.htmlMtime === htmlStat.mtimeMs && cached.htmlSize === htmlStat.size
+    ? cached.htmlSrc : await fs.promises.readFile(htmlPath, 'utf8');
+  const scriptRe = /<script\s+src="(\/js\/[^"?]+)(?:\?[^"]*)?"><\/script>/g;
+  const files = [...htmlSrc.matchAll(scriptRe)].map(m => path.join(PUBLIC_DIR, m[1]));
+  const stats = await Promise.all(files.map(f => fs.promises.stat(f)));
+  const sig = [VERSION, htmlStat.mtimeMs, htmlStat.size, cssStat.mtimeMs, cssStat.size, ...stats.map(s => `${s.mtimeMs}:${s.size}`)].join('|');
+  if (cached && cached.sig === sig) { cached.checkedAt = nowMs; return cached; }
+
+  const parts = await Promise.all(files.map(f => fs.promises.readFile(f, 'utf8')));
+  const jsBuf = Buffer.from(parts.join('\n;\n'), 'utf8');
+  const hash = createHash('sha1').update(sig).digest('hex').slice(0, 10);
+  const cssVer = createHash('sha1').update(`${cssStat.mtimeMs}:${cssStat.size}`).digest('hex').slice(0, 8);
+  let replaced = false;
+  const rewrittenHtml = htmlSrc
+    .replace('href="/css/common.css"', `href="/css/common.css?v=${cssVer}"`)
+    .replace(/<script\s+src="\/socket\.io\/socket\.io\.min\.js"><\/script>/, '<script defer src="/socket.io/socket.io.min.js"></script>')
+    .replace(scriptRe, () => {
+      if (replaced) return '';
+      replaced = true;
+      return `<script defer src="/bundle/${kind}.js?v=${hash}"></script>`;
+    });
+  const htmlRaw = Buffer.from(rewrittenHtml, 'utf8');
+  const [gz, htmlGz] = await Promise.all([gzipAsync(jsBuf), gzipAsync(htmlRaw)]);
+  const entry = { sig, hash, etag: `W/"b-${hash}"`, raw: jsBuf, gz, htmlSrc, htmlMtime: htmlStat.mtimeMs, htmlSize: htmlStat.size, htmlRaw, htmlGz, checkedAt: nowMs };
+  bundleCache.set(kind, entry);
+  return entry;
+}
+
 async function sendCompressed(req, res, absPath, cacheControl) {
   const ext = path.extname(absPath).toLowerCase(), mime = TEXT_MIME[ext];
   if (!mime) return false;
@@ -71,10 +114,11 @@ async function sendCompressed(req, res, absPath, cacheControl) {
       entry.checkedAt = nowMs;
     }
   }
-  res.setHeader('Cache-Control', cacheControl);
+  const effectiveCC = cacheControl === 'no-cache' && req.query?.v ? 'public, max-age=31536000, immutable' : cacheControl;
+  res.setHeader('Cache-Control', effectiveCC);
   res.setHeader('ETag', entry.etag);
   res.setHeader('Vary', 'Accept-Encoding');
-  if (cacheControl !== 'no-store' && req.headers['if-none-match'] === entry.etag) { res.status(304).end(); return true; }
+  if (effectiveCC !== 'no-store' && req.headers['if-none-match'] === entry.etag) { res.status(304).end(); return true; }
   const wantsGzip = /\bgzip\b/i.test(req.headers['accept-encoding'] || '');
   res.setHeader('Content-Type', mime);
   if (wantsGzip && entry.gz) { res.setHeader('Content-Encoding', 'gzip'); res.send(entry.gz); }
@@ -83,17 +127,39 @@ async function sendCompressed(req, res, absPath, cacheControl) {
 }
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
-  let f = null, cc = 'no-cache';
   if (req.path === '/' || req.path === '/play') {
-    f = path.join(PUBLIC_DIR, req.path === '/' ? 'host.html' : 'controller.html');
-    cc = 'no-store';
-  } else if (/\.(js|css|svg)$/i.test(req.path)) {
+    const kind = req.path === '/' ? 'host' : 'controller';
+    getAppBundle(kind).then(b => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      if (/\bgzip\b/i.test(req.headers['accept-encoding'] || '') && b.htmlGz) { res.setHeader('Content-Encoding', 'gzip'); res.send(b.htmlGz); }
+      else res.send(b.htmlRaw);
+    }).catch(() => next());
+    return;
+  }
+  if (req.path === '/bundle/host.js' || req.path === '/bundle/controller.js') {
+    const kind = req.path.includes('host') ? 'host' : 'controller';
+    getAppBundle(kind).then(b => {
+      const immutable = req.query?.v === b.hash;
+      res.setHeader('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
+      res.setHeader('ETag', b.etag);
+      res.setHeader('Vary', 'Accept-Encoding');
+      if (req.headers['if-none-match'] === b.etag) { res.status(304).end(); return; }
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      if (/\bgzip\b/i.test(req.headers['accept-encoding'] || '') && b.gz) { res.setHeader('Content-Encoding', 'gzip'); res.send(b.gz); }
+      else res.send(b.raw);
+    }).catch(() => next());
+    return;
+  }
+  let f = null;
+  if (/\.(js|css|svg)$/i.test(req.path)) {
     const rel = path.normalize(req.path).replace(/^(\.\.[/\\])+/, '');
     const cand = path.join(PUBLIC_DIR, rel);
     if (cand.startsWith(PUBLIC_DIR)) f = cand;
   }
   if (!f) return next();
-  sendCompressed(req, res, f, cc).then(ok => { if (!ok && !res.headersSent) next(); }).catch(() => { if (!res.headersSent) next(); });
+  sendCompressed(req, res, f, 'no-cache').then(ok => { if (!ok && !res.headersSent) next(); }).catch(() => { if (!res.headersSent) next(); });
 });
 app.use(express.static(PUBLIC_DIR, {
   setHeaders: (res, p) => {
@@ -120,27 +186,31 @@ const IP = ALL_IPS[0];
 // En cualquier otro sitio basta con PUBLIC_URL=https://…
 const E = process.env;
 const CLOUD_URL = E.CODESPACE_NAME ? `https://${E.CODESPACE_NAME}-${PORT}.${E.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || 'app.github.dev'}` : E.RENDER_EXTERNAL_URL || '';
-const BASE_URL = (E.PUBLIC_URL || CLOUD_URL || `http://${IP}:${PORT}`).replace(/\/+$/, '');
-const CERT_HOST = (() => { try { return new URL(BASE_URL).hostname || IP; } catch { return IP; } })();
+const LOCAL_BASE_URL = `http://${IP}:${PORT}`;
+let baseUrl = (E.PUBLIC_URL || CLOUD_URL || LOCAL_BASE_URL).replace(/\/+$/, '');
+let isPublicUrl = !!(E.PUBLIC_URL || CLOUD_URL);
+const CERT_HOST = (() => { try { return new URL(baseUrl).hostname || IP; } catch { return IP; } })();
 const general = ranking.open(DATA_DIR), favs = favorites.open(DATA_DIR);
 
 // La misma página por HTTPS, solo para quien vaya a usar la cámara. Si algo falla, se juega sin ella.
 // SECURE_URL permite usar un túnel HTTPS de confianza SOLO para la cámara AR, manteniendo el resto en WiFi local (0 ms de lag extra).
-let secureUrl = process.env.SECURE_URL ? process.env.SECURE_URL.replace(/\/+$/, '') : (BASE_URL.startsWith('https:') ? BASE_URL : null);
+let secureUrl = process.env.SECURE_URL ? process.env.SECURE_URL.replace(/\/+$/, '') : (baseUrl.startsWith('https:') ? baseUrl : null);
 const cert = secureUrl ? null : certificate(DATA_DIR, [CERT_HOST, ...ALL_IPS]);
 if (cert) {
   const secure = https.createServer(cert, app);
+  secure.keepAliveTimeout = 65000;
+  secure.headersTimeout = 66000;
   secure.on('connection', sock => { try { sock.setNoDelay(true); } catch {} });
-  secure.on('error', e => { secureUrl = null; console.error('Sin HTTPS:', e.code || e.message); });
+  secure.on('error', e => { if (!isPublicUrl) secureUrl = null; console.error('Sin HTTPS:', e.code || e.message); });
   secure.listen(HTTPS_PORT, () => {
     io.attach(secure);
-    secureUrl = `https://${CERT_HOST}:${HTTPS_PORT}`;
-    console.log(`   Cámara AR (HTTPS automático):  ${secureUrl}/play`);
+    if (!isPublicUrl) secureUrl = `https://${CERT_HOST}:${HTTPS_PORT}`;
+    console.log(`   Cámara AR (HTTPS automático):  https://${CERT_HOST}:${HTTPS_PORT}/play`);
     for (const r of rooms.values()) pushLobby(r);
   });
 }
 
-app.get('/api/status', (_, res) => res.json({ ok: true, version: VERSION, rooms: rooms.size, secure: !!secureUrl }));
+app.get('/api/status', (_, res) => res.json({ ok: true, version: VERSION, rooms: rooms.size, secure: !!secureUrl, publicUrl: isPublicUrl ? baseUrl : '' }));
 
 // Descubre automáticamente canciones reales (.mp3/.ogg/.wav/.m4a) en public/audio/.
 // Los nombres race/party/rush/festive/lobby se asignan a cada tema; cualquier otro archivo se rota como música propia.
@@ -148,12 +218,13 @@ const AUDIO_DIR = path.join(__dirname, 'public', 'audio');
 const AUDIO_EXT = /\.(mp3|ogg|wav|m4a)$/i;
 const THEME_NAMES = new Set(['race', 'party', 'rush', 'festive', 'lobby']);
 let musicCache = null, musicCacheAt = 0;
-app.get('/api/music', (_, res) => {
+app.get('/api/music', async (_, res) => {
   const t = Date.now();
   if (musicCache && t - musicCacheAt < 10000) return res.json(musicCache);
   const themes = {}, custom = [];
   try {
-    for (const file of fs.readdirSync(AUDIO_DIR).sort()) {
+    const files = (await fs.promises.readdir(AUDIO_DIR)).sort();
+    for (const file of files) {
       if (!AUDIO_EXT.test(file) || file.startsWith('.')) continue;
       const base = file.replace(AUDIO_EXT, '').toLowerCase();
       const url = `/audio/${encodeURIComponent(file)}`;
@@ -192,17 +263,22 @@ function lobbyState(room, { includeGames = false, includePicks = false } = {}) {
     playing: !!room.game,
     score: room.score,
     secure: secureUrl || '',
+    publicUrl: isPublicUrl ? baseUrl : '',
+    qrLan: isPublicUrl && !CLOUD_URL ? !!room.qrLan : null, // null: solo hay una dirección y no se puede elegir
     boss: bossOf(room), noTv: !!room.noTv,
   };
 }
 // Los catálogos estáticos (games y picks) se envían una sola vez al entrar; las actualizaciones de sala van ligeras.
 function pushLobby(room) {
+  roomsDirty = true;
   const light = lobbyState(room);
-  if (room.hostOn && room.hostId) io.to(room.hostId).emit('lobby', light);
+  const hostSock = room.hostOn && room.hostId ? io.sockets.sockets.get(room.hostId) : null;
+  if (hostSock) hostSock.emit('lobby', light);
   io.to([room.code, minis(room)]).except(room.hostId || '').emit('lobby', light);
 }
 async function qrOf(room) {
-  const url = `${BASE_URL}/play?room=${room.code}`;
+  // En casa, el QR del wifi va directo al ordenador: sin la ida y vuelta por internet.
+  const url = `${room.qrLan && !CLOUD_URL ? LOCAL_BASE_URL : baseUrl}/play?room=${room.code}`;
   if (room.qr && room.qrUrl === url) return { url, qr: room.qr };
   let qr = '';
   try {
@@ -211,6 +287,13 @@ async function qrOf(room) {
   } catch (e) { console.error('QR error:', e.message); }
   room.qr = qr; room.qrUrl = url;
   return { url, qr };
+}
+async function refreshPublicQr() {
+  for (const r of rooms.values()) {
+    const { url, qr } = await qrOf(r);
+    if (r.hostOn && r.hostId) io.to(r.hostId).emit('host:qr', { url, qr });
+    pushLobby(r);
+  }
 }
 // Los móviles que enseñan la imagen de la tele escuchan en este canal lo mismo que ella.
 const minis = room => `${room.code}|mini`;
@@ -444,13 +527,35 @@ function startRoomGame(room, gameId, opts) {
     _onStart: () => { room.gameOver = false; room.roundOver = false; room.rematch?.clear(); clearRematchTimer(room); },
     _onFinish: (final = true) => { room.roundOver = true; if (final) room.gameOver = true; room.rematch = new Set(); if (room.paused) setRoomPaused(room, false); },
     toHost: (ev, d) => {
-      if (room.hostOn && room.hostId) io.to(room.hostId).emit(ev, d);
+      const miniRoom = io.sockets.adapter.rooms.get(minis(room));
+      const hasMinis = !!(miniRoom && (miniRoom.size > 1 || (miniRoom.size === 1 && !miniRoom.has(room.hostId))));
+      const isVol = ev === 'game:event' && VOLATILE_EVENTS.has(d?.type);
+      const hostSock = room.hostOn && room.hostId ? io.sockets.sockets.get(room.hostId) : null;
+      if (!hasMinis) {
+        if (!hostSock) return;
+        if (isVol) hostSock.volatile.emit(ev, d);
+        else hostSock.emit(ev, d);
+        return;
+      }
+      if (isVol) {
+        const targets = hostSock ? [room.hostId, minis(room)] : minis(room);
+        io.to(targets).volatile.emit(ev, d);
+        return;
+      }
+      if (hostSock) hostSock.emit(ev, d);
       const miniCh = io.to(minis(room)).except(room.hostId || '');
-      if (ev === 'game:state' || (ev === 'game:event' && VOLATILE_EVENTS.has(d?.type))) miniCh.volatile.emit(ev, d);
+      if (ev === 'game:state') miniCh.volatile.emit(ev, d);
       else miniCh.emit(ev, d);
     },
     toPlayers: (ev, d) => io.to(room.code).except(room.hostId || '').emit(ev, d),
-    toPlayer: (id, ev, d) => { const s = room.players.get(id)?.socketId; if (s) io.to(s).emit(ev, d); },
+    toPlayer: (id, ev, d) => {
+      const s = room.players.get(id)?.socketId;
+      if (!s) return;
+      const sock = io.sockets.sockets.get(s);
+      if (!sock) return;
+      if (ev === 'game:event' && PLAYER_VOLATILE_EVENTS.has(d?.type)) sock.volatile.emit(ev, d);
+      else sock.emit(ev, d);
+    },
     award: (results, teams) => award(room, results, teams),
     secureUrl: () => secureUrl,
     end: winner => {
@@ -488,6 +593,7 @@ function closeRoom(room) {
   for (const [k, v] of handoffs) if (v.code === room.code) handoffs.delete(k);
   io.to([room.code, minis(room)]).emit('room:closed');
   rooms.delete(room.code);
+  roomsDirty = true;
 }
 
 // Limpia pases caducados para no acumular basura.
@@ -504,7 +610,7 @@ io.on('connection', socket => {
     const oldRoom = myRoom();
     if (!oldRoom) return;
     if (oldRoom.hostId === socket.id) {
-      oldRoom.hostOn = false; hostGone(oldRoom); miniHost(oldRoom);
+      oldRoom.hostOn = false; hostGone(oldRoom); miniHost(oldRoom, socket.id);
       if (!oldRoom.hostOn && !oldRoom.noTv) io.to(oldRoom.code).emit('tv', false);
     } else if (socket.data.role === 'player') {
       const p = me();
@@ -545,7 +651,8 @@ io.on('connection', socket => {
     // Si se cerró la pestaña y se abre otra en la misma tele, sigue la misma sala (si nadie más la está enseñando).
     if (!room) { const last = byToken(opts?.last); if (last && !last.hostOn) room = last; }
     if (!room) {
-      room = { code: newCode(), token: randomUUID(), clock: createClock(), paused: null, gameOver: false, gameId: null, players: new Map(), game: null, score: [0, 0], tonight: new Map() };
+      if (rooms.size >= MAX_ROOMS) return cb({ error: 'Hay demasiadas salas abiertas ahora mismo' });
+      room = { code: newCode(), token: randomUUID(), clock: createClock(), paused: null, gameOver: false, roundOver: false, gameId: null, players: new Map(), game: null, score: [0, 0], tonight: new Map() };
       rooms.set(room.code, room);
     }
     if (socket.data.code && socket.data.code !== room.code) detachSocket();
@@ -668,6 +775,9 @@ io.on('connection', socket => {
     const next = typeof want === 'boolean' ? want : !room.paused;
     if (next && !canPause(room)) return;
     if (next === !!room.paused) return;
+    const t = Date.now();
+    if (next && t - (room._lastPauseOn || 0) < 1200) return;
+    if (next) room._lastPauseOn = t;
     setRoomPaused(room, next, { id: p.id, name: p.name, look: p.look, color: p.color });
   });
 
@@ -675,8 +785,10 @@ io.on('connection', socket => {
   socket.on('host:panel', panel => {
     const room = hostRoom();
     if (!room || !panel || typeof panel !== 'object') return;
-    room.panel = panel;
-    const s = room.players.get(bossOf(room))?.socketId; if (s) io.to(s).emit('panel', panel);
+    room.partyActive = panel.view === 'party' || !!panel.inParty;
+    if (panel.view === 'lobby' && panel.games) room.lastLobbyPanel = panel;
+    room.panel = panel.view === 'game' && room.lastLobbyPanel ? { ...panel, lobbyGames: room.lastLobbyPanel.games, lobbyFavs: room.lastLobbyPanel.favs, lobbyPlayers: room.lastLobbyPanel.players, lobbyParty: room.lastLobbyPanel.party } : panel;
+    const s = room.players.get(bossOf(room))?.socketId; if (s) io.to(s).emit('panel', room.panel);
     // A los demás, solo por dónde va la fiesta (solo si cambió).
     const { view, name, n, total, end } = panel;
     const nextNews = { view, name, n, total, end }, nextJson = JSON.stringify(nextNews);
@@ -724,6 +836,15 @@ io.on('connection', socket => {
   socket.on('host:reset', () => {
     const room = hostRoom();
     if (room) { room.score = [0, 0]; pushLobby(room); }
+  });
+
+  // La tele elige si su QR lleva a internet (datos móviles) o directo al wifi de casa.
+  socket.on('host:qrmode', async lan => {
+    const room = hostRoom();
+    if (!room || !isPublicUrl || CLOUD_URL) return;
+    room.qrLan = !!lan;
+    socket.emit('host:qr', await qrOf(room));
+    pushLobby(room);
   });
 
   // Mover o sacar jugadores desde la tele (útil si alguien se dejó una pestaña abierta).
@@ -929,7 +1050,7 @@ io.on('connection', socket => {
   // Petición colectiva de revancha al acabar una partida (si todos la piden, arranca sola)
   socket.on('player:rematch', () => {
     const room = myRoom(), p = me();
-    if (!room || !p || !room.gameOver || !room.lastGame || room.gameId === 'calibrar') return;
+    if (!room || !p || !room.gameOver || !room.lastGame || room.gameId === 'calibrar' || room.partyActive) return;
     room.rematch ||= new Set();
     if (room.rematch.has(p.id)) return;
     room.rematch.add(p.id);
@@ -964,8 +1085,8 @@ io.on('connection', socket => {
 // Si el programa se reinicia (o se va la luz), la tele y los móviles vuelven solos a su sala, con sus nombres,
 // equipos y puntos de la noche. Solo se pierde la partida que hubiera a medias.
 const ROOMS_FILE = path.join(DATA_DIR, 'salas.json');
-const MEMORY = ['usedQuestions', 'usedSecrets', 'usedWords', 'usedHang', 'usedStop']; // lo que ya ha salido esta noche
-let roomsText = '[]', roomsSaving = false;
+const MEMORY = ['usedQuestions', 'usedSecrets', 'usedWords', 'usedHang', 'usedStop', 'usedWhoAmI']; // lo que ya ha salido esta noche
+let roomsText = '[]', roomsSaving = false, roomsDirty = false;
 function snapshot() {
   return JSON.stringify([...rooms.values()].filter(r => [...r.players.values()].some(p => !p.bot)).map(r => ({
     code: r.code, token: r.token, noTv: r.noTv, party: r.party, score: r.score, tonight: [...r.tonight], memory: MEMORY.filter(k => r[k]).map(k => [k, [...r[k]]]),
@@ -973,6 +1094,8 @@ function snapshot() {
   })));
 }
 function saveRooms(force) {
+  if (!force && !roomsDirty) return;
+  roomsDirty = false;
   const text = snapshot(); if (text === '[]' && roomsText === '[]') return;
   if (text === roomsText && !force && Date.now() - (saveRooms.at || 0) < 60000) return;
   roomsText = text; saveRooms.at = Date.now();
@@ -1024,7 +1147,83 @@ process.on('uncaughtException', e => console.error(new Date().toLocaleTimeString
 process.on('unhandledRejection', e => console.error(new Date().toLocaleTimeString(), e));
 server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `El puerto ${PORT} ya está en uso.` : e); process.exit(1); });
 
-for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { general.flush(); saveRooms(true); process.exit(0); });
+let tunnelProc = null, tunnelStopping = false, tunnelRetryTimer = null;
+function findCloudflared() {
+  if (E.CLOUDFLARED_BIN) return E.CLOUDFLARED_BIN;
+  for (const p of ['/opt/homebrew/bin/cloudflared', '/usr/local/bin/cloudflared']) {
+    if (fs.existsSync(p)) return p;
+  }
+  return 'cloudflared';
+}
+function stopPublicTunnel() {
+  tunnelStopping = true;
+  clearTimeout(tunnelRetryTimer); tunnelRetryTimer = null;
+  if (tunnelProc) { try { tunnelProc.kill('SIGTERM'); } catch {} tunnelProc = null; }
+}
+function startPublicTunnel() {
+  if (E.NO_TUNNEL === '1' || E.PUBLIC_URL || CLOUD_URL) return;
+  tunnelStopping = false;
+  const bin = findCloudflared();
+  const child = require('child_process').spawn(
+    bin,
+    ['tunnel', '--url', `http://127.0.0.1:${PORT}`, '--no-autoupdate', '--protocol', 'http2'],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  tunnelProc = child;
+  let announced = false;
+  const publishWhenReady = async url => {
+    const host = new URL(url).hostname;
+    // Esperamos a que el registro DNS exista en Cloudflare (evita QR sin resolver los primeros 15–30 s).
+    for (let i = 0; i < 40; i++) {
+      if (tunnelProc !== child || tunnelStopping) return;
+      try {
+        const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=A`, {
+          headers: { accept: 'application/dns-json' },
+          signal: AbortSignal.timeout(4000),
+        });
+        const j = await r.json();
+        if (j?.Status === 0 && Array.isArray(j.Answer) && j.Answer.length) break;
+      } catch {}
+      await new Promise(res => setTimeout(res, 2000));
+    }
+    if (tunnelProc !== child || tunnelStopping) return;
+    baseUrl = url;
+    secureUrl = url;
+    isPublicUrl = true;
+    console.log(`   🌐 Acceso público (4G/5G y WiFi): ${baseUrl}/play`);
+    console.log(`   📱 Cualquier móvil puede escanear el QR sin conectarse al WiFi\n`);
+    refreshPublicQr();
+  };
+  const scan = chunk => {
+    if (announced) return;
+    // «api.» solo sale en los mensajes de error de cloudflared: no es la dirección del juego.
+    const m = String(chunk).match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/i);
+    if (!m) return;
+    announced = true;
+    publishWhenReady(m[0].replace(/\/+$/, ''));
+  };
+  child.stdout.on('data', scan);
+  child.stderr.on('data', scan);
+  child.on('error', () => {
+    if (tunnelProc === child) tunnelProc = null;
+  });
+  child.on('exit', () => {
+    if (tunnelProc === child) tunnelProc = null;
+    if (tunnelStopping) return;
+    // La dirección pública ha muerto: mientras llega otra, el QR vuelve a la del wifi en vez de llevar a ninguna parte.
+    if (isPublicUrl) {
+      baseUrl = LOCAL_BASE_URL; isPublicUrl = false;
+      secureUrl = cert ? `https://${CERT_HOST}:${HTTPS_PORT}` : null;
+      console.log('   ⚠️  El túnel se ha cortado: QR del wifi hasta que haya otra dirección pública');
+      refreshPublicQr();
+    }
+    // Si el túnel se corta a mitad de noche, se relanza solo tras 5 s sin parar el servidor local.
+    tunnelRetryTimer = setTimeout(startPublicTunnel, 5000);
+  });
+}
+
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { stopPublicTunnel(); general.flush(); saveRooms(true); process.exit(0); });
+process.on('exit', stopPublicTunnel);
 
 // En un Mac, que no se duerma ni apague la pantalla a mitad de fiesta. Deja de actuar al cerrar el juego.
 function stayAwake() {
@@ -1035,10 +1234,12 @@ function stayAwake() {
 server.listen(PORT, () => {
   stayAwake();
   console.log(`\n🎄 Party Navidad v${VERSION} listo`);
-  console.log(`   Pantalla (abre en la tele/PC): ${CLOUD_URL ? BASE_URL : `http://localhost:${PORT}`}`);
-  console.log(`   Los móviles se unen vía QR a:  ${BASE_URL}/play`);
-  if (!cert && secureUrl) console.log(`   Cámara AR (HTTPS confianza):   ${secureUrl}/play`);
+  console.log(`   Pantalla (abre en la tele/PC): ${CLOUD_URL ? baseUrl : `http://localhost:${PORT}`}`);
+  console.log(`   Los móviles en WiFi local:     ${LOCAL_BASE_URL}/play`);
+  if (isPublicUrl) console.log(`   🌐 Acceso público (4G/5G):     ${baseUrl}/play`);
+  else if (E.NO_TUNNEL !== '1') console.log(`   🌐 Abriendo túnel público HTTPS (4G/5G + WiFi)…`);
   console.log('');
+  startPublicTunnel();
   // Abre el navegador automáticamente (desactivar con NO_OPEN=1)
   if (!process.env.NO_OPEN && !CLOUD_URL) {
     const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start ""' : 'xdg-open';

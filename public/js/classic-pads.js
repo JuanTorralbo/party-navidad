@@ -99,9 +99,11 @@ PADS.serpientes = {
     const arrow = d => `<svg viewBox="0 0 100 100" class="a${d}" data-d="${d}"><path d="M50 16 84 60H62v22H38V60H16Z"/></svg>`;
     box.innerHTML = `<div class="s-top">${avatarImg(me)}<b id="sPts">${this.points}</b><small>puntos</small></div><div class="s-pad" id="sPad">${[0, 1, 2, 3].map(arrow).join('')}<i>${avatarImg(me)}</i></div><p id="sTxt">${!this.alive ? 'Reapareciendo…' : Mini.on ? 'Busca tu color' : 'Mira la tele y busca tu color'}</p>`;
     this.last = null; this.dragId = null;
+    let padRect = null;
     const go = (e, down) => {
       if (!this.alive || window.gamePaused) return;
-      const r = $('sPad').getBoundingClientRect(), dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2, len = Math.hypot(dx, dy); if (len < r.width * 0.09) return;
+      const r = padRect || (padRect = $('sPad').getBoundingClientRect());
+      const dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2, len = Math.hypot(dx, dy); if (len < r.width * 0.09) return;
       const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : dy > 0 ? 1 : 3;
       if (!down && (d === this.last || Math.abs(Math.abs(dx) - Math.abs(dy)) < len * 0.12)) return; // en la diagonal no cambia por un temblor
       this.last = d; send({ type: 'turn', d, t: Clock.now() }); buzz(8);
@@ -110,7 +112,7 @@ PADS.serpientes = {
     const drop = () => { this.dragId = null; box.querySelectorAll('svg').forEach(a => a.classList.remove('on')); };
     this._onBlur = drop; this._onVis = () => { if (document.hidden) drop(); };
     addEventListener('blur', this._onBlur); document.addEventListener('visibilitychange', this._onVis);
-    box.onpointerdown = e => { e.preventDefault(); if (window.gamePaused || this.dragId !== null || e.isPrimary === false) return; this.dragId = e.pointerId; try { box.setPointerCapture(this.dragId); } catch {} go(e, true); };
+    box.onpointerdown = e => { e.preventDefault(); if (window.gamePaused || this.dragId !== null || e.isPrimary === false) return; padRect = $('sPad').getBoundingClientRect(); this.dragId = e.pointerId; try { box.setPointerCapture(this.dragId); } catch {} go(e, true); };
     box.onpointermove = e => { if (window.gamePaused) return; if (e.pointerId === this.dragId) go(e, false); };
     box.onpointerup = box.onpointercancel = box.onlostpointercapture = e => { if (e.pointerId === this.dragId) drop(); };
   },
@@ -133,7 +135,8 @@ PADS.flota = {
   mount(box) {
     this.box = box; box.className = 'p-fleet'; box.innerHTML = '<div class="b-head" id="fHead"></div><div class="time"><i id="fTime"></i></div><div class="f-sea"><canvas id="fSea"></canvas><div class="f-note" id="fNote"></div></div><div class="f-low"><canvas id="fHome"></canvas><button id="fMove" class="btn ghost big">🔀 Moverlo</button><button id="fFire" class="btn big"></button></div>';
     const c = $('fSea'); this.dragId = null;
-    const cell = e => { const r = c.getBoundingClientRect(); if (!r.width || !r.height) return -1; const n = this.d.sea.n, x = clamp(Math.floor((e.clientX - r.left) / r.width * n), 0, n - 1), y = clamp(Math.floor((e.clientY - r.top) / r.height * n), 0, n - 1); return y * n + x; };
+    let seaRect = null;
+    const cell = (e, r) => { if (!r || !r.width || !r.height) return -1; const n = this.d.sea.n, x = clamp(Math.floor((e.clientX - r.left) / r.width * n), 0, n - 1), y = clamp(Math.floor((e.clientY - r.top) / r.height * n), 0, n - 1); return y * n + x; };
     const set = (q, first) => {
       if (q < 0 || !this.can(q)) { if (first && q >= 0) buzz(50); return; }
       if (first) { if (this.aim.includes(q)) return; this.aim.push(q); while (this.aim.length > this.d.quota) this.aim.shift(); } else { if (this.aim.includes(q)) return; this.aim[this.aim.length - 1] = q; }
@@ -142,8 +145,8 @@ PADS.flota = {
     const drop = () => { this.dragId = null; };
     this._onBlur = drop; this._onVis = () => { if (document.hidden) drop(); };
     addEventListener('blur', this._onBlur); document.addEventListener('visibilitychange', this._onVis);
-    c.onpointerdown = e => { if (window.gamePaused || this.d.step !== 'aim' || this.d.locked || e.isPrimary === false) return; const r = c.getBoundingClientRect(); if (!r.width || !r.height) return; e.preventDefault(); this.dragId = e.pointerId; try { c.setPointerCapture(this.dragId); } catch {} set(cell(e), true); };
-    c.onpointermove = e => { if (window.gamePaused) return; if (e.pointerId === this.dragId && this.d.step === 'aim' && !this.d.locked && this.aim.length) { const r = c.getBoundingClientRect(); if (!r.width || !r.height) return; set(cell(e), false); } };
+    c.onpointerdown = e => { if (window.gamePaused || this.d.step !== 'aim' || this.d.locked || e.isPrimary === false) return; seaRect = c.getBoundingClientRect(); if (!seaRect.width || !seaRect.height) return; e.preventDefault(); this.dragId = e.pointerId; try { c.setPointerCapture(this.dragId); } catch {} set(cell(e, seaRect), true); };
+    c.onpointermove = e => { if (window.gamePaused) return; if (e.pointerId === this.dragId && this.d.step === 'aim' && !this.d.locked && this.aim.length && seaRect) { set(cell(e, seaRect), false); } };
     c.onpointerup = c.onpointercancel = c.onlostpointercapture = e => { if (e.pointerId === this.dragId) drop(); };
     onPress($('fFire'), () => { if (this.d.step === 'place' && !this.d.ready) { this.d.ready = true; send({ type: 'ready' }); buzz(20); } else if (this.d.step === 'aim' && this.aim.length && !this.d.locked) { this.d.locked = true; send({ type: 'fire' }); buzz([30, 20, 60]); pulse('#ff8a3d', 260); } this.render(); });
     onPress($('fMove'), () => { if (this.d.step === 'place' && !this.d.ready) { send({ type: 'move' }); buzz(12); } });

@@ -80,7 +80,7 @@ function create(room, io, opts = {}) {
     const amp = +(gold ? 38 : kind === 'carbon' ? 0 : 6 + Math.random() * 12).toFixed(1), lim = +(MAX_YAW - amp).toFixed(1);
     // Lejos de los que ya hay y siempre dentro del arco frontal de 270° ([-135°, +135°]).
     const y0 = clamp(+Array.from({ length: 8 }, () => (Math.random() * 2 - 1) * lim).sort((p, q) => gap(q, taken) - gap(p, taken))[0].toFixed(1), -lim, lim);
-    const e = { n: ++serial, kind, y0, p0: +(Math.random() * 34 - 16).toFixed(1), a: amp, b: gold ? 9 : kind === 'carbon' ? 0 : 5, w: gold ? 1.5 : 0.6 + Math.random() * 0.5, f: Math.random() * 6.28, d: +(1.6 + Math.random() * 1.8).toFixed(2), at: t, until: t + a + Math.random() * (b - a) };
+    const e = { n: ++serial, kind, y0, p0: +(Math.random() * 34 - 16).toFixed(1), a: amp, b: gold ? 9 : kind === 'carbon' ? 0 : 5, w: +(gold ? 1.5 : 0.6 + Math.random() * 0.5).toFixed(2), f: +(Math.random() * 6.28).toFixed(2), d: +(1.6 + Math.random() * 1.8).toFixed(2), at: Math.round(t), until: Math.round(t + a + Math.random() * (b - a)) };
     elves.set(e.n, e); toAll('game:event', { type: 'elf', elf: e });
   }
   const gap = (y, all) => Math.min(180, ...all.map(o => { const d = Math.abs(y - o) % 360; return Math.min(d, 360 - d); }));
@@ -100,7 +100,13 @@ function create(room, io, opts = {}) {
     if (golds < GOLDS && !alive.some(e => e.kind === 'dorado') && t > m.startAt + 8000 + golds * 11000) { golds++; spawn('dorado'); }
   }
 
-  const push2 = coalesce(push, 120);
+  const push2 = coalesce(() => io.toHost('game:state', { ...hostState(), elves: null }), 120);
+  const dirtyLooks = new Map();
+  const flushLooks = coalesce(() => {
+    if (!dirtyLooks.size) return;
+    io.toHost('game:event', { type: 'looks', l: [...dirtyLooks.entries()] });
+    dirtyLooks.clear();
+  }, 60);
   function grab(p, n, at) {
     if (m.phase !== 'playing' || at > endAt) return;
     const e = elves.get(n);
@@ -119,15 +125,16 @@ function create(room, io, opts = {}) {
 
   function botLoop(p) {
     m.after(1500 + Math.random() * 3800, () => {
+      if (!people.has(p.id)) return;
       const e = pick([...elves.values()].filter(o => o.kind !== 'carbon' && now() - o.at > 900));
-      if (people.has(p.id) && e) { p.yaw = e.y0; p.pitch = e.p0; io.toHost('game:event', { type: 'look', id: p.id, yaw: e.y0, pitch: e.p0 }); m.after(700, () => grab(p, e.n, now())); }
+      if (e) { p.yaw = e.y0; p.pitch = e.p0; dirtyLooks.set(p.id, Math.round(e.y0)); flushLooks(); m.after(700, () => grab(p, e.n, now())); }
       botLoop(p);
     });
   }
 
   function finish(winner = teams ? leader(scores()) : null) {
     if (m.phase === 'finished') return;
-    push2.cancel(); elves.clear();
+    push2.cancel(); flushLooks.cancel(); elves.clear();
     const best = list().sort((a, b) => b.points - a.points)[0];
     m.finish(winner, { teams, sides: scores(), host: { ...hostState(), phase: 'finished' }, people, scoreOf: p => p.points, note: best?.caught ? `${best.name}, con ${plural(best.caught, 'duende cazado', 'duendes cazados')}` : '', noteFor: id => { const p = people.get(id); return `${plural(p.caught, 'duende cazado', 'duendes cazados')}, ${p.points} puntos`; } });
   }
@@ -139,10 +146,11 @@ function create(room, io, opts = {}) {
       if (data.type === 'grab' && Number.isInteger(data.n)) grab(p, data.n, stampOf(room.players.get(id), data.t));
       else if (data.type === 'look' && Number.isFinite(data.yaw) && Number.isFinite(data.pitch)) {
         const t = now();
-        if (t - p.lookAt < 70) return;
+        if (t - p.lookAt < 65) return;
         p.lookAt = t;
         p.yaw = clamp(data.yaw, -360, 360); p.pitch = clamp(data.pitch, -90, 90);
-        io.toHost('game:event', { type: 'look', id, yaw: p.yaw, pitch: p.pitch });
+        dirtyLooks.set(id, Math.round(p.yaw));
+        flushLooks();
       }
       else if (data.type === 'ready') ready(p, data.how);
     },
@@ -155,12 +163,12 @@ function create(room, io, opts = {}) {
       if (!p || m.phase === 'finished') return;
       people.delete(id);
       if (teams ? !list().some(o => o.team === p.team) : people.size < 2) {
-        if (m.phase !== 'playing') { push2.cancel(); m.stop(); io.end(null); return; }
+        if (m.phase !== 'playing') { push2.cancel(); flushLooks.cancel(); m.stop(); io.end(null); return; }
         return finish(teams ? 1 - p.team : null);
       }
       push(); checkReady();
     },
-    stop() { push2.cancel(); m.stop(); },
+    stop() { push2.cancel(); flushLooks.cancel(); m.stop(); },
   };
 }
 

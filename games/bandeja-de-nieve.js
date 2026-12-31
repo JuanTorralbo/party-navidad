@@ -234,8 +234,11 @@ function create(room, io, opts = {}) {
         if (before > 12 && spill > 1.2 && t >= (p.spillCd || 0)) { p.spillCd = t + 450; p.spills++; io.toHost('game:event', { type: 'spill', id: p.id }); }
       }
       if (!p.bot && t - p.lastSnowAt >= 320) {
-        p.lastSnowAt = t;
-        io.toPlayer(p.id, 'game:event', { type: 'snow', snow: Math.round(p.snow), gold: t < goldUntil });
+        const sn = Math.round(p.snow), gd = t < goldUntil;
+        if (sn !== p._sentSnow || gd !== p._sentGold) {
+          p.lastSnowAt = t; p._sentSnow = sn; p._sentGold = gd;
+          io.toPlayer(p.id, 'game:event', { type: 'snow', snow: sn, gold: gd });
+        }
       }
     }
     for (const s of saboteurs()) {

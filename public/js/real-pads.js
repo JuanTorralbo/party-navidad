@@ -10,7 +10,7 @@ function sensorGateHtml(title, body, secure, needsPerm, askLabel, fallbackLabel)
   return '';
 }
 const prepBanner = d => (d?.phase === 'prep'
-  ? '<div id="rPrep" style="width:calc(100% - 56px);align-self:flex-start;padding:8px 14px;border-radius:14px;background:rgba(31,168,95,.25);border:2px solid #57e38d;color:#b8ffd0;font-size:15px;font-weight:800;text-align:left">✅ ¡Listo! Esperando al resto…</div>'
+  ? '<div id="rPrep" style="width:calc(100% - 56px);align-self:flex-start;padding:8px 14px;border-radius:14px;background:rgba(31,168,95,.25);border:2px solid #57e38d;color:#b8ffd0;font-size:calc(15px*var(--tx,1));font-weight:800;text-align:left">✅ ¡Listo! Esperando al resto…</div>'
   : '');
 
 // 1) BANDEJA DE NIEVE (portador = móvil plano boca arriba / saboteador = retos + ráfagas + sustos)
@@ -38,7 +38,10 @@ PADS['bandeja-de-nieve'] = {
   },
   onPause(on) {
     if (on) { this.lastFrame = 0; this.touchDown = false; }
-    else if (this.d?.phase === 'prep' && this.mode) send({ type: 'ready' });
+    else {
+      this.rest?.reset();
+      if (this.d?.phase === 'prep' && this.mode) send({ type: 'ready' });
+    }
   },
   mount(box) {
     this.box = box; box.className = 'p-real'; keepAwake(true);
@@ -89,8 +92,11 @@ PADS['bandeja-de-nieve'] = {
     if (!live || window.gamePaused) return;
     const t = performance.now();
     if (!force && t - this.lastSend < 75) return;
-    this.lastSend = t;
-    send({ type: 'tilt', deg: Math.round(this.deg * 10) / 10, gx: Math.round(this.gx * 100) / 100, gy: Math.round(this.gy * 100) / 100, ...(this.resting ? { rest: 1 } : {}) });
+    const deg = Math.round(this.deg * 10) / 10, gx = Math.round(this.gx * 100) / 100, gy = Math.round(this.gy * 100) / 100, rest = this.resting ? 1 : 0;
+    const key = `${deg}|${gx}|${gy}|${rest}`;
+    if (!force && key === this._lastTiltKey && t - this.lastSend < 400) return;
+    this.lastSend = t; this._lastTiltKey = key;
+    sendFast({ type: 'tilt', deg, gx, gy, ...(rest ? { rest: 1 } : {}) });
   },
   get resting() { return this.mode === 'sensor' && this.rest.resting; },
   // Con el dedo el copo se escapa solo y hay que devolverlo al centro: si no, bastaría con no tocar nada.
@@ -115,18 +121,20 @@ PADS['bandeja-de-nieve'] = {
         ${this.mode === 'touch' ? '<p class="soft">El copo se escapa: arrastra hacia el lado contrario para centrarlo</p>' : '<button class="k-small" id="snFallback">Prefiero el dedo</button>'}</div>`;
       if ($('snFallback')) $('snFallback').onclick = () => { this.stopSensor?.(); this.stopSensor = null; this.gotSensor = false; this.mode = 'touch'; this.render(); };
       this.els = { dot: $('snDot'), z: $('snZone'), stat: $('snStat'), sc: $('snScare') };
-      this.maxR = 0; this._zW = 0; this._lStat = ''; this._lBg = ''; this._lBd = ''; this._lSc = ''; this._lTr = '';
+      this._lStat = ''; this._lBg = ''; this._lBd = ''; this._lSc = ''; this._lTr = '';
+      const z = $('snZone'), dotEl = $('snDot');
+      this.maxR = z && dotEl && z.clientWidth ? Math.max(18, (z.clientWidth - dotEl.offsetWidth) / 2 - 6) : 84;
       if (this.mode === 'touch') {
-        const z = $('snZone'); this.touchDown = false; this.touchId = null;
+        this.touchDown = false; this.touchId = null; let zRect = null;
         const move = e => {
           if (!live || window.gamePaused) return;
-          const r = z.getBoundingClientRect();
+          const r = zRect || (zRect = z.getBoundingClientRect());
           if (!r.width || !r.height) return;
           const nx = clamp((e.clientX - r.left - r.width / 2) / (r.width * 0.42), -1, 1);
           const ny = clamp((e.clientY - r.top - r.height / 2) / (r.height * 0.42), -1, 1);
           this.fx = nx * 0.75; this.fy = -ny * 0.75;
         };
-        z.onpointerdown = e => { if (this.touchDown) return; e.preventDefault(); this.touchDown = true; this.touchId = e.pointerId; try { z.setPointerCapture(e.pointerId); } catch {} move(e); };
+        z.onpointerdown = e => { if (this.touchDown) return; e.preventDefault(); zRect = z.getBoundingClientRect(); this.touchDown = true; this.touchId = e.pointerId; try { z.setPointerCapture(e.pointerId); } catch {} move(e); };
         z.onpointermove = e => { if (!this.touchDown || e.pointerId !== this.touchId) return; move(e); };
         z.onpointerup = z.onpointercancel = z.onlostpointercapture = e => {
           if (!this.touchDown || (e?.pointerId != null && e.pointerId !== this.touchId)) return;
@@ -174,7 +182,6 @@ PADS['bandeja-de-nieve'] = {
       const effDeg = this.deg > 90 ? this.deg : Math.asin(clamp(Math.hypot(effX, effY), 0, 1)) * 180 / Math.PI;
       const { dot, z, stat, sc } = els;
       if (dot) {
-        if (z && z.clientWidth && z.clientWidth !== this._zW) { this._zW = z.clientWidth; this.maxR = Math.max(18, (z.clientWidth - dot.offsetWidth) / 2 - 6); }
         const maxR = this.maxR || 84;
         const rx = effX * maxR * 1.45, ry = -effY * maxR * 1.45;
         const rLen = Math.hypot(rx, ry);
@@ -495,7 +502,7 @@ PADS['sopla-el-regalo'] = {
     if (!force && t - this.lastSend < 65) return;
     if (!force && v === this.lastSentV && t - this.lastSend < 380) return;
     this.lastSend = t; this.lastSentV = v;
-    send({ type: 'blow', v });
+    if (v === 0) send({ type: 'blow', v }); else sendFast({ type: 'blow', v });
   },
   loop() {
     if (!this.box) return;
@@ -509,7 +516,7 @@ PADS['sopla-el-regalo'] = {
       this.push();
     }
     const pct = Math.round(this.level * 100);
-    if (this.barEl && pct !== this._lastPct) { this._lastPct = pct; this.barEl.style.height = `${pct}%`; }
+    if (this.barEl && pct !== this._lastPct) { this._lastPct = pct; this.barEl.style.transform = `scaleY(${(pct / 100).toFixed(2)})`; }
   },
   event(e) {
     if (e.type === 'phase') { this.d.phase = e.phase; this.d.endAt = e.endAt; $('rPrep')?.remove(); }
@@ -606,13 +613,13 @@ PADS['agita-la-zambomba'] = {
     if (!live || window.gamePaused || this.d?.phase !== 'playing') return;
     const t = performance.now();
     if (!force && t - this.lastSend < 70) return;
-    this.lastSend = t;
     if (this.mode === 'touch' && this.upHoldUntil && t >= this.upHoldUntil) { this.upHoldUntil = 0; this.gy = 0; }
     const val = this.mode === 'sensor' ? this.peakEnergy : this.energy;
-    this.peakEnergy = 0;
-    const rounded = Math.round(clamp(val, 0, 1) * 100) / 100;
-    this.lastTouchSent = rounded;
-    send({ type: 'shake', e: rounded, gy: Math.round(this.gy * 100) / 100 });
+    const rounded = Math.round(clamp(val, 0, 1) * 100) / 100, gy = Math.round(this.gy * 100) / 100;
+    const key = `${rounded}|${gy}`;
+    if (!force && key === this._lastShKey && t - this.lastSend < 400) return;
+    this.lastSend = t; this.peakEnergy = 0; this.lastTouchSent = rounded; this._lastShKey = key;
+    sendFast({ type: 'shake', e: rounded, gy });
   },
   loop() {
     if (!this.box) return;
@@ -628,7 +635,7 @@ PADS['agita-la-zambomba'] = {
       else if (this.lastTouchSent > 0) this.push(true);
     }
     const pct = Math.round(this.energy * 100);
-    if (this.barEl && pct !== this._lastPct) { this._lastPct = pct; this.barEl.style.height = `${pct}%`; }
+    if (this.barEl && pct !== this._lastPct) { this._lastPct = pct; this.barEl.style.transform = `scaleY(${(pct / 100).toFixed(2)})`; }
   },
   event(e) {
     if (e.type === 'phase') { this.d.phase = e.phase; this.d.endAt = e.endAt; $('rPrep')?.remove(); }
@@ -645,6 +652,9 @@ PADS['agita-la-zambomba'] = {
   },
   stop() {
     this.gen = (this.gen || 0) + 1;
+    if (this._onBlur) removeEventListener('blur', this._onBlur);
+    if (this._onVis) document.removeEventListener('visibilitychange', this._onVis);
+    this._onBlur = this._onVis = null;
     this.stopSensor?.(); this.stopSensor = null; cancelAnimationFrame(this.raf); this.raf = 0;
   },
 };
@@ -665,6 +675,8 @@ PADS['estatua-de-hielo'] = {
   onPause(on) {
     if (on) { this.touchDown = false; this.peakTremor = 0; this.tremor = 0; }
     else {
+      this.rest?.reset();
+      this.muteShakeUntil = performance.now() + 750;
       if (this.d?.phase === 'hold') this.holdStartedAt = Clock.now();
       if (this.d?.phase === 'prep' && this.mode) send({ type: 'ready' });
     }
@@ -732,13 +744,13 @@ PADS['estatua-de-hielo'] = {
         this.peakTremor = Math.max(this.peakTremor, 0.25);
         if ($('icHp')) { $('icHp').textContent = '✋ ¡En la mano! Apoyado no vale'; $('icHp').style.color = '#ffd166'; this.booNoteUntil = Clock.now() + 600; }
       }
-      if (now - this.lastSend >= 170) this.push(true);
+      if (now - this.lastSend >= 400) this.push(true);
     } else if (this.mode === 'touch') {
       if (!this.touchDown) {
         const v = Clock.now() - this.holdStartedAt > 1200 ? 0.85 : 0;
         this.peakTremor = Math.max(this.peakTremor, v);
-        this.push(true);
-      } else if (now - this.lastSend >= 170) {
+        if (v > 0 || now - this.lastSend >= 400) this.push(v > 0);
+      } else if (now - this.lastSend >= 400) {
         this.push(true);
       }
     }
@@ -747,11 +759,12 @@ PADS['estatua-de-hielo'] = {
     if (!live || window.gamePaused) return;
     const t = performance.now();
     if (!force && t - this.lastSend < 75) return;
-    this.lastSend = t;
     const v = Math.round(clamp(this.peakTremor, 0, 1) * 100) / 100;
-    this.peakTremor = 0;
-    send({ type: 'tremor', v });
-    if ($('icFill')) $('icFill').style.width = `${Math.round(v * 100)}%`;
+    if (!force && v === this._lastTremor && t - this.lastSend < 400) return;
+    this.lastSend = t; this.peakTremor = 0; this._lastTremor = v;
+    sendFast({ type: 'tremor', v });
+    const fill = $('icFill');
+    if (fill && v !== this._lastFillV) { this._lastFillV = v; fill.style.transform = `scaleX(${v.toFixed(2)})`; }
   },
   render() {
     if (!this.box) return;
@@ -759,7 +772,7 @@ PADS['estatua-de-hielo'] = {
     if (d.phase === 'prep') {
       this.box.innerHTML = `<div class="r-ice">${prepBanner(d)}<div class="msg"><h1>🧊 Estatuas de hielo</h1><p>Mira la tele…</p></div></div>`;
     } else if (d.phase === 'pose') {
-      this.box.innerHTML = `<div class="msg"><h1>🕺 ¡Colócate!</h1><p style="font-size:22px;color:var(--gold)">${esc(d.pose)}</p><p>Ronda ${d.round} de ${d.total}</p></div>`;
+      this.box.innerHTML = `<div class="msg"><h1>🕺 ¡Colócate!</h1><p style="font-size:calc(22px*var(--tx,1));color:var(--gold)">${esc(d.pose)}</p><p>Ronda ${d.round} de ${d.total}</p></div>`;
     } else if (d.phase === 'hold') {
       if (d.broken) {
         this.box.innerHTML = `<div class="r-sab"><div class="r-top"><b>💥 ¡Te moviste! Ahora SABOTEA</b><small>Sin tocarles el móvil</small></div>
@@ -773,27 +786,30 @@ PADS['estatua-de-hielo'] = {
         this.updateBooBtn();
       } else {
         this.box.innerHTML = `<div class="r-ice"><div class="r-top"><b>🧊 ¡CONGELADO!</b><small>${esc(d.pose)}</small></div>
-          <div class="r-iceBox" id="icArea" style="position:relative;touch-action:none">${this.mode === 'touch' ? '<i id="icSpot" style="position:absolute;left:0;top:0;width:92px;height:92px;box-sizing:border-box;border-radius:50%;border:5px dashed #57e38d;background:rgba(87,227,141,.18);pointer-events:none"></i>' : ''}<div style="font-size:66px">🧊</div><b id="icHp" style="font-size:24px;color:#8ce0ff">Hielo: ${d.hp ?? 100}%</b><p>${this.mode === 'touch' ? 'Pon el dedo en el círculo y síguelo sin salirte' : '¡NO MUEVAS EL MÓVIL!'}</p><div class="r-hbar"><i id="icFill"></i></div></div>${this.mode === 'sensor' ? '<button type="button" class="k-small" id="icSwap">👆 Prefiero el dedo</button>' : ''}</div>`;
+          <div class="r-iceBox" id="icArea" style="position:relative;touch-action:none">${this.mode === 'touch' ? '<i id="icSpot" style="position:absolute;left:0;top:0;width:92px;height:92px;box-sizing:border-box;border-radius:50%;border:5px dashed #57e38d;background:rgba(87,227,141,.18);pointer-events:none"></i>' : ''}<div style="font-size:calc(66px*var(--tx,1))">🧊</div><b id="icHp" style="font-size:calc(24px*var(--tx,1));color:#8ce0ff">Hielo: ${d.hp ?? 100}%</b><p>${this.mode === 'touch' ? 'Pon el dedo en el círculo y síguelo sin salirte' : '¡NO MUEVAS EL MÓVIL!'}</p><div class="r-hbar"><i id="icFill"></i></div></div>${this.mode === 'sensor' ? '<button type="button" class="k-small" id="icSwap">👆 Prefiero el dedo</button>' : ''}</div>`;
         if ($('icSwap')) $('icSwap').onclick = () => { this.stopSensor?.(); this.stopSensor = null; this.mode = 'touch'; this.holdStartedAt = Clock.now(); this.render(); };
         if (this.mode === 'touch') {
-          const area = $('icArea'), spot = $('icSpot'); let fx = 0, fy = 0;
+          const area = $('icArea'), spot = $('icSpot'); let fx = 0, fy = 0, areaR = area.getBoundingClientRect(), spotR = (spot.offsetWidth || 92) / 2, lastBd = '';
           this.touchDown = false; this.touchId = null; cancelAnimationFrame(this.spotRaf);
           // La huella se mueve despacio: hay que seguirla sin salirse. Con el dedo parado sería imposible perder.
           const follow = () => {
             if (!this.box || !spot.isConnected || this.d.phase !== 'hold' || this.d.broken) return;
             this.spotRaf = requestAnimationFrame(follow);
-            const r = area.getBoundingClientRect(), t = Clock.now() / 1000 + this.seed, R = spot.offsetWidth / 2;
+            if (!areaR.width) areaR = area.getBoundingClientRect();
+            const r = areaR, t = Clock.now() / 1000 + this.seed, R = spotR;
             const sx = r.width / 2 + Math.sin(t * 0.8) * (r.width / 2 - R - 10), sy = r.height / 2 + Math.sin(t * 1.25 + 1) * (r.height / 2 - R - 10);
-            spot.style.transform = `translate(${(sx - R).toFixed(1)}px,${(sy - R).toFixed(1)}px)`;
+            spot.style.transform = `translate3d(${(sx - R).toFixed(1)}px,${(sy - R).toFixed(1)}px,0)`;
             if (!this.touchDown || !live || window.gamePaused) return;
             const off = Math.hypot(fx - r.left - sx, fy - r.top - sy) - R;
-            spot.style.borderColor = off > 0 ? '#ff7b84' : '#57e38d';
+            const bd = off > 0 ? '#ff7b84' : '#57e38d';
+            if (bd !== lastBd) { lastBd = bd; spot.style.borderColor = bd; }
             if (off > 0) { this.peakTremor = Math.max(this.peakTremor, clamp(0.25 + off / (R * 2), 0, 1)); this.push(); }
           };
           follow();
           area.onpointerdown = e => {
             e.preventDefault();
             if (this.touchDown || !live || window.gamePaused || this.d.phase !== 'hold' || this.d.broken) return;
+            areaR = area.getBoundingClientRect(); spotR = (spot.offsetWidth || 92) / 2;
             try { area.setPointerCapture(e.pointerId); } catch {}
             this.touchDown = true; this.touchId = e.pointerId; fx = e.clientX; fy = e.clientY;
             this.peakTremor = 0; this.push(true);
@@ -925,8 +941,11 @@ PADS['camarero-navideno'] = {
     if (!live || window.gamePaused || this.d?.phase !== 'playing') return;
     const t = performance.now();
     if (!force && t - this.lastSend < 60) return;
-    this.lastSend = t;
-    send({ type: 'tray', x: Math.round(this.tx * 100) / 100, y: Math.round(this.ty * 100) / 100 });
+    const x = Math.round(this.tx * 100) / 100, y = Math.round(this.ty * 100) / 100;
+    const key = `${x}|${y}`;
+    if (!force && key === this._lastTrayKey && t - this.lastSend < 400) return;
+    this.lastSend = t; this._lastTrayKey = key;
+    sendFast({ type: 'tray', x, y });
   },
   render() {
     if (!this.box) return;
@@ -938,15 +957,17 @@ PADS['camarero-navideno'] = {
       if (!live || window.gamePaused || this.d.phase !== 'playing' || this.tier < 2 || this.dropped || Clock.now() < this.recoverUntil || Clock.now() < this.nudgeCd) return;
       this.nudgeCd = Clock.now() + 900; send({ type: 'nudge' }); buzz(35);
     });
-    if ($('wtZero')) $('wtZero').onclick = () => { this.zeroGx = this.rawGx; this.zeroGy = this.rawGy; this.tx = 0; this.ty = 0; this.push(true); buzz(15); };
+    if ($('wtZero')) $('wtZero').onclick = () => { this.zeroGx = clamp(this.rawGx, -0.45, 0.45); this.zeroGy = clamp(this.rawGy, -0.45, 0.45); this.tx = 0; this.ty = 0; this.push(true); buzz(15); };
     if ($('wtSwap')) $('wtSwap').onclick = () => { this.stopSensor?.(); this.stopSensor = null; this.gotSensor = false; this.mode = 'touch'; this.tx = 0; this.ty = 0; this.render(); };
     this.els = { dot: $('wtDot'), z: $('wtZone'), nb: $('wtNudge'), ev: $('wtEv') };
-    this.maxR = 0; this._zW = 0; this._lNb = ''; this._lIco = ''; this._lBg = ''; this._lTr = '';
+    this._lNb = ''; this._lIco = ''; this._lBg = ''; this._lTr = '';
+    const z = $('wtZone'), dotEl = $('wtDot');
+    this.maxR = z && dotEl && z.clientWidth ? Math.max(18, (z.clientWidth - dotEl.offsetWidth) / 2 - 6) : 84;
     if (this.mode === 'touch') {
-      const z = $('wtZone'); this.touchDown = false; this.touchId = null;
+      this.touchDown = false; this.touchId = null; let zRect = null;
       const move = e => {
         if (!live || window.gamePaused) return;
-        const r = z.getBoundingClientRect();
+        const r = zRect || (zRect = z.getBoundingClientRect());
         if (!r.width || !r.height) return;
         this.tx = clamp((e.clientX - r.left - r.width / 2) / (r.width * 0.42), -1, 1);
         this.ty = clamp((e.clientY - r.top - r.height / 2) / (r.height * 0.42), -1, 1);
@@ -956,7 +977,7 @@ PADS['camarero-navideno'] = {
         if (!this.touchDown || (e?.pointerId != null && e.pointerId !== this.touchId)) return;
         this.touchDown = false; this.touchId = null; this.tx = 0; this.ty = 0; this.push(true);
       };
-      z.onpointerdown = e => { if (this.touchDown) return; e.preventDefault(); this.touchDown = true; this.touchId = e.pointerId; try { z.setPointerCapture(e.pointerId); } catch {} move(e); };
+      z.onpointerdown = e => { if (this.touchDown) return; e.preventDefault(); zRect = z.getBoundingClientRect(); this.touchDown = true; this.touchId = e.pointerId; try { z.setPointerCapture(e.pointerId); } catch {} move(e); };
       z.onpointermove = e => { if (!this.touchDown || e.pointerId !== this.touchId) return; move(e); };
       z.onpointerup = z.onpointercancel = z.onlostpointercapture = release;
     }
@@ -992,7 +1013,6 @@ PADS['camarero-navideno'] = {
       }
     }
     if (dot) {
-      if (z && z.clientWidth && z.clientWidth !== this._zW) { this._zW = z.clientWidth; this.maxR = Math.max(18, (z.clientWidth - dot.offsetWidth) / 2 - 6); }
       const maxR = this.maxR || 84;
       const cx = this.d.phase === 'playing' ? this.bx : this.tx;
       const cy = this.d.phase === 'playing' ? this.by : this.ty;
@@ -1025,6 +1045,9 @@ PADS['camarero-navideno'] = {
   },
   stop() {
     this.gen = (this.gen || 0) + 1;
+    if (this._onBlur) removeEventListener('blur', this._onBlur);
+    if (this._onVis) document.removeEventListener('visibilitychange', this._onVis);
+    this._onBlur = this._onVis = null;
     this.stopSensor?.(); this.stopSensor = null; cancelAnimationFrame(this.raf); this.raf = 0;
   },
 };

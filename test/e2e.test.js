@@ -91,7 +91,7 @@ async function startServer() {
   const httpsPort = port + 443;
   const child = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..'),
-    env: { ...process.env, PORT: String(port), HTTPS_PORT: String(httpsPort), DATA_DIR: tmpDir, NO_OPEN: '1', NO_CAFFEINATE: '1' },
+    env: { ...process.env, PORT: String(port), HTTPS_PORT: String(httpsPort), DATA_DIR: tmpDir, NO_OPEN: '1', NO_CAFFEINATE: '1', NO_TUNNEL: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await new Promise((resolve, reject) => {

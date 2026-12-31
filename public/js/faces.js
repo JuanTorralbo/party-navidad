@@ -44,5 +44,14 @@ function drawFace(x, f) {
   if (f.hat === 2) { x.fillStyle = '#2c6fd1'; path(x, [[21, 36], [21, 12, 36, 6, 50, 6], [64, 6, 79, 12, 79, 36]], true); x.fill(); x.strokeStyle = 'rgba(255,255,255,.8)'; x.lineWidth = 2.4; x.beginPath(); for (let i = 0; i <= 8; i++) x.lineTo(24 + i * 6.5, i % 2 ? 18 : 24); x.stroke(); x.fillStyle = '#1b4c98'; x.beginPath(); x.roundRect(18, 29, 64, 10, 5); x.fill(); ball3d(x, 50, 5, 6.5, '#fff', '#c9d8ee'); }
   x.restore();
 }
-const faceUrls = new WeakMap();
-function faceUrl(f, w = 150) { if (!faceUrls.has(f)) faceUrls.set(f, layer(100, 116, w / 100, x => drawFace(x, f)).toDataURL('image/webp', 0.9)); return faceUrls.get(f); }
+const faceUrls = new Map();
+function faceUrl(f, w = 150) {
+  const key = `${f.hair}|${f.skin}|${f.coat}|${f.long ? 1 : 0}|${f.curly ? 1 : 0}|${f.bald ? 1 : 0}|${f.hat | 0}|${f.blue ? 1 : 0}|${f.beard ? 1 : 0}|${f.freckles ? 1 : 0}|${f.teeth ? 1 : 0}|${f.moustache ? 1 : 0}|${f.rednose ? 1 : 0}|${f.glasses ? 1 : 0}|${f.earrings ? 1 : 0}|${f.scarf ? 1 : 0}|${w}`;
+  let url = faceUrls.get(key);
+  if (!url) {
+    if (faceUrls.size > 160) faceUrls.clear();
+    url = layer(100, 116, w / 100, x => drawFace(x, f)).toDataURL('image/webp', 0.9);
+    faceUrls.set(key, url);
+  }
+  return url;
+}

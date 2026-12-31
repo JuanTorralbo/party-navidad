@@ -115,14 +115,31 @@ class FleetView {
       const N = s.seas[i].n, { g } = r; x.save(); x.beginPath(); x.rect(r.x, r.y, r.S, r.S); x.clip();
       const w = this.waves.width / this.k, q = w - r.S; x.drawImage(this.waves, r.x - q / 2 + Math.sin(t / 2600) * q / 2, r.y - q / 2 + Math.cos(t / 3100) * q / 2, w, w); x.globalAlpha = 0.7; x.drawImage(this.waves, r.x - q / 2 - Math.sin(t / 3500 + 1) * q / 2, r.y - q / 2 + Math.sin(t / 2900) * q / 2, w, w); x.globalAlpha = 1;
       x.strokeStyle = 'rgba(230,246,255,.3)'; x.lineWidth = 2 * u; x.beginPath(); for (let j = 1; j < N; j++) { x.moveTo(r.x + j * g, r.y); x.lineTo(r.x + j * g, r.y + r.S); x.moveTo(r.x, r.y + j * g); x.lineTo(r.x + r.S, r.y + j * g); } x.stroke();
-      for (const b of this.sunk[i]) { x.globalAlpha = 0.95; putShip(x, b.cells, N, r.x, r.y, g, runnerColor(b.color), b.sunk !== false); } x.globalAlpha = 1;
-      const gone = new Set(this.sunk[i].filter(b => b.sunk !== false).flatMap(b => b.cells));
+      this._sunkLayers ||= []; this._goneSets ||= [];
+      const skKey = `${W}x${H}|${this.k}|${this.sunk[i].length}`;
+      if (!this._sunkLayers[i] || this._sunkLayers[i].key !== skKey) {
+        const goneSet = new Set();
+        for (const b of this.sunk[i]) if (b.sunk !== false) for (const cc of b.cells) goneSet.add(cc);
+        this._goneSets[i] = goneSet;
+        this._sunkLayers[i] = {
+          key: skKey,
+          c: layer(r.S, r.S, this.k, ctx => {
+            ctx.globalAlpha = 0.95;
+            for (const b of this.sunk[i]) putShip(ctx, b.cells, N, 0, 0, g, runnerColor(b.color), b.sunk !== false);
+          }),
+        };
+      }
+      x.drawImage(this._sunkLayers[i].c, r.x, r.y, r.S, r.S);
+      const gone = this._goneSets[i];
       for (const [c, hit] of this.board[i]) { const [px, py] = this.at(i, c); if (!hit) { stamp(x, this.foam, px, py, g * 0.3); dot(x, px, py, g * 0.11, '#fff'); } else { const out = gone.has(c), f = (t / 1700 + c * 0.37) % 1; x.globalAlpha = (1 - f) * 0.8; stamp(x, this.smoke, px + Math.sin(f * 4 + c) * g * 0.12, py - g * (0.15 + f * 0.6), g * (0.2 + f * 0.3)); x.globalAlpha = 1; if (!out) { dot(x, px, py + g * 0.06, g * 0.36, 'rgba(20,8,14,.75)'); stamp(x, this.fire, px, py, g * 0.52); } drawFlame(x, px, py, g * (out ? 0.42 : 0.72), t, c * 2.1); } }
       x.restore();
     });
     x.drawImage(this.crew, 0, 0, W, H);
     if (this.salvo) for (const q of this.salvo.shells) { if (q.down || n < q.t0) continue; const f = clamp((n - q.t0) / this.salvo.fly), [tx, ty, g] = this.at(q.sea, q.c), fx = s.teams ? W * (q.sea ? 0.25 : 0.75) : W * (0.2 + (q.i * 0.137) % 0.7), fy = H + 40 * u, px = lerp(fx, tx, f), py = lerp(fy, ty, f), up = Math.sin(f * Math.PI) * 330 * u, z = 13 * u + Math.sin(f * Math.PI) * 26 * u, p = s.people.find(o => o.i === q.i); oval(x, px, py, z * 0.9, z * 0.42, 'rgba(0,10,30,.35)'); const c = runnerColor(p?.color || 0); for (let j = 1; j < 6; j++) { const f2 = Math.max(0, f - j * 0.035); x.globalAlpha = 0.35 - j * 0.055; dot(x, lerp(fx, tx, f2), lerp(fy, ty, f2) - Math.sin(f2 * Math.PI) * 330 * u, z * (1 - j * 0.12), c); } x.globalAlpha = 1; ball3d(x, px, py - up, z, '#ffffff', c); }
-    this.fx = this.fx.filter(e => n - e.at < e.ms); const late = [];
+    let fw = 0;
+    for (let i = 0; i < this.fx.length; i++) if (n - this.fx[i].at < this.fx[i].ms) this.fx[fw++] = this.fx[i];
+    this.fx.length = fw;
+    const late = [];
     for (const e of this.fx) {
       const a = Math.max(0, n - e.at), q = a / e.ms, h = a / 1000;
       if (e.kind === 'drop' || e.kind === 'spark') { x.globalAlpha = 1 - q; dot(x, e.x + e.vx * h, e.y + e.vy * h + 420 * u * h * h, e.r * (1 - q * 0.5), e.color || '#e8f7ff'); }

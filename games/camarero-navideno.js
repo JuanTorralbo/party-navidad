@@ -33,7 +33,8 @@ const meta = {
 
 function create(room, io, opts = {}) {
   const m = createMatch(io), teams = byTeams(room, opts), PLAY_MS = (opts.time || 50) * 1000;
-  const cachedReady = io.series ? (room.readyCache?.get(meta.id) || null) : null;
+  if (io.series?.n === 1) room.readyCache?.delete(meta.id);
+  const cachedReady = io.series && io.series.n > 1 ? (room.readyCache?.get(meta.id) || null) : null;
   const people = new Map(roster(room).map(p => [p.id, {
     ...p, bx: 0, by: 0, vx: 0, vy: 0, tx: 0, ty: 0,
     points: 0, streak: 0, drops: 0, recoverUntil: 0, lastAt: 0, lastCupAt: 0, nudgeCd: 0,
@@ -72,7 +73,8 @@ function create(room, io, opts = {}) {
   });
   const push = coalesce(() => io.toHost('game:state', hostState()), PUSH_MS);
 
-  const prepMs = readyStats().readyTotal > 0 ? SETUP_MS : 1500;
+  const rs0 = readyStats();
+  const prepMs = rs0.readyTotal > 0 ? (rs0.ready >= rs0.readyTotal ? 600 : SETUP_MS) : 1500;
   endAt = now() + prepMs;
   io.toHost('game:start', hostState());
   for (const p of list()) io.toPlayer(p.id, 'game:start', forPlayer(p));
@@ -163,11 +165,12 @@ function create(room, io, opts = {}) {
         }
       }
       if (!p.bot && t - p.lastCupAt >= 150) {
-        p.lastCupAt = t;
-        io.toPlayer(p.id, 'game:event', {
-          type: 'cup', bx: +p.bx.toFixed(2), by: +p.by.toFixed(2),
-          tier: tierOf(p), points: Math.round(p.points), dropped: t < p.recoverUntil,
-        });
+        const bx = +p.bx.toFixed(2), by = +p.by.toFixed(2), tr = tierOf(p), pts = Math.round(p.points), dr = t < p.recoverUntil;
+        const key = `${bx}|${by}|${tr}|${pts}|${dr ? 1 : 0}`;
+        if (key !== p._cupKey) {
+          p.lastCupAt = t; p._cupKey = key;
+          io.toPlayer(p.id, 'game:event', { type: 'cup', bx, by, tier: tr, points: pts, dropped: dr });
+        }
       }
     }
     push();

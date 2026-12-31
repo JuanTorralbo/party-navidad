@@ -21,7 +21,8 @@ const meta = {
 
 function create(room, io, opts = {}) {
   const m = createMatch(io), teams = byTeams(room, opts), PLAY_MS = (opts.time || 45) * 1000;
-  const cachedReady = io.series ? (room.readyCache?.get(meta.id) || null) : null;
+  if (io.series?.n === 1) room.readyCache?.delete(meta.id);
+  const cachedReady = io.series && io.series.n > 1 ? (room.readyCache?.get(meta.id) || null) : null;
   const base = roster(room);
   const cols = Math.min(6, Math.max(1, base.length)); // con más gente, más calles, para que no se pisen
   const laneX = idx => (cols === 1 ? 0.24 : 0.08 + (idx % cols) * 0.092 + (idx >= cols ? 0.046 : 0));
@@ -57,7 +58,8 @@ function create(room, io, opts = {}) {
   });
   const push = coalesce(() => io.toHost('game:state', hostState()), PUSH_MS);
 
-  const prepMs = readyStats().readyTotal > 0 ? SETUP_MS : 1500;
+  const rs0 = readyStats();
+  const prepMs = rs0.readyTotal > 0 ? (rs0.ready >= rs0.readyTotal ? 600 : SETUP_MS) : 1500;
   endAt = now() + prepMs;
   io.toHost('game:start', hostState());
   for (const p of list()) io.toPlayer(p.id, 'game:start', forPlayer(p));
@@ -144,28 +146,27 @@ function create(room, io, opts = {}) {
           }
         }
       } else if (o.k === 'gift') {
-        let winner = null, bestDist = Infinity;
         for (const p of ps) {
-          if (Math.abs(o.x - p.px) >= 0.055) continue;
-          const d = Math.hypot((o.x - p.px) * 1.2, o.y - p.y);
-          if (Math.abs(o.y - p.y) < 0.075 && (d < bestDist - 1e-4 || (Math.abs(d - bestDist) <= 1e-4 && Math.random() < 0.5))) {
-            bestDist = d; winner = p;
-          }
-        }
-        if (winner) {
-          items.delete(o.n);
-          winner.points += 40; winner.stars++;
-          io.toHost('game:event', { type: 'hit', id: winner.id, k: o.k, x: winner.px, y: o.y, pts: 40 });
-          io.toPlayer(winner.id, 'game:event', { type: 'hit', pts: 40, points: winner.points });
-          const targets = ps.filter(other => other.id !== winner.id && (!teams || other.team !== winner.team));
-          if (targets.length) {
-            for (const other of targets) {
-              other.vy += (Math.random() < 0.5 ? -0.52 : 0.52);
-              io.toPlayer(other.id, 'game:event', { type: 'gust', by: winner.name });
+          if (o.caught.has(p.id)) continue;
+          if (Math.abs(o.x - p.px) < 0.055 && Math.abs(o.y - p.y) < 0.075) {
+            const first = !o.gusted;
+            o.caught.add(p.id); o.gusted = true;
+            p.points += 40; p.stars++;
+            io.toHost('game:event', { type: 'hit', id: p.id, k: o.k, x: p.px, y: o.y, pts: 40 });
+            io.toPlayer(p.id, 'game:event', { type: 'hit', pts: 40, points: p.points });
+            if (first) {
+              const targets = ps.filter(other => other.id !== p.id && (!teams || other.team !== p.team));
+              if (targets.length) {
+                for (const other of targets) {
+                  other.vy += (Math.random() < 0.5 ? -0.52 : 0.52);
+                  io.toPlayer(other.id, 'game:event', { type: 'gust', by: p.name });
+                }
+                io.toHost('game:event', { type: 'gust', by: p.id, name: p.name });
+              }
             }
-            io.toHost('game:event', { type: 'gust', by: winner.id, name: winner.name });
           }
         }
+        if (o.caught.size >= ps.length) items.delete(o.n);
       } else {
         const pts = o.k === 'gold' ? 25 : 10;
         for (const p of ps) {

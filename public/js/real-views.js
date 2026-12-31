@@ -376,13 +376,22 @@ class BlowGiftView extends WinterPanel {
     x.restore();
 
     // Estrellas brillantes y nubes de tormenta (interpoladas a 60 FPS usando su velocidad)
+    const sk = Math.round(u * this.k * 100);
+    if (!this._storm || this._stormKey !== sk) {
+      this._stormKey = sk;
+      this._storm = layer(124 * u, 92 * u, this.k, c => {
+        c.translate(62 * u, 48 * u);
+        ball3d(c, -24 * u, 6 * u, 26 * u, '#566494', '#262e4b');
+        ball3d(c, 24 * u, 6 * u, 24 * u, '#566494', '#262e4b');
+        ball3d(c, 0, -8 * u, 32 * u, '#6878ad', '#2c3556');
+        outlined(c, '⚡', 0, 12 * u, 38 * u, '#ffd166');
+      });
+      this._balloons = new Map();
+    }
     for (const o of s.items || []) {
       const px = (o.x - (o.v || 0) * age) * W, py = topY + o.y * spanY;
       if (o.k === 'storm') {
-        ball3d(x, px - 24 * u, py + 6 * u, 26 * u, '#566494', '#262e4b');
-        ball3d(x, px + 24 * u, py + 6 * u, 24 * u, '#566494', '#262e4b');
-        ball3d(x, px, py - 8 * u, 32 * u, '#6878ad', '#2c3556');
-        outlined(x, '⚡', px, py + 12 * u, 38 * u, '#ffd166');
+        x.drawImage(this._storm, px - 62 * u, py - 48 * u, 124 * u, 92 * u);
       } else if (o.k === 'gift') {
         stamp(x, GOLD_GLOW, px, py, 92 * u);
         x.save(); x.translate(px, py); x.rotate(Math.sin(now * 0.005 + o.n) * 0.14);
@@ -436,9 +445,17 @@ class BlowGiftView extends WinterPanel {
       // Cuerdas del globo
       x.strokeStyle = 'rgba(255,255,255,.78)'; x.lineWidth = 2.8 * u;
       x.beginPath(); x.moveTo(-11 * u, 14 * u); x.lineTo(-9 * u, 34 * u); x.moveTo(11 * u, 14 * u); x.lineTo(9 * u, 34 * u); x.stroke();
-      // Globo 3D con brillo especular + avatar dentro
-      ball3d(x, 0, -14 * u, 33 * u, '#ffffff', c);
-      oval(x, -11 * u, -26 * u, 9 * u, 5 * u, 'rgba(255,255,255,.48)', -0.5);
+      // Globo 3D con brillo especular cacheado por color + avatar dentro
+      let bal = this._balloons.get(p.color);
+      if (!bal) {
+        bal = layer(76 * u, 76 * u, this.k, ctx => {
+          ctx.translate(38 * u, 38 * u);
+          ball3d(ctx, 0, 0, 33 * u, '#ffffff', c);
+          oval(ctx, -11 * u, -12 * u, 9 * u, 5 * u, 'rgba(255,255,255,.48)', -0.5);
+        });
+        this._balloons.set(p.color, bal);
+      }
+      x.drawImage(bal, -38 * u, -52 * u, 76 * u, 76 * u);
       drawAvatarCoin(x, 0, -12 * u, 17 * u, p, p.stun ? 'bad' : 'ok');
       // Caja de regalo con lazo dorado
       x.fillStyle = s.teams ? TEAM[p.team].main : '#e23a4a';
@@ -452,7 +469,9 @@ class BlowGiftView extends WinterPanel {
       outlined(x, `${lead ? '👑 ' : ''}${p.name} · ${p.points}`, px, py - (58 * big + 6 * (big - 1)) * u, (n <= 8 ? 25 : 22) * u, c, 1, 175 * u);
     });
 
-    this.fx = this.fx.filter(f => now - f.at < (f.kind === 'gust' ? 1400 : 900));
+    let bfw = 0;
+    for (let i = 0; i < this.fx.length; i++) if (now - this.fx[i].at < (this.fx[i].kind === 'gust' ? 1400 : 900)) this.fx[bfw++] = this.fx[i];
+    this.fx.length = bfw;
     for (const f of this.fx) {
       if (f.kind === 'gust') {
         const q = (now - f.at) / 1400;
@@ -792,23 +811,34 @@ class WaiterView extends WinterPanel {
     const rows = Math.ceil(ps.length / Math.max(1, cols));
     const top = 238 * u, availH = H - 280 * u, cw = Math.min(600 * u, (W - 80 * u) / Math.max(1, cols)), ch = availH / Math.max(1, rows);
     const pos = new Map();
+    this._trays ||= new Map(); this._cups ||= new Map();
+    if (this._trays.size > 16) this._trays.clear();
+    if (this._cups.size > 48) this._cups.clear();
     ps.forEach((p, idx) => {
       const col = idx % cols, row = idx / cols | 0;
       const cx = (W - cols * cw) / 2 + (col + 0.5) * cw, R = Math.min(cw * 0.42, (ch - 66 * u) / 2.4, 250 * u);
       const cy = top + row * ch + (ch - 2.4 * R - 56 * u) / 2 + R * 1.36;
       pos.set(p.id, { cx, cy, R });
 
-      // Sombra y bandeja plateada con borde metálico y brillo
-      oval(x, cx, cy + 12 * u, R * 1.04, R * 1.02, 'rgba(4,8,24,.5)');
-      ball3d(x, cx, cy, R * 1.05, '#f4f8ff', '#8b9bb8');
-      ball3d(x, cx, cy, R * 0.94, p.recover ? '#6e2838' : '#2e4b8d', p.recover ? '#3b1520' : '#13234c');
+      // Sombra y bandeja plateada con borde metálico cacheadas (evita 24+ gradientes radiales/frame)
+      const tk = `${Math.round(R * this.k)}|${p.recover ? 1 : 0}`, tPad = R * 1.15;
+      let trayImg = this._trays.get(tk);
+      if (!trayImg) {
+        trayImg = layer(tPad * 2, tPad * 2 + 16 * u, this.k, ctx => {
+          ctx.translate(tPad, tPad);
+          oval(ctx, 0, 12 * u, R * 1.04, R * 1.02, 'rgba(4,8,24,.5)');
+          ball3d(ctx, 0, 0, R * 1.05, '#f4f8ff', '#8b9bb8');
+          ball3d(ctx, 0, 0, R * 0.94, p.recover ? '#6e2838' : '#2e4b8d', p.recover ? '#3b1520' : '#13234c');
+          ctx.strokeStyle = 'rgba(255,255,255,.1)'; ctx.lineWidth = 2 * u;
+          ctx.beginPath(); ctx.moveTo(-R * 0.78, 0); ctx.lineTo(R * 0.78, 0); ctx.moveTo(0, -R * 0.78); ctx.lineTo(0, R * 0.78); ctx.stroke();
+        });
+        this._trays.set(tk, trayImg);
+      }
+      x.drawImage(trayImg, cx - tPad, cy - tPad, tPad * 2, tPad * 2 + 16 * u);
       if (p.tier >= 3) {
         x.strokeStyle = '#ffd166'; x.lineWidth = 5 * u;
         x.beginPath(); x.arc(cx, cy, R * 1.04, 0, TAU); x.stroke();
       }
-      // Cruz de referencia y zona central dorada
-      x.strokeStyle = 'rgba(255,255,255,.1)'; x.lineWidth = 2 * u;
-      x.beginPath(); x.moveTo(cx - R * 0.78, cy); x.lineTo(cx + R * 0.78, cy); x.moveTo(cx, cy - R * 0.78); x.lineTo(cx, cy + R * 0.78); x.stroke();
       const dist = Math.hypot(p.bx, p.by);
       const inCenter = !p.recover && dist < 0.42;
       if (inCenter) dot(x, cx, cy, R * 0.42, 'rgba(255,209,102,.22)');
@@ -832,14 +862,24 @@ class WaiterView extends WinterPanel {
         sc.bx = ease(sc.bx, p.bx, dt, 42);
         sc.by = ease(sc.by, p.by, dt, 42);
         const cupX = cx + sc.bx * R * 0.82, cupY = cy + sc.by * R * 0.82, cr = R * 0.28;
-        // Platillo blanco + taza navideña con chocolate caliente y espuma
-        dot(x, cupX + 3 * u, cupY + 5 * u, cr * 1.08, 'rgba(0,0,0,.38)');
-        ball3d(x, cupX, cupY, cr * 1.05, '#ffffff', '#cfd8e8');
-        x.strokeStyle = runnerColor(p.color); x.lineWidth = Math.max(2, cr * 0.16);
-        x.beginPath(); x.arc(cupX + cr * 0.78, cupY, cr * 0.32, -Math.PI * 0.45, Math.PI * 0.45); x.stroke();
-        ball3d(x, cupX, cupY, cr * 0.78, p.tier >= 3 ? '#ffe79e' : runnerColor(p.color), p.tier >= 3 ? '#c98a12' : '#1b2b55');
-        dot(x, cupX, cupY, cr * 0.56, '#5c2d16'); // chocolate caliente
-        dot(x, cupX - cr * 0.12, cupY - cr * 0.1, cr * 0.24, '#fff6e8'); // nube de nata
+        // Platillo blanco + taza navideña cacheados por (color, tier>=3, tamaño)
+        const ck = `${p.color}|${p.tier >= 3 ? 1 : 0}|${Math.round(cr * this.k)}`, cPad = cr * 1.45;
+        let cupImg = this._cups.get(ck);
+        if (!cupImg) {
+          const rc = runnerColor(p.color);
+          cupImg = layer(cPad * 2, cPad * 2, this.k, ctx => {
+            ctx.translate(cPad, cPad);
+            dot(ctx, 3 * u, 5 * u, cr * 1.08, 'rgba(0,0,0,.38)');
+            ball3d(ctx, 0, 0, cr * 1.05, '#ffffff', '#cfd8e8');
+            ctx.strokeStyle = rc; ctx.lineWidth = Math.max(2, cr * 0.16);
+            ctx.beginPath(); ctx.arc(cr * 0.78, 0, cr * 0.32, -Math.PI * 0.45, Math.PI * 0.45); ctx.stroke();
+            ball3d(ctx, 0, 0, cr * 0.78, p.tier >= 3 ? '#ffe79e' : rc, p.tier >= 3 ? '#c98a12' : '#1b2b55');
+            dot(ctx, 0, 0, cr * 0.56, '#5c2d16'); // chocolate caliente
+            dot(ctx, -cr * 0.12, -cr * 0.1, cr * 0.24, '#fff6e8'); // nube de nata
+          });
+          this._cups.set(ck, cupImg);
+        }
+        x.drawImage(cupImg, cupX - cPad, cupY - cPad, cPad * 2, cPad * 2);
         // Volutas suaves de vapor subiendo de la taza
         x.save();
         x.strokeStyle = 'rgba(255,250,240,.55)'; x.lineWidth = Math.max(1.8, cr * 0.09); x.lineCap = 'round';
@@ -857,7 +897,9 @@ class WaiterView extends WinterPanel {
     });
     this.lastPos = pos;
 
-    this.fx = this.fx.filter(f => now - f.at < 1100);
+    let wfw = 0;
+    for (let i = 0; i < this.fx.length; i++) if (now - this.fx[i].at < 1100) this.fx[wfw++] = this.fx[i];
+    this.fx.length = wfw;
     for (const f of this.fx) {
       const pt = pos.get(f.id); if (!pt) continue;
       const q = (now - f.at) / 1100;

@@ -10,11 +10,14 @@ const Wheel = {
   stopSensor: null, users: null, known: false, poseAt: 0, poseWant: '',
 
   on(fn) {
-    this.off(); this.users = fn; this.seen = 0; this.known = false; this.kind = ''; this.poseAt = 0; this.poseWant = '';
+    this.off(); this.users = fn; this.seen = 0; this.known = false; this.kind = ''; this.poseAt = 0; this.poseWant = ''; this._t = 0;
     this.stopSensor = Sensors.watchMotion(d => {
       if (d.motionOnly) return;
-      // Suavizado ligero para quitar vibración de la mano sin añadir retraso perceptible
-      const k = this.seen ? 0.52 : 1;
+      const nowT = performance.now();
+      const dt = this._t ? Math.min(0.1, Math.max(0.002, (nowT - this._t) / 1000)) : 0.016;
+      this._t = nowT;
+      // Suavizado independiente de Hz (~18 ms) y sin doble filtrado sobre 'mot' (que ya viene filtrado en sensors.js).
+      const k = this.seen ? (d.source === 'mot' ? 1 : 1 - Math.exp(-dt / 0.018)) : 1;
       this.gx += (d.gx - this.gx) * k;
       this.gy += (d.gy - this.gy) * k;
       this.gz += (d.gz - this.gz) * k;
@@ -169,7 +172,13 @@ PADS.karts = {
       if (!beat && t - s.t < gap) { this.last ||= setTimeout(() => { this.last = 0; if (this.box) this.push(); }, gap + 1 - (t - s.t)); return; }
     }
     const at = Clock.now(), w = kartWheel.trail; w.push({ t: at, a, b }); while (w.length > 2 && w[1].t < at - 2000) w.shift();
-    if (socket.connected) socket.emit('input', { type: 'w', a, b, t: Clock.synced ? Math.round(at * 10) / 10 : undefined }); this.sent = { a, b, t };
+    if (socket.connected) {
+      Clock.lastTx = t;
+      const payload = { type: 'w', a, b, t: Clock.synced ? Math.round(at * 10) / 10 : undefined };
+      // Giro continuo volátil (evita colas de 10+ paquetes en cortes WiFi); transiciones de freno fiables.
+      if (b !== s.b) socket.emit('input', payload); else socket.volatile.emit('input', payload);
+    }
+    this.sent = { a, b, t };
   },
 
   // ---------- Colocación: la pantalla se queda siempre derecha para quien conduce ----------
@@ -226,7 +235,7 @@ PADS.karts = {
   },
   race() {
     const giro = this.mode === 'giro';
-    this.ui.innerHTML = `<div class="k-race ${giro ? 'giro' : 'dedo'}"><button class="k-btn k-brake" id="kBrake"><b>FRENO</b></button><div class="k-mid"><div class="k-info"><b id="kPlace"></b><span id="kLap"></span></div><div class="k-bar"><i id="kBar"></i></div>${giro ? '<div class="soft" id="kDeg" style="font-size:13px;font-weight:800;margin:-4px 0 2px">Recto (0°)</div><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center"><button class="k-small" id="kZero">Centrar</button><button class="k-small" id="kSwap">👆 Dedo</button></div>' : `<div class="k-dial k-grab" id="kGrab">${wheelSvg()}</div>${Wheel.seen > 2 ? '<button class="k-small" id="kSwap">📱 Inclinación</button>' : ''}`}<div class="k-msg" id="kMsg"></div></div><button class="k-btn k-item" id="kItem"><i></i><b></b></button></div>`;
+    this.ui.innerHTML = `<div class="k-race ${giro ? 'giro' : 'dedo'}"><button class="k-btn k-brake" id="kBrake"><b>FRENO</b></button><div class="k-mid"><div class="k-info"><b id="kPlace"></b><span id="kLap"></span></div><div class="k-bar"><i id="kBar"></i></div>${giro ? '<div class="soft" id="kDeg" style="font-size:calc(13px*var(--tx,1));font-weight:800;margin:-4px 0 2px">Recto (0°)</div><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center"><button class="k-small" id="kZero">Centrar</button><button class="k-small" id="kSwap">👆 Dedo</button></div>' : `<div class="k-dial k-grab" id="kGrab">${wheelSvg()}</div>${Wheel.seen > 2 ? '<button class="k-small" id="kSwap">📱 Inclinación</button>' : ''}`}<div class="k-msg" id="kMsg"></div></div><button class="k-btn k-item" id="kItem"><i></i><b></b></button></div>`;
     this.bar = $('kBar'); this.dial = this.ui.querySelector('.k-grab svg'); this.degEl = $('kDeg'); this._lastDeg = 999; this._lastVal = 999;
     const press = (el, down, up) => { el.onpointerdown = e => { e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch {} el.classList.add('on'); down(); }; el.onpointerup = el.onpointercancel = el.onlostpointercapture = () => { el.classList.remove('on'); up?.(); }; };
     press($('kBrake'), () => { if (window.gamePaused) return; this.brake = true; buzz(12); this.push(); }, () => { if (this.brake) { this.brake = false; this.push(); } });
@@ -238,16 +247,16 @@ PADS.karts = {
   },
   // Volante táctil: se arrastra en círculo y vuelve solo al centro al soltarlo.
   grab(el) {
-    const at = e => {
-      const r = el.getBoundingClientRect();
-      if (!r.width || !r.height) return null;
+    let rect = null;
+    const at = (e, r) => {
+      if (!r || !r.width || !r.height) return null;
       const x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
       return { x, y, a: Math.atan2(y, x), r: Math.hypot(x, y) / r.width };
     };
-    el.onpointerdown = e => { e.preventDefault(); if (window.gamePaused || this.grip) return; const p = at(e); if (!p || !el.clientWidth) return; try { el.setPointerCapture(e.pointerId); } catch {} this.grip = { id: e.pointerId, a: p.a, x: p.x, mid: p.r < 0.16, w: el.clientWidth, v: (Number.isFinite(this.value) ? this.value : 0) * 75 }; };
+    el.onpointerdown = e => { e.preventDefault(); if (window.gamePaused || this.grip) return; rect = el.getBoundingClientRect(); const p = at(e, rect); if (!p || !rect.width) return; try { el.setPointerCapture(e.pointerId); } catch {} this.grip = { id: e.pointerId, a: p.a, x: p.x, mid: p.r < 0.16, w: rect.width, v: (Number.isFinite(this.value) ? this.value : 0) * 75 }; };
     el.onpointermove = e => {
       if (window.gamePaused) return;
-      const g = this.grip; if (!g || g.id !== e.pointerId) return; const p = at(e); if (!p) return;
+      const g = this.grip; if (!g || g.id !== e.pointerId) return; const p = at(e, rect); if (!p) return;
       if (g.mid && g.w > 0) g.v += (p.x - g.x) / g.w * 190; else if (p.r > 0.07) g.v += turn180((p.a - g.a) / (Math.PI / 180)); g.x = p.x; g.a = p.a; g.v = clamp(g.v, -95, 95);
       this.value = clamp(g.v / 75, -1, 1); this.push();
     };
@@ -263,7 +272,7 @@ PADS.karts = {
         const el = $('kMsg');
         if (el && !$('kBegin')) {
           clearTimeout(this.msgT);
-          el.innerHTML = 'Esperando a los demás…<br><button class="btn" id="kBegin" style="margin-top:8px;padding:10px 22px;font-size:18px;pointer-events:auto">Empezar ya</button>';
+          el.innerHTML = 'Esperando a los demás…<br><button class="btn" id="kBegin" style="margin-top:8px;padding:10px 22px;font-size:calc(18px*var(--tx,1));pointer-events:auto">Empezar ya</button>';
           el.className = 'k-msg on'; el.style.pointerEvents = 'auto';
           $('kBegin').onclick = () => { $('kBegin').disabled = true; act({ do: 'begin' }); };
         }

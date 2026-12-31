@@ -16,16 +16,30 @@ function tint(hex, k) {
   const n = parseInt(hex.slice(1), 16), to = k > 0 ? 255 : 0, q = Math.abs(k);
   return `rgb(${[n >> 16, (n >> 8) & 255, n & 255].map(v => Math.round(v + (to - v) * q)).join()})`;
 }
+const _dieCache = new Map();
 function drawDie(x, cx, cy, size, val, accent = '#ffd166', spin = 0) {
-  const r = size * 0.2;
+  const k = Stage.k || 1, key = `${val}|${Math.round(size * k)}|${accent}`;
+  let spr = _dieCache.get(key);
+  if (!spr) {
+    if (_dieCache.size > 72) _dieCache.clear();
+    const pad = Math.ceil(size * 0.15), dim = size + pad * 2, r = size * 0.2;
+    spr = {
+      dim,
+      c: layer(dim, dim, k, c => {
+        c.translate(dim / 2, dim / 2);
+        c.fillStyle = '#cfc4ad'; c.beginPath(); c.roundRect(-size / 2, -size / 2 + size * 0.07, size, size, r); c.fill();
+        const g = c.createLinearGradient(-size / 2, -size / 2, size / 2, size / 2); g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#eee4d0');
+        c.fillStyle = g; c.strokeStyle = accent; c.lineWidth = Math.max(2, size * 0.035);
+        c.beginPath(); c.roundRect(-size / 2, -size / 2, size, size, r); c.fill(); c.stroke();
+        const spread = size * 0.27, pr = size * 0.09;
+        for (const [px, py] of PIP_POS[val] || []) { dot(c, px * spread, py * spread, pr, '#1b2038'); dot(c, px * spread - pr * 0.25, py * spread + pr * 0.3, pr * 0.45, 'rgba(120,130,170,.45)'); }
+      }),
+    };
+    _dieCache.set(key, spr);
+  }
   x.save(); x.translate(cx, cy); oval(x, size * 0.04, size * 0.56, size * 0.56, size * 0.13, 'rgba(0,0,0,.35)');
-  x.rotate(spin);
-  x.fillStyle = '#cfc4ad'; x.beginPath(); x.roundRect(-size / 2, -size / 2 + size * 0.07, size, size, r); x.fill();
-  const g = x.createLinearGradient(-size / 2, -size / 2, size / 2, size / 2); g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#eee4d0');
-  x.fillStyle = g; x.strokeStyle = accent; x.lineWidth = Math.max(2, size * 0.035);
-  x.beginPath(); x.roundRect(-size / 2, -size / 2, size, size, r); x.fill(); x.stroke();
-  const spread = size * 0.27, pr = size * 0.09;
-  for (const [px, py] of PIP_POS[val] || []) { dot(x, px * spread, py * spread, pr, '#1b2038'); dot(x, px * spread - pr * 0.25, py * spread + pr * 0.3, pr * 0.45, 'rgba(120,130,170,.45)'); }
+  if (spin) x.rotate(spin);
+  x.drawImage(spr.c, -spr.dim / 2, -spr.dim / 2, spr.dim, spr.dim);
   x.restore();
 }
 // El dado rueda un momento antes de enseñar el número, con rebote elástico al aterrizar.
@@ -124,7 +138,7 @@ function playerCard(x, px, py, w, h, p, u, { active, value, tile = false }) {
   x.fillStyle = active ? 'rgba(62,84,150,.95)' : 'rgba(8,14,36,.84)'; x.strokeStyle = active ? '#ffd166' : 'rgba(255,255,255,.18)'; x.lineWidth = (active ? 5 : 1.8) * u;
   x.beginPath(); x.roundRect(px, py, w, h, Math.min(18 * u, h * 0.3)); x.fill(); x.stroke();
   const two = h >= 90 * u, r = Math.min(h * 0.27, 25 * u), cx = px + r * 1.35 + 10 * u, fs = two ? 29 * u : Math.min(29 * u, h * 0.46);
-  x.save(); x.translate(cx, py + h / 2); x.scale(r, r); dot(x, 0, 0, 1.35, runnerColor(p.color)); drawHead(x, p.look); x.restore();
+  putFace(x, p, cx, py + h / 2, r * 1.35, Stage.k || 1);
   const tx = cx + r * 1.35 + 10 * u, right = px + w - 14 * u, tw = tile ? fs * 0.78 : 0;
   const vMax = two ? right - tx - tw : Math.max(36 * u, Math.min(w * 0.45, right - tx - 52 * u - tw));
   const v = fitName(value, vMax, fs), vw = v.w + tw;
@@ -225,25 +239,42 @@ class DominoView {
     if (!board.length) {
       outlined(x, 'Coloca la primera ficha desde tu móvil', W / 2, H * 0.48, 40 * u, '#ffe7a8');
     } else {
-      // La cadena va de lado a lado y dobla en los bordes; los dobles, cruzados. Siempre lo más grande que quepa.
-      const L = W * 0.07, R = W * 0.93, top = H * 0.195, areaH = H * 0.6, gap = 6 * u;
-      let tw = 236 * u, spots, rows;
-      for (; ; tw *= 0.94) {
-        const th = tw * 0.52; let dir = 1, edge = L; spots = []; rows = 0;
-        for (const tile of board) {
-          const dbl = tile.a === tile.b, w = dbl ? th : tw;
-          if (dir > 0 ? edge + w > R : edge - w < L) { rows++; edge -= dir * gap; dir = -dir; }
-          spots.push({ dbl, row: rows, rev: dir < 0, cx: edge + dir * w / 2 }); edge += dir * (w + gap);
+      // Cacheamos el tablero de fichas asentadas: evita resolver el layout y dibujar ~700 primitivas cada 16 ms.
+      const freshAnim = this.fresh && (viewNow() - this.fresh.at) < 250 ? this.fresh.id : null;
+      const bKey = `${W}x${H}|${this.k}|${board.map(t => t.id).join(',')}|${freshAnim ?? ''}`;
+      if (this._domKey !== bKey) {
+        const L = W * 0.07, R = W * 0.93, top = H * 0.195, areaH = H * 0.6, gap = 6 * u;
+        let tw = 236 * u, spots, rows;
+        for (; ; tw *= 0.94) {
+          const th = tw * 0.52; let dir = 1, edge = L; spots = []; rows = 0;
+          for (const tile of board) {
+            const dbl = tile.a === tile.b, w = dbl ? th : tw;
+            if (dir > 0 ? edge + w > R : edge - w < L) { rows++; edge -= dir * gap; dir = -dir; }
+            spots.push({ dbl, row: rows, rev: dir < 0, cx: edge + dir * w / 2 }); edge += dir * (w + gap);
+          }
+          if ((rows + 1) * tw * 1.06 <= areaH || tw < 50 * u) break;
         }
-        if ((rows + 1) * tw * 1.06 <= areaH || tw < 50 * u) break;
+        const th = tw * 0.52, rowH = tw * 1.06, y0 = top + (areaH - rows * rowH) / 2;
+        const half = q => (q.dbl ? th : tw) / 2, shift = rows ? 0 : W / 2 - (spots[0].cx - half(spots[0]) + spots.at(-1).cx + half(spots.at(-1))) / 2;
+        this._domLayout = { tw, th, rowH, y0, shift, spots };
+        this._domKey = bKey;
+        this._domLayer = layer(W, H, this.k, c => {
+          board.forEach((tile, i) => {
+            if (tile.id === freshAnim) return;
+            const q = spots[i], isEnd = i === 0 || i === board.length - 1;
+            drawDominoTile(c, q.rev ? tile.b : tile.a, q.rev ? tile.a : tile.b, q.cx + shift, y0 + q.row * rowH, tw, th, q.dbl, isEnd);
+          });
+        });
       }
-      const th = tw * 0.52, rowH = tw * 1.06, y0 = top + (areaH - rows * rowH) / 2;
-      const half = q => (q.dbl ? th : tw) / 2, shift = rows ? 0 : W / 2 - (spots[0].cx - half(spots[0]) + spots.at(-1).cx + half(spots.at(-1))) / 2;
-      board.forEach((tile, i) => {
-        const q = spots[i], isEnd = i === 0 || i === board.length - 1;
-        const t = this.fresh?.id === tile.id ? clamp((viewNow() - this.fresh.at) / 240) : 1, z = 1 + (1 - t) * (1 - t) * 0.5;
-        drawDominoTile(x, q.rev ? tile.b : tile.a, q.rev ? tile.a : tile.b, q.cx + shift, y0 + q.row * rowH - (z - 1) * 60 * u, tw * z, th * z, q.dbl, isEnd);
-      });
+      x.drawImage(this._domLayer, 0, 0, W, H);
+      if (freshAnim !== null) {
+        const fi = board.findIndex(t => t.id === freshAnim);
+        if (fi >= 0) {
+          const tile = board[fi], { tw, th, rowH, y0, shift, spots } = this._domLayout, q = spots[fi], isEnd = fi === 0 || fi === board.length - 1;
+          const t = clamp((viewNow() - this.fresh.at) / 240), z = 1 + (1 - t) * (1 - t) * 0.5;
+          drawDominoTile(x, q.rev ? tile.b : tile.a, q.rev ? tile.a : tile.b, q.cx + shift, y0 + q.row * rowH - (z - 1) * 60 * u, tw * z, th * z, q.dbl, isEnd);
+        }
+      }
     }
 
     // Extremos abiertos y pozo
@@ -385,7 +416,7 @@ class OcaView {
         const py = lerp(y0, y1, f) + Math.sin(angle) * off - Math.sin(f * Math.PI) * tr * 0.7;
         const active = p.active || p.id === s.turn;
         drawChip(x, px, py, tr, runnerColor(p.color), this.k, active);
-        x.save(); x.translate(px, py); x.scale(tr * 0.65, tr * 0.65); drawHead(x, p.look); x.restore();
+        putFace(x, p, px, py, tr * 0.85, this.k);
       });
     }
 
@@ -588,7 +619,7 @@ class ParchisView {
       const names = p.names?.length ? p.names : [{ name: p.name }], py = y0 + i * (ph + gap), active = p.active || p.id === s.turn, col = PARCHIS_COLORS[p.seat], cx = rx + 50 * u;
       x.fillStyle = active ? 'rgba(54,74,136,.94)' : 'rgba(8,14,36,.84)'; x.strokeStyle = active ? col : 'rgba(255,255,255,.15)'; x.lineWidth = (active ? 6 : 2) * u;
       x.beginPath(); x.roundRect(rx, py, rw, ph, 22 * u); x.fill(); x.stroke();
-      dot(x, cx, py + ph / 2, 34 * u, col); x.save(); x.translate(cx, py + ph / 2); x.scale(24 * u, 24 * u); drawHead(x, p.look); x.restore();
+      dot(x, cx, py + ph / 2, 34 * u, col); putFace(x, p, cx, py + ph / 2, 30 * u, this.k);
       const tx = rx + 98 * u, w = rw - 112 * u, areaH = Math.max(28 * u, ph - 52 * u);
       const cols = names.length <= 1 ? 1 : names.length <= 6 ? 2 : 3, cw = w / cols;
       const maxRows = Math.max(1, Math.floor(areaH / (24 * u))), cap = maxRows * cols;
@@ -684,53 +715,54 @@ class HangmanView {
     const sub = s.round === 0 ? 'Preparados…' : cur ? `Turno de ${cur.name}` : `Ronda ${s.round}/${s.total}`;
     drawBannerBar(x, W, u, s.banner || 'El Ahorcado', sub, prog);
 
-    // Horca a la izquierda
-    this.drawGallows(x, W * 0.17, H * 0.46, u * 1.3, s.misses, s.roundState === 'reveal' && s.misses < s.maxMisses);
-    outlined(x, `Fallos: ${s.misses} / ${s.maxMisses}`, W * 0.17, H * 0.772, 38 * u, s.misses >= 5 ? '#ff8a8f' : '#cfe0ff');
-
-    // Categoría + palabra gigante a la derecha
-    const rx = W * 0.64;
-    if (s.category) {
-      x.fillStyle = '#ffd166';
-      x.beginPath(); x.roundRect(rx - 140 * u, 130 * u, 280 * u, 48 * u, 99 * u); x.fill();
-      x.fillStyle = '#2a1a00'; x.font = `900 ${24 * u}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.fillText(s.category, rx, 154 * u, 252 * u);
-    }
-
-    const chars = [...(s.masked || '')];
-    const maxW = W * 0.6;
-    const slotW = Math.min(124 * u, maxW / Math.max(1, chars.length) - 8 * u);
-    const totalW = chars.length * (slotW + 8 * u) - 8 * u;
-    let sx = rx - totalW / 2;
-    const wy = H * 0.32;
-    for (const ch of chars) {
-      if (ch !== ' ') {
-        x.fillStyle = 'rgba(255,255,255,.1)';
-        x.beginPath(); x.roundRect(sx, wy - slotW * 0.65, slotW, slotW * 1.25, 12 * u); x.fill();
-        x.strokeStyle = ch === '_' ? 'rgba(255,209,102,.65)' : '#57e38d'; x.lineWidth = 4 * u;
-        x.beginPath(); x.moveTo(sx + 6 * u, wy + slotW * 0.52); x.lineTo(sx + slotW - 6 * u, wy + slotW * 0.52); x.stroke();
-        if (ch !== '_') {
-          x.fillStyle = '#fff'; x.font = `900 ${slotW * 0.84}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
-          x.fillText(ch, sx + slotW / 2, wy - 4 * u);
+    // Horca, palabra y teclado cacheados en capa offscreen mientras no cambie el estado del turno.
+    const hKey = `${W}x${H}|${this.k}|${s.misses}|${s.maxMisses}|${s.roundState}|${s.category || ''}|${s.masked || ''}|${(s.guessed || []).join('')}|${(s.wrong || []).join('')}`;
+    if (this._hangKey !== hKey) {
+      this._hangKey = hKey;
+      this._hangLayer = layer(W, H, this.k, c => {
+        this.drawGallows(c, W * 0.17, H * 0.46, u * 1.3, s.misses, s.roundState === 'reveal' && s.misses < s.maxMisses);
+        outlined(c, `Fallos: ${s.misses} / ${s.maxMisses}`, W * 0.17, H * 0.772, 38 * u, s.misses >= 5 ? '#ff8a8f' : '#cfe0ff');
+        const rx = W * 0.64;
+        if (s.category) {
+          c.fillStyle = '#ffd166';
+          c.beginPath(); c.roundRect(rx - 140 * u, 130 * u, 280 * u, 48 * u, 99 * u); c.fill();
+          c.fillStyle = '#2a1a00'; c.font = `900 ${24 * u}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.fillText(s.category, rx, 154 * u, 252 * u);
         }
-      }
-      sx += slotW + 8 * u;
+        const chars = [...(s.masked || '')], maxW = W * 0.6;
+        const slotW = Math.min(124 * u, maxW / Math.max(1, chars.length) - 8 * u);
+        const totalW = chars.length * (slotW + 8 * u) - 8 * u;
+        let sx = rx - totalW / 2;
+        const wy = H * 0.32;
+        for (const ch of chars) {
+          if (ch !== ' ') {
+            c.fillStyle = 'rgba(255,255,255,.1)';
+            c.beginPath(); c.roundRect(sx, wy - slotW * 0.65, slotW, slotW * 1.25, 12 * u); c.fill();
+            c.strokeStyle = ch === '_' ? 'rgba(255,209,102,.65)' : '#57e38d'; c.lineWidth = 4 * u;
+            c.beginPath(); c.moveTo(sx + 6 * u, wy + slotW * 0.52); c.lineTo(sx + slotW - 6 * u, wy + slotW * 0.52); c.stroke();
+            if (ch !== '_') {
+              c.fillStyle = '#fff'; c.font = `900 ${slotW * 0.84}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+              c.fillText(ch, sx + slotW / 2, wy - 4 * u);
+            }
+          }
+          sx += slotW + 8 * u;
+        }
+        const guessed = new Set(s.guessed || []), wrong = new Set(s.wrong || []);
+        const cols = 9, kw = 92 * u, kh = 78 * u, kg = 12 * u;
+        const gridW = cols * (kw + kg) - kg, gx0 = rx - gridW / 2, gy0 = H * 0.5;
+        HANG_ALPHA.forEach((ch, idx) => {
+          const col = idx % cols, row = Math.floor(idx / cols);
+          const px = gx0 + col * (kw + kg), py = gy0 + row * (kh + kg);
+          const isWrong = wrong.has(ch), isHit = guessed.has(ch) && !isWrong;
+          c.fillStyle = isHit ? '#16804a' : isWrong ? 'rgba(180,38,54,.45)' : 'rgba(255,255,255,.12)';
+          c.beginPath(); c.roundRect(px, py, kw, kh, 12 * u); c.fill();
+          c.fillStyle = isWrong ? 'rgba(255,255,255,.4)' : '#fff';
+          c.font = `900 ${44 * u}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.fillText(ch, px + kw / 2, py + kh / 2 + 1 * u);
+        });
+      });
     }
-
-    // Teclado visual de letras usadas
-    const guessed = new Set(s.guessed || []), wrong = new Set(s.wrong || []);
-    const cols = 9, kw = 92 * u, kh = 78 * u, kg = 12 * u;
-    const gridW = cols * (kw + kg) - kg, gx0 = rx - gridW / 2, gy0 = H * 0.5;
-    HANG_ALPHA.forEach((ch, idx) => {
-      const col = idx % cols, row = Math.floor(idx / cols);
-      const px = gx0 + col * (kw + kg), py = gy0 + row * (kh + kg);
-      const isWrong = wrong.has(ch), isHit = guessed.has(ch) && !isWrong;
-      x.fillStyle = isHit ? '#16804a' : isWrong ? 'rgba(180,38,54,.45)' : 'rgba(255,255,255,.12)';
-      x.beginPath(); x.roundRect(px, py, kw, kh, 12 * u); x.fill();
-      x.fillStyle = isWrong ? 'rgba(255,255,255,.4)' : '#fff';
-      x.font = `900 ${44 * u}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.fillText(ch, px + kw / 2, py + kh / 2 + 1 * u);
-    });
+    x.drawImage(this._hangLayer, 0, 0, W, H);
 
     cardRow(x, W, H, u, [...s.people].sort((a, b) => b.points - a.points).slice(0, 16), p => ({ active: p.id === s.turn, value: String(p.points) }));
     this.confetti.frame(x, dt, H);

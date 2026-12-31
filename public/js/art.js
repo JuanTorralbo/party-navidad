@@ -214,12 +214,17 @@ function drawSky(x, W, H, { top, mid, low, aurora, seed = 1, moon = true }) {
   const r = seeded(seed);
   for (let i = 0; i < W * H / 5200; i++) { x.fillStyle = `rgba(255,255,255,${0.15 + r() * 0.7})`; const s = r() < 0.07 ? 2.2 : 1.1; x.beginPath(); x.arc(r() * W, r() * H * 0.7, s, 0, TAU); x.fill(); }
   x.save(); x.globalCompositeOperation = 'lighter';
-  for (let k = 0; k < 3; k++) { // aurora: cortinas verticales de luz
-    const baseY = H * (0.3 + k * 0.1), ph = r() * 9;
+  const strips = aurora.map(col => layer(1, 256, 1, c => {
+    const ag = c.createLinearGradient(0, 0, 0, 256);
+    ag.addColorStop(0, 'rgba(0,0,0,0)'); ag.addColorStop(0.8, col); ag.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = ag; c.fillRect(0, 0, 1, 256);
+  }));
+  for (let k = 0; k < 3; k++) { // aurora: cortinas verticales de luz (3 tiras cacheadas en vez de 1.150+ gradientes)
+    const baseY = H * (0.3 + k * 0.1), ph = r() * 9, strip = strips[k % strips.length];
     for (let i = 0; i < W; i += 5) {
       const y = baseY + Math.sin(i / W * 5 + ph) * H * 0.07 + Math.sin(i / W * 13 + ph) * H * 0.02, h = H * (0.2 + 0.07 * Math.sin(i / W * 21 + ph));
-      const ag = x.createLinearGradient(0, y - h, 0, y); ag.addColorStop(0, 'rgba(0,0,0,0)'); ag.addColorStop(0.8, aurora[k % aurora.length]); ag.addColorStop(1, 'rgba(0,0,0,0)');
-      x.globalAlpha = 0.3 * (0.5 + 0.5 * Math.sin(i / W * 8 + ph * 2)) * Math.sin(i / W * Math.PI); x.fillStyle = ag; x.fillRect(i, y - h, 5, h);
+      x.globalAlpha = 0.3 * (0.5 + 0.5 * Math.sin(i / W * 8 + ph * 2)) * Math.sin(i / W * Math.PI);
+      x.drawImage(strip, i, y - h, 5, h);
     }
   }
   x.restore();

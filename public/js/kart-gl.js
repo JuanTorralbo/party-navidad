@@ -129,10 +129,16 @@ const KGL = (() => {
     };
     // Lote de copias: `add` las apunta y `flush` las sube una sola vez por fotograma para todas las ventanas.
     class Batch {
-      constructor(mesh, max = 64) { this.data = new Float32Array(max * 12); this.max = max; this.n = 0; this.vao = g.createVertexArray(); g.bindVertexArray(this.vao); if (mesh) { geometry(mesh); this.len = mesh.i.length; } this.buf = instances(); g.bindVertexArray(null); }
+      constructor(mesh, max = 64) {
+        this.data = new Float32Array(max * 12); this.max = max; this.n = 0; this.vao = g.createVertexArray(); g.bindVertexArray(this.vao);
+        if (mesh) { geometry(mesh); this.len = mesh.i.length; }
+        this.buf = instances();
+        g.bufferData(g.ARRAY_BUFFER, this.data.byteLength, g.DYNAMIC_DRAW); // reserva VRAM una sola vez
+        g.bindVertexArray(null);
+      }
       reset() { this.n = 0; }
       add(x, y, z, s, a, b, c, d, r = 1, q = 1, t = 1, w = 0) { if (this.n >= this.max) return; const o = this.n++ * 12, v = this.data; v[o] = x; v[o + 1] = y; v[o + 2] = z; v[o + 3] = s; v[o + 4] = a; v[o + 5] = b; v[o + 6] = c; v[o + 7] = d; v[o + 8] = r; v[o + 9] = q; v[o + 10] = t; v[o + 11] = w; }
-      flush() { if (!this.n) return; g.bindBuffer(g.ARRAY_BUFFER, this.buf); g.bufferData(g.ARRAY_BUFFER, this.data.subarray(0, this.n * 12), g.DYNAMIC_DRAW); }
+      flush() { if (!this.n) return; g.bindBuffer(g.ARRAY_BUFFER, this.buf); g.bufferSubData(g.ARRAY_BUFFER, 0, this.data.subarray(0, this.n * 12)); }
       draw() { if (!this.n) return; g.bindVertexArray(this.vao); if (this.len) g.drawElementsInstanced(g.TRIANGLES, this.len, g.UNSIGNED_INT, 0, this.n); else g.drawArraysInstanced(g.TRIANGLE_STRIP, 0, 4, this.n); }
     }
     // Decorado fijo, en trozos: solo se pinta lo que cae delante de cada cámara.
@@ -159,12 +165,28 @@ const KGL = (() => {
     if (g.isContextLost()) return null;
     return { g, prog, Batch, World, empty };
   }
+  const _camVP = new Float32Array(16), _camEye = new Float32Array(3), _camF = new Float32Array(3), _camR = new Float32Array(3), _camU = new Float32Array(3);
+  const _camOut = { eye: _camEye, f: _camF, r: _camR, u: _camU, tx: 1, ty: 1, VP: _camVP };
   function camera(eye, target, fovY, aspect, roll = 0) {
-    const n = v => { const l = Math.hypot(...v) || 1; return v.map(q => q / l); }, X = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    const f = n([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]), r = n(X(f, [Math.sin(roll), Math.cos(roll), 0])), u = X(r, f), ty = Math.tan(fovY / 2), tx = ty * aspect, near = 0.25, far = 700, D = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const A = (far + near) / (near - far), B = 2 * far * near / (near - far), e = [-D(r, eye), -D(u, eye), D(f, eye)];
-    const VP = new Float32Array([r[0] / tx, u[0] / ty, -f[0] * A, f[0], r[1] / tx, u[1] / ty, -f[1] * A, f[1], r[2] / tx, u[2] / ty, -f[2] * A, f[2], e[0] / tx, e[1] / ty, e[2] * A + B, -e[2]]);
-    return { eye, f, r, u, tx, ty, VP };
+    let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+    const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+    const ux0 = Math.sin(roll), uy0 = Math.cos(roll);
+    let rx = fy * 0 - fz * uy0, ry = fz * ux0 - fx * 0, rz = fx * uy0 - fy * ux0;
+    const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+    const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+    const ty = Math.tan(fovY / 2), tx = ty * aspect, near = 0.25, far = 700;
+    const A = (far + near) / (near - far), B = 2 * far * near / (near - far);
+    const ex = -(rx * eye[0] + ry * eye[1] + rz * eye[2]), ey = -(ux * eye[0] + uy * eye[1] + uz * eye[2]), ez = fx * eye[0] + fy * eye[1] + fz * eye[2];
+    _camEye[0] = eye[0]; _camEye[1] = eye[1]; _camEye[2] = eye[2];
+    _camF[0] = fx; _camF[1] = fy; _camF[2] = fz;
+    _camR[0] = rx; _camR[1] = ry; _camR[2] = rz;
+    _camU[0] = ux; _camU[1] = uy; _camU[2] = uz;
+    _camVP[0] = rx / tx; _camVP[1] = ux / ty; _camVP[2] = -fx * A; _camVP[3] = fx;
+    _camVP[4] = ry / tx; _camVP[5] = uy / ty; _camVP[6] = -fy * A; _camVP[7] = fy;
+    _camVP[8] = rz / tx; _camVP[9] = uz / ty; _camVP[10] = -fz * A; _camVP[11] = fz;
+    _camVP[12] = ex / tx; _camVP[13] = ey / ty; _camVP[14] = ez * A + B; _camVP[15] = -ez;
+    _camOut.tx = tx; _camOut.ty = ty;
+    return _camOut;
   }
   return { Mesh, create, camera };
 })();

@@ -64,7 +64,10 @@ const Mini = {
   },
   // Al mando le queda menos alto: se le aplican las reglas que ya tiene para los móviles bajitos.
   squeeze(h) {
-    const real = innerHeight; let css = '';
+    const real = innerHeight, skey = `${h}|${real}`;
+    if (skey === this._squeezeKey) return;
+    this._squeezeKey = skey;
+    let css = '';
     if (h < real) for (const sheet of document.styleSheets) { try { for (const r of sheet.cssRules) { const m = r.media && /^\(max-height:\s*(\d+)px\)$/.exec(r.media.mediaText); if (m && +m[1] > 460 && h <= +m[1] && real > +m[1]) for (const q of r.cssRules) css += q.cssText; } } catch {} }
     if (h < 470 && h < real) css += '#howto{font-size:13px;margin:0}#howto li{margin:3px 0}#icon{display:none!important}#tapTxt{font-size:36px}.btns button{padding:4px 14px;font-size:18px}.p-quiz{gap:6px}.p-quiz h2{font-size:18px}.p-quiz h2 b{display:inline;font-size:1.3em}';
     if ($('miniCss').textContent !== css) $('miniCss').textContent = css;

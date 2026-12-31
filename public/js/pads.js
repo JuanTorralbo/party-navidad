@@ -2,7 +2,8 @@
 //  · botón gigante (tap/hold): usan #tap, con texto, dibujo y aviso.
 //  · panel propio (panel: true): montan su HTML en #custom cuando empieza la partida.
 // Todo lo que depende del instante lleva `t`: la hora del servidor a la que se tocó.
-const send = data => socket.emit('input', data);
+const send = data => { Clock.lastTx = performance.now(); socket.emit('input', data); };
+const sendFast = data => { Clock.lastTx = performance.now(); socket.volatile.emit('input', data); };
 
 const PADS = {
   'apaga-la-llama': {
@@ -96,44 +97,233 @@ const PADS = {
     event(e) {
       if (e.type === 'question') { this.now = e; if (this.box && live) this.ask(e); }
       if (e.type === 'half' && this.box && this.mine === null) this.cut?.(e.hide);
+      if (e.type === 'bet' && this.box && this.mine === null) this.markBet?.();
       if (e.type === 'reveal' && this.box) this.reveal(e);
     },
     ask(q) {
-      this.mine = null; this.hide = q.hide || [];
+      this.mine = null; this.hide = q.hide || []; this.betOn = !!q.bet;
       this.box.innerHTML = `<p class="n">Pregunta ${q.round + 1} de ${q.total}</p><h2>${q.big ? `<b>${esc(q.big)}</b> ` : ''}${esc(q.text)}</h2><div class="time"><i></i></div><div class="btns n${q.options.length}">${q.options.map((o, i) => { const s = optionStyle(i, q.options.length); return `<button disabled style="--c:${s.color}" data-i="${i}">${s.icon}<span>${esc(o)}</span></button>`; }).join('')}</div>`;
       const buttons = [...this.box.querySelectorAll('.btns button')], bar = this.box.querySelector('i');
-      let half = null;
-      this.cut = hide => { this.hide = hide; hide.forEach(i => { buttons[i].disabled = true; buttons[i].classList.add('cut'); }); half?.remove(); half = null; };
-      if (q.half && q.options.length > 2) {
-        this.box.insertAdjacentHTML('beforeend', '<button class="half" disabled>✂️ Comodín 50:50 <small>solo uno por partida</small></button>');
+      let half = null, betBtn = null;
+      const showHalf = q.half && q.options.length > 2;
+      const showBet = q.dbl || q.bet;
+      if (showHalf || showBet) {
+        this.box.insertAdjacentHTML('beforeend', `<div class="q-tools">${showHalf ? '<button type="button" class="half" disabled>✂️ 50:50</button>' : ''}${showBet ? `<button type="button" class="bet-btn${q.bet ? ' on' : ''}" disabled>${q.bet ? '⚡ ×2 ACTIVADO' : '🎲 ×2 Doble'}</button>` : ''}</div>`);
         half = this.box.querySelector('.half');
+        betBtn = this.box.querySelector('.bet-btn');
+      }
+      this.cut = hide => { this.hide = hide; hide.forEach(i => { buttons[i].disabled = true; buttons[i].classList.add('cut'); }); half?.remove(); half = null; };
+      this.markBet = () => {
+        this.betOn = true;
+        if (betBtn) { betBtn.disabled = true; betBtn.classList.add('on'); betBtn.textContent = '⚡ ×2 ACTIVADO'; }
+        Haptics.turn();
+      };
+      if (half) {
         onPress(half, () => {
           if (half.disabled || this.mine !== null) return;
           half.disabled = true; buzz(15); send({ type: 'half', t: Clock.now() });
           padAfter(600, () => { if (half && this.mine === null && !this.hide.length && Clock.now() < q.closeAt) half.disabled = false; });
         });
       }
+      if (betBtn && !q.bet) {
+        onPress(betBtn, () => {
+          if (betBtn.disabled || this.mine !== null || this.betOn) return;
+          betBtn.disabled = true; buzz(20); send({ type: 'bet', t: Clock.now() });
+          padAfter(600, () => { if (betBtn && this.mine === null && !this.betOn && Clock.now() < q.closeAt) betBtn.disabled = false; });
+        });
+      }
       if (this.hide.length) this.cut(this.hide);
       const open = () => {
-        buttons.forEach((b, i) => { b.disabled = this.hide.includes(i); }); if (half) half.disabled = false;
+        buttons.forEach((b, i) => { b.disabled = this.hide.includes(i); });
+        if (half) half.disabled = false;
+        if (betBtn && !this.betOn) betBtn.disabled = false;
         const total = Math.max(1, q.closeAt - q.openAt), left = q.closeAt - Clock.now();
         const a = bar.animate([{ transform: `scaleX(${clamp(left / total)})` }, { transform: 'scaleX(0)' }], { duration: Math.max(1, left), fill: 'forwards' });
         if (window.gamePaused) { a._p = true; a.pause(); }
-        padAt(q.closeAt, () => { if (this.mine === null) { buttons.forEach(b => { b.disabled = true; }); if (half) half.disabled = true; } });
+        padAt(q.closeAt, () => { if (this.mine === null) { buttons.forEach(b => { b.disabled = true; }); if (half) half.disabled = true; if (betBtn) betBtn.disabled = true; } });
       };
       buttons.forEach((b, i) => onPress(b, () => {
         if (this.mine !== null || b.disabled) return;
         this.mine = i; send({ type: 'answer', i, t: Clock.now() }); buzz(12);
-        buttons.forEach(o => { o.disabled = o !== b; }); b.classList.add('sel'); half?.remove(); half = null;
-        this.box.querySelector('.n').textContent = 'Respuesta enviada';
+        buttons.forEach(o => { o.disabled = o !== b; }); b.classList.add('sel');
+        half?.remove(); half = null;
+        if (betBtn && !this.betOn) { betBtn.remove(); betBtn = null; }
+        this.box.querySelector('.n').textContent = this.betOn ? '⚡ Respuesta enviada (×2 Doble)' : 'Respuesta enviada';
       }));
       if (q.openAt > Clock.now()) padAt(q.openAt, open); else open();
     },
     reveal(e) {
       this.now = null;
       const ok = e.mine === e.correct;
-      this.box.innerHTML = `<div class="msg ${ok ? 'good' : 'bad'}"><h1>${ok ? '¡Correcto!' : e.mine === null ? 'Sin respuesta' : 'Fallaste'}</h1>${ok ? `<p class="plus">+${e.gained}</p>` : ''}${e.streak > 1 ? `<p>Racha de ${e.streak} aciertos</p>` : ''}<p>${e.points} puntos</p><p>Vas en el puesto ${e.rank} de ${e.of}</p></div>`;
-      buzz(ok ? [20, 30, 20] : 120);
+      const title = ok ? (e.bet ? '⚡ ¡DOBLE ACERTADO!' : '¡Correcto!') : e.bet ? '💥 ¡Te la jugaste!' : e.mine === null ? 'Sin respuesta' : 'Fallaste';
+      const ptsLine = ok ? `<p class="plus">+${e.gained}</p>` : e.gained < 0 ? `<p class="plus neg">${e.gained}</p>` : '';
+      const fastLine = e.fastest ? '<p class="q-fast-m">⚡ ¡Fuiste el más rápido!</p>' : '';
+      this.box.innerHTML = `<div class="msg ${ok ? 'good' : 'bad'}"><h1>${title}</h1>${ptsLine}${fastLine}${e.streak > 1 ? `<p>🔥 Racha de ${e.streak} aciertos</p>` : ''}<p>${e.points} puntos</p><p>Vas en el puesto ${e.rank} de ${e.of}</p></div>`;
+      if (ok && (e.bet || e.streak >= 3)) Haptics.win();
+      else buzz(ok ? [20, 30, 20] : 120);
+    },
+  },
+
+  'adivina-la-cancion': {
+    panel: true,
+    start(d) { this.now = d.current; this.round = d.round ?? -1; },
+    mount(box) {
+      box.className = 'p-quiz p-song';
+      this.box = box;
+      this.now ? this.ask(this.now) : this.wait('Escucha la tele', this.round >= 0 ? 'Llega la siguiente canción…' : '¡Prepara el oído! Primero suena el karaoke');
+    },
+    wait(a, b) { this.box.innerHTML = `<div class="msg"><h1>${a}</h1><p>${b}</p></div>`; },
+    event(e) {
+      if (e.type === 'song') { this.now = e; if (this.box && live) this.ask(e); }
+      if (e.type === 'vocal' && this.box && this.now && this.now.round === e.round) this.toVocal(e);
+      if (e.type === 'half' && this.box && this.mine === null) this.cut?.(e.hide);
+      if (e.type === 'bet' && this.box && this.mine === null) this.markBet?.();
+      if (e.type === 'wantVocal' && this.box && this.mine === null) this.markSkip?.();
+      if (e.type === 'reveal' && this.box) this.reveal(e);
+    },
+    animBar(from, to) {
+      const bar = this.box?.querySelector('.time i');
+      if (!bar) return;
+      bar.getAnimations().forEach(a => a.cancel());
+      const total = Math.max(1, to - from), left = to - Clock.now();
+      const a = bar.animate([{ transform: `scaleX(${clamp(left / total)})` }, { transform: 'scaleX(0)' }], { duration: Math.max(1, left), fill: 'forwards' });
+      if (window.gamePaused) { a._p = true; a.pause(); }
+    },
+    ask(q) {
+      this.mine = q.mine ?? null;
+      this.myStage = q.myStage || null;
+      this.hide = q.hide || [];
+      this.betOn = !!q.bet;
+      this.stage = q.stage || 'karaoke';
+      this.wantVocalOn = !!q.wantVocal;
+      this.round = q.round;
+      const isK = this.stage === 'karaoke';
+      this.box.className = `p-quiz p-song st-${this.stage}`;
+      this.box.innerHTML = `<div class="s-mhead"><span class="n">Canción ${q.round + 1}/${q.total}${q.double ? ' ⭐×2' : ''}</span><span class="s-mpill ${this.stage}">${isK ? '🎹 SOLO KARAOKE' : '🎤 CON LETRA'}</span></div><p class="s-mhint">${this.mine !== null ? (this.myStage === 'karaoke' ? '🎹 ¡Enviada en karaoke! Esperando resultado…' : '🎤 Respuesta enviada') : isK ? '⚡ Acertar ahora da hasta 1.400 pts · Si dudas, espera a la voz' : `🎵 ¡Entra la voz!${q.year ? ` · Año ${q.year}` : ''}`}</p><div class="time"><i></i></div><div class="btns n4 s-btns">${q.options.map((o, i) => { const s = optionStyle(i, q.options.length); return `<button disabled style="--c:${s.color}" data-i="${i}">${s.icon}<span class="s-bt"><b>${esc(o.title)}</b><small>${esc(o.artist)}</small></span></button>`; }).join('')}</div>`;
+      const buttons = [...this.box.querySelectorAll('.btns button')];
+      this.buttons = buttons;
+
+      let half = null, betBtn = null, skipBtn = null;
+      const showHalf = this.mine === null && q.half && q.options.length > 2;
+      const showBet = this.mine === null && (q.dbl || q.bet);
+      const showSkip = this.mine === null && isK;
+      if (showHalf || showBet || showSkip) {
+        this.box.insertAdjacentHTML('beforeend', `<div class="q-tools">${showSkip ? `<button type="button" class="skip-btn${q.wantVocal ? ' on' : ''}" disabled>${q.wantVocal ? '⏭ Esperando letra…' : '🎤 Pedir letra'}</button>` : ''}${showHalf ? '<button type="button" class="half" disabled>✂️ 50:50</button>' : ''}${showBet ? `<button type="button" class="bet-btn${q.bet ? ' on' : ''}" disabled>${q.bet ? '⚡ ×2' : '🎲 ×2'}</button>` : ''}</div>`);
+        skipBtn = this.box.querySelector('.skip-btn');
+        half = this.box.querySelector('.half');
+        betBtn = this.box.querySelector('.bet-btn');
+      }
+      this.skipBtn = skipBtn;
+      this.halfBtn = half;
+      this.betBtn = betBtn;
+
+      this.cut = hide => {
+        this.hide = hide;
+        hide.forEach(i => { if (buttons[i]) { buttons[i].disabled = true; buttons[i].classList.add('cut'); } });
+        half?.remove(); half = null; this.halfBtn = null;
+      };
+      this.markBet = () => {
+        this.betOn = true;
+        if (betBtn) { betBtn.disabled = true; betBtn.classList.add('on'); betBtn.textContent = '⚡ ×2'; }
+        Haptics.turn();
+      };
+      this.markSkip = () => {
+        this.wantVocalOn = true;
+        if (skipBtn) { skipBtn.disabled = true; skipBtn.classList.add('on'); skipBtn.textContent = '⏭ Esperando letra…'; }
+      };
+
+      if (half) {
+        onPress(half, () => {
+          if (half.disabled || this.mine !== null) return;
+          half.disabled = true; buzz(15); send({ type: 'half', t: Clock.now() });
+          padAfter(600, () => { if (half && this.mine === null && !this.hide.length && Clock.now() < this.now.closeAt) half.disabled = false; });
+        });
+      }
+      if (betBtn && !q.bet) {
+        onPress(betBtn, () => {
+          if (betBtn.disabled || this.mine !== null || this.betOn) return;
+          betBtn.disabled = true; buzz(20); send({ type: 'bet', t: Clock.now() });
+          padAfter(600, () => { if (betBtn && this.mine === null && !this.betOn && Clock.now() < this.now.closeAt) betBtn.disabled = false; });
+        });
+      }
+      if (skipBtn && !q.wantVocal) {
+        onPress(skipBtn, () => {
+          if (skipBtn.disabled || this.mine !== null || this.wantVocalOn || this.stage !== 'karaoke') return;
+          skipBtn.disabled = true; buzz(12); send({ type: 'wantVocal', t: Clock.now() });
+          padAfter(600, () => { if (skipBtn && this.mine === null && !this.wantVocalOn && this.stage === 'karaoke') skipBtn.disabled = false; });
+        });
+      }
+      if (this.hide.length) this.cut(this.hide);
+
+      const open = () => {
+        if (this.mine === null) {
+          buttons.forEach((b, i) => { b.disabled = this.hide.includes(i); });
+          if (half) half.disabled = false;
+          if (betBtn && !this.betOn) betBtn.disabled = false;
+          if (skipBtn && !this.wantVocalOn && this.stage === 'karaoke') skipBtn.disabled = false;
+        } else if (buttons[this.mine]) {
+          buttons[this.mine].classList.add('sel');
+        }
+        this.animBar(this.stage === 'karaoke' ? q.openAt : q.vocalAt, this.stage === 'karaoke' ? q.vocalAt : q.closeAt);
+      };
+
+      buttons.forEach((b, i) => onPress(b, () => {
+        if (this.mine !== null || b.disabled) return;
+        this.mine = i;
+        this.myStage = this.stage;
+        send({ type: 'answer', i, t: Clock.now() });
+        buzz(this.stage === 'karaoke' ? [15, 20, 25] : 12);
+        buttons.forEach(o => { o.disabled = o !== b; });
+        b.classList.add('sel');
+        half?.remove(); half = null; this.halfBtn = null;
+        skipBtn?.remove(); skipBtn = null; this.skipBtn = null;
+        if (betBtn && !this.betOn) { betBtn.remove(); betBtn = null; this.betBtn = null; }
+        const hint = this.box.querySelector('.s-mhint');
+        if (hint) {
+          const stTxt = this.myStage === 'karaoke' ? '🎹 ¡Enviada en karaoke!' : '🎤 Respuesta enviada';
+          hint.textContent = this.betOn ? `${stTxt} (⚡×2 Doble)` : stTxt;
+        }
+      }));
+
+      if (q.openAt > Clock.now()) padAt(q.openAt, open); else open();
+    },
+    toVocal(e) {
+      this.stage = 'vocal';
+      this.now.stage = 'vocal';
+      this.now.vocalAt = e.vocalAt;
+      this.now.closeAt = e.closeAt;
+      this.now.year = e.year;
+      this.box.className = 'p-quiz p-song st-vocal';
+      const pill = this.box.querySelector('.s-mpill');
+      if (pill) { pill.className = 's-mpill vocal'; pill.textContent = '🎤 CON LETRA'; }
+      const hint = this.box.querySelector('.s-mhint');
+      if (hint && this.mine === null) hint.textContent = `🎵 ¡Entra la voz!${e.year ? ` · Año ${e.year}` : ''}`;
+      if (this.skipBtn) { this.skipBtn.remove(); this.skipBtn = null; }
+      this.animBar(e.vocalAt, e.closeAt);
+      if (this.mine === null) {
+        buzz([18, 30, 18]);
+        pulse('#ffd166', 240);
+        padAt(e.closeAt, () => {
+          if (this.mine === null && this.stage === 'vocal') {
+            this.buttons?.forEach(b => { b.disabled = true; });
+            if (this.halfBtn) this.halfBtn.disabled = true;
+            if (this.betBtn) this.betBtn.disabled = true;
+          }
+        });
+      }
+    },
+    reveal(e) {
+      this.now = null;
+      const ok = e.mine === e.correct;
+      const inK = ok && e.myStage === 'karaoke';
+      const title = ok
+        ? (e.bet ? '⚡ ¡DOBLE ACERTADO!' : inK ? '🎹 ¡CLAVADA EN KARAOKE!' : '🎤 ¡Correcto!')
+        : e.bet ? '💥 ¡Te la jugaste!' : e.mine === null ? 'Sin respuesta' : 'Fallaste';
+      const ptsLine = ok ? `<p class="plus">+${e.gained}</p>` : e.gained < 0 ? `<p class="plus neg">${e.gained}</p>` : '';
+      const fastLine = e.fastest ? '<p class="q-fast-m">⚡ ¡Fuiste el más rápido!</p>' : '';
+      this.box.innerHTML = `<div class="msg ${ok ? 'good' : 'bad'}"><h1>${title}</h1><p class="s-rev-song">🎵 «${esc(e.title)}» — ${esc(e.artist)}</p>${ptsLine}${fastLine}${e.streak > 1 ? `<p>🔥 Racha de ${e.streak} aciertos</p>` : ''}<p>${e.points} puntos · Puesto ${e.rank} de ${e.of}</p></div>`;
+      if (ok && (inK || e.bet || e.streak >= 3)) Haptics.win();
+      else buzz(ok ? [20, 30, 20] : 120);
     },
   },
 
@@ -154,10 +344,21 @@ const PADS = {
       fit(); addEventListener('resize', fit);
       this.ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null;
       this.ro?.observe(box);
-      let sent = 0;
+      let sent = 0, lastAimAt = 0, lastA = 99, lastP = -1;
       const aim = () => { const p = this.pull, span = Math.min(this.W || 0, this.H || 0); if (!p || span <= 0) return null; const dx = p.x - p.x0, dy = p.y - p.y0, len = Math.hypot(dx, dy); return { a: Math.atan2(dy, -dx), p: clamp(len / (span * 0.36)), len }; };
       this.aim = aim;
-      const push = () => { this.raf = 0; const q = aim(); if (q && q.p >= 0.08) { sent = 1; send({ type: 'aim', a: q.a, p: q.p }); } else if (sent) { sent = 0; send({ type: 'duck' }); } this.draw(); };
+      const push = () => {
+        this.raf = 0;
+        const q = aim();
+        if (q && q.p >= 0.08) {
+          const nowT = performance.now(), a = Math.round(q.a * 100) / 100, p = Math.round(q.p * 100) / 100;
+          if (!sent || (nowT - lastAimAt >= 33 && (Math.abs(a - lastA) >= 0.02 || Math.abs(p - lastP) >= 0.015 || nowT - lastAimAt >= 250))) {
+            sent = 1; lastAimAt = nowT; lastA = a; lastP = p;
+            sendFast({ type: 'aim', a, p });
+          }
+        } else if (sent) { sent = 0; lastA = 99; lastP = -1; send({ type: 'duck' }); }
+        this.draw();
+      };
       const later = () => { if (!this.raf) this.raf = requestAnimationFrame(push); };
       const abort = () => { if (!this.pull) return; this.pull = null; sent = 0; cancelAnimationFrame(this.raf); this.raf = 0; send({ type: 'duck' }); this.draw(); };
       this._onBlur = abort; this._onVis = () => { if (document.hidden) abort(); };
@@ -288,11 +489,11 @@ const PADS = {
       fit(); addEventListener('resize', fit);
       this.ro?.disconnect(); this.ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null;
       this.ro?.observe(this.box.querySelector('.paper'));
-      // Se pinta al instante en el móvil; a la tele van los puntos nuevos de cada fotograma.
-      let id = null, rect = null, fresh = [], more = false, clearSure = false, clearTimer = 0;
-      const flushInk = () => { cancelAnimationFrame(this.raf); this.raf = 0; if (!fresh.length) return; for (let i = 0; i < fresh.length; i += 400) { send({ type: 'draw', c: color, w: width, more, pts: fresh.slice(i, i + 400) }); more = true; } fresh = []; };
+      // Se pinta al instante en el móvil; a la tele van los puntos agrupados a ~30 Hz (y al levantar el dedo al instante).
+      let id = null, rect = null, fresh = [], more = false, clearSure = false, clearTimer = 0, inkTimer = 0;
+      const flushInk = () => { clearTimeout(inkTimer); inkTimer = 0; cancelAnimationFrame(this.raf); this.raf = 0; if (!fresh.length) return; for (let i = 0; i < fresh.length; i += 400) { send({ type: 'draw', c: color, w: width, more, pts: fresh.slice(i, i + 400) }); more = true; } fresh = []; };
       const endStroke = () => { if (id !== null) { flushInk(); id = null; fresh = []; more = false; } };
-      this.cancelStroke = () => { cancelAnimationFrame(this.raf); this.raf = 0; id = null; fresh = []; more = false; };
+      this.cancelStroke = () => { clearTimeout(inkTimer); inkTimer = 0; cancelAnimationFrame(this.raf); this.raf = 0; id = null; fresh = []; more = false; };
       if (this._onBlur) removeEventListener('blur', this._onBlur);
       if (this._onVis) document.removeEventListener('visibilitychange', this._onVis);
       this._onBlur = () => endStroke(); this._onVis = () => { if (document.hidden) endStroke(); };
@@ -318,7 +519,7 @@ const PADS = {
         const px = Math.round(clamp((e.clientX - rect.left) / rect.width * 1000, 0, 1000)), py = Math.round(clamp((e.clientY - rect.top) / rect.height * 1000, 0, 1000)), n = cur.length;
         if (n > 2 && Math.hypot(cur[n - 2] - px, cur[n - 1] - py) < 3) return;
         inkLine(x, color, width, [px, py], n > 2 ? cur.slice(-2) : null); cur.push(px, py); fresh.push(px, py);
-        if (!this.raf) this.raf = requestAnimationFrame(flushInk);
+        if (!inkTimer) inkTimer = setTimeout(flushInk, 33);
       };
       c.onpointerdown = e => { if (window.gamePaused || id !== null || swapping) return; id = e.pointerId; $('dSwap')?.remove(); try { c.setPointerCapture(id); } catch {} rect = c.getBoundingClientRect(); list.push([color, width]); more = false; add(e); };
       c.onpointermove = e => { if (window.gamePaused || e.pointerId !== id) return; const all = e.getCoalescedEvents?.(); (all?.length ? all : [e]).forEach(add); };

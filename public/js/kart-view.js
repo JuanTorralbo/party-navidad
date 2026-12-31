@@ -1,6 +1,10 @@
 // Tele de «Karts de Navidad»: pantalla partida en 3D, una ventana detrás del kart de cada persona.
 // Sin WebGL2 (teles o navegadores antiguos) se juega igual viendo el circuito desde arriba.
 const KART_ITEM = { turbo: '🚀', nieve: '❄️', carbon: '🪨', estrella: '⭐' };
+const KART_WHEELS = [[0.82, 0.86, 1], [-0.82, 0.86, 1], [0.86, -0.82, 0], [-0.86, -0.82, 0]];
+const KART_GIFTS = [[0.95, 0.25, 0.3], [0.3, 0.75, 0.42], [0.98, 0.72, 0.2], [0.3, 0.55, 0.95], [0.75, 0.4, 0.9]];
+const KART_SNOW_C = [0.93, 0.96, 1], KART_FLAME_A = [1, 0.55, 0.12], KART_FLAME_B = [1, 0.85, 0.35], KART_STAR_C = [1, 0.9, 0.45], KART_BALL_C = [0.95, 0.97, 1];
+const _kR = new Float32Array(3), _kU = new Float32Array(3);
 const kartGrid = n => (n <= 1 ? [1, 1] : n === 2 ? [2, 1] : n <= 4 ? [2, 2] : n <= 6 ? [3, 2] : n <= 9 ? [3, 3] : [4, 3]);
 const kartTime = ms => `${ms / 60000 | 0}:${String((ms / 1000 % 60).toFixed(1)).padStart(4, '0')}`;
 const WHEEL_SVG = '<svg viewBox="-50 -50 100 100"><circle r="40" fill="none" stroke="#1b2038" stroke-width="15"/><circle r="40" fill="none" stroke="var(--c,#ffd166)" stroke-width="10"/><path d="M-36 0H36M0 0V36" stroke="#1b2038" stroke-width="13"/><path d="M-36 0H36M0 0V36" stroke="var(--c,#ffd166)" stroke-width="8"/><circle r="12" fill="#1b2038"/><circle cy="-40" r="5" fill="#fff"/></svg>';
@@ -26,7 +30,10 @@ const KartEngine = {
     if (!this.worlds.has(T.id)) {
       const w = buildKartWorld(T), world = new this.gl.World(w.chunks), lamps = new this.gl.Batch(null, w.lamps.length);
       for (const [x, y, z, s, r, g, b] of w.lamps) { const q = 0.35 + 0.65 * w.look.night; lamps.add(x, y, z, Math.abs(s), s < 0 ? 1 : 0, 0, 1, 0, r * q, g * q, b * q); }
-      lamps.flush(); this.worlds.set(T.id, { world, lamps, look: w.look });
+      lamps.flush();
+      const sl = Math.hypot(...w.look.sun) || 1;
+      w.look.sunUnit = new Float32Array([w.look.sun[0] / sl, w.look.sun[1] / sl, w.look.sun[2] / sl]);
+      this.worlds.set(T.id, { world, lamps, look: w.look });
     }
     return this.worlds.get(T.id);
   },
@@ -39,7 +46,12 @@ class KartView {
     this.snap = s.snap; this.next = null; this.ctl = {}; this.sim = null; this.sim = s.snap.k.map((k, n) => this.model(k, n)); this.simT = s.snap.t; this.wheels = s.people.map(() => 0);
     this.own = MINI_ME ? s.people.findIndex(p => p.id === MINI_ME) : -1; this.wheel = null; try { if (MINI && this.own >= 0) this.wheel = parent.kartWheel || null; } catch {} if (!this.wheel) this.own = -1;
     this.r = s.snap.k.map(k => this.fresh(k));
-    if (this.E) { this.W3 = this.E.world(this.T); this.E.canvas.style.display = 'block'; $('stage').style.display = 'none'; this.tagTexture(); }
+    this.coalY = new Map(); this.ballHint = new Map(); this._mctx = null; this._nextMapAt = 0; this._wheelEls = null;
+    if (this.E) {
+      this.W3 = this.E.world(this.T); this.E.canvas.style.display = 'block';
+      const st = $('stage'); st.style.display = 'none'; st.width = st.height = 1; // libera ~15 MB de VRAM del canvas 2D oculto
+      this.tagTexture();
+    }
     this.layout(); if (this.W) this.resize(this.W, this.H, this.k);
   }
   close() { if (this.E?.canvas) this.E.canvas.style.display = 'none'; $('stage').style.display = ''; $('panel').style.cssText = ''; }
@@ -66,6 +78,7 @@ class KartView {
     const s = this.s, box = $('panel'), text = { giro: 'Listo', dedo: 'Listo (con el dedo)', bot: 'Bot', '': 'Preparando…' }, ok = s.people.filter(p => p.ready && !p.bot && !p.gone).length, all = s.people.filter(p => !p.bot && !p.gone).length;
     const key = s.people.map(p => p.id + p.ready + p.gone).join(); if (key === this.setupKey) return; this.setupKey = key;
     box.innerHTML = `<div class="card kart-setup"><h1>Coged el volante</h1><p>${esc(this.T.name)} · ${s.laps} ${s.laps === 1 ? 'vuelta' : 'vueltas'}</p><ol><li>Seguid los pasos del móvil para activar el volante.</li><li>Cogedlo <b>tumbado, con las dos manos</b>, y probad a girarlo: aquí veis si responde.</li><li>Tocad <b>¡Listo!</b> con el móvil recto.</li></ol><div class="kart-crew">${s.people.filter(p => !p.gone).map(p => `<div class="${p.ready ? 'ok' : ''}" style="--c:${runnerColor(p.color)}"><i data-w="${p.n}">${p.bot ? avatarImg(p) : WHEEL_SVG}</i><b>${esc(p.name)}</b><small>${text[p.ready]}</small></div>`).join('')}</div><button class="btn big" id="kartGo">Empezar ya${all ? ` (${ok}/${all} listos)` : ''}</button><small class="kart-note">Quien no esté listo irá en piloto automático hasta que coja el volante.</small></div>`;
+    this._wheelEls = [...box.querySelectorAll('[data-w] svg')].map(el => [el, +el.parentNode.dataset.w]);
     $('kartGo').onclick = () => socket.emit('host:input', { type: 'begin' });
   }
   hud() {
@@ -100,7 +113,7 @@ class KartView {
   }
   event(e) {
     if (e.type === 'snap') { this.next = e; return; }
-    if (e.type === 'wheels') { this.wheels = e.w; $('panel').querySelectorAll('[data-w] svg').forEach(el => { el.style.transform = `rotate(${e.w[el.parentNode.dataset.w] * 62}deg)`; }); return; }
+    if (e.type === 'wheels') { this.wheels = e.w; if (this._wheelEls) for (let i = 0; i < this._wheelEls.length; i++) { const [el, idx] = this._wheelEls[i]; el.style.transform = `rotate(${(e.w[idx] || 0) * 62}deg)`; } return; }
     const r = this.r[e.n], p = this.people[e.n], mine = p && !p.bot;
     if (e.type === 'box') { const b = this.T.boxes[e.b]; this.boxes[e.b] = viewNow() + 5000; this.burst(b.x, b.y + 1, b.z, 14, [1, 0.85, 0.4], 5, 0.3); if (mine) Sound.pop(); }
     else if (e.type === 'boost') { if (mine) Sound.noise({ dur: 0.5, vol: 0.16, freq: 500, to: 3200, q: 0.7 }); if (r) r.kick = 1; }
@@ -167,13 +180,20 @@ class KartView {
       // Nieve que levantan las ruedas y llama del turbo
       if (moving && dt < 60) {
         const s = Math.sin(r.h), c = Math.cos(r.h), slide = Math.abs(KartTrack.wrap(r.h - r.d)), dirt = (r.f & 8 ? 0.8 : 0) + slide * 2.2 + (r.f & 32 && r.v > 5 ? 0.6 : 0);
-        if (r.v > 6 && Math.random() < dirt * dt / 22) { const sd = Math.random() < 0.5 ? -1 : 1; this.dot(r.x - s * 1.1 - c * sd * 0.8, r.y + 0.2, r.z - c * 1.1 + s * sd * 0.8, -s * 2 + (Math.random() - 0.5) * 3, 1.2 + Math.random() * 2.2, -c * 2 + (Math.random() - 0.5) * 3, 0.45, 0.42, [0.93, 0.96, 1], 0.55, 1.3); }
-        if (boost) for (const sd of [-1, 1]) this.dot(r.x - s * 1.6 - c * sd * 0.36, r.y + 0.65, r.z - c * 1.6 + s * sd * 0.36, -s * 5 + (Math.random() - 0.5) * 2, 0.4 + Math.random(), -c * 5 + (Math.random() - 0.5) * 2, 0.24, 0.42, Math.random() < 0.5 ? [1, 0.55, 0.12] : [1, 0.85, 0.35], 0, -0.6);
-        if (r.f & 4 && Math.random() < dt / 30) this.dot(r.x + (Math.random() - 0.5) * 2, r.y + Math.random() * 2, r.z + (Math.random() - 0.5) * 2, 0, 1.4, 0, 0.6, 0.24, [1, 0.9, 0.45], 0, 0);
+        if (r.v > 6 && Math.random() < dirt * dt / 22) { const sd = Math.random() < 0.5 ? -1 : 1; this.dot(r.x - s * 1.1 - c * sd * 0.8, r.y + 0.2, r.z - c * 1.1 + s * sd * 0.8, -s * 2 + (Math.random() - 0.5) * 3, 1.2 + Math.random() * 2.2, -c * 2 + (Math.random() - 0.5) * 3, 0.45, 0.42, KART_SNOW_C, 0.55, 1.3); }
+        if (boost) for (const sd of [-1, 1]) this.dot(r.x - s * 1.6 - c * sd * 0.36, r.y + 0.65, r.z - c * 1.6 + s * sd * 0.36, -s * 5 + (Math.random() - 0.5) * 2, 0.4 + Math.random(), -c * 5 + (Math.random() - 0.5) * 2, 0.24, 0.42, Math.random() < 0.5 ? KART_FLAME_A : KART_FLAME_B, 0, -0.6);
+        if (r.f & 4 && Math.random() < dt / 30) this.dot(r.x + (Math.random() - 0.5) * 2, r.y + Math.random() * 2, r.z + (Math.random() - 0.5) * 2, 0, 1.4, 0, 0.6, 0.24, KART_STAR_C, 0, 0);
       }
     });
-    for (const p of this.parts) { p.life -= sec; p.x += p.vx * sec; p.y += p.vy * sec; p.z += p.vz * sec; p.vy -= (p.alpha === 2 ? 4 : p.alpha ? 9 : 2) * sec; }
-    this.parts = this.parts.filter(p => p.life > 0);
+    let pw = 0;
+    for (let i = 0; i < this.parts.length; i++) {
+      const p = this.parts[i];
+      p.life -= sec;
+      if (p.life <= 0) continue;
+      p.x += p.vx * sec; p.y += p.vy * sec; p.z += p.vz * sec; p.vy -= (p.alpha === 2 ? 4 : p.alpha ? 9 : 2) * sec;
+      this.parts[pw++] = p;
+    }
+    this.parts.length = pw;
   }
 
   frame(x, dt) {
@@ -193,17 +213,29 @@ class KartView {
       const [R, G, B] = this.rgb(p.color), sp = (now - r.spin) / 1100, spin = sp < 1 ? (1 - (1 - sp) ** 2) * TAU * 2 : 0, yaw = r.h + spin, glow = r.f & 4 ? 1 : 0, y = r.y + (r.bob || 0) + (sp < 1 ? Math.sin(sp * Math.PI) * 0.7 : 0), s = Math.sin(yaw), c = Math.cos(yaw), tilt = r.pitch;
       b.body.add(r.x, y, r.z, 1, yaw, tilt, r.roll, 0, R, G, B, glow);
       drivers[p.look % drivers.length].add(r.x, y, r.z, 1, yaw, tilt, r.roll * 0.4 + r.st * 0.1, 0, R, G, B, glow);
-      for (const [lx, lz, front] of [[0.82, 0.86, 1], [-0.82, 0.86, 1], [0.86, -0.82, 0], [-0.86, -0.82, 0]]) b.wheel.add(r.x + c * lx + s * lz, y + 0.36 - Math.sin(tilt) * lz, r.z - s * lx + c * lz, front ? 0.94 : 1.08, yaw - (front ? r.st * 0.42 : 0), r.turn, 0, 0, 1, 1, 1, glow);
+      for (let wi = 0; wi < 4; wi++) { const [lx, lz, front] = KART_WHEELS[wi]; b.wheel.add(r.x + c * lx + s * lz, y + 0.36 - Math.sin(tilt) * lz, r.z - s * lx + c * lz, front ? 0.94 : 1.08, yaw - (front ? r.st * 0.42 : 0), r.turn, 0, 0, 1, 1, 1, glow); }
       b.dots.add(r.x, r.y + 0.07, r.z, 1.15, 1, yaw, 1.5, 0.62, 0, 0, 0);
       const f = look.night * 0.5; if (f > 0.15) b.dots.add(r.x + s * 5.2, r.y + 0.1, r.z + c * 5.2, 2.6, 1, yaw, 1.7, 0, f, f * 0.85, f * 0.55);
       if (glow) b.dots.add(r.x, y + 1, r.z, 3, 0, 0, 1, 0, 0.55, 0.45, 0.2);
       b.tags.add(r.x, y + 2.55, r.z, n, this.tagW[n] * 4, this.tagW[n], 0, 0);
     });
-    const cs = [[0.95, 0.25, 0.3], [0.3, 0.75, 0.42], [0.98, 0.72, 0.2], [0.3, 0.55, 0.95], [0.75, 0.4, 0.9]];
-    this.T.boxes.forEach((q, i) => { const back = now - this.boxes[i]; if (back < 0) return; const z = Math.min(1, back / 300), y = q.y + 1.05 + Math.sin(t / 420 + i) * 0.14; b.gift.add(q.x, y, q.z, z, t / 900 + i, 0, 0.12, 0, ...cs[i % 5]); b.dots.add(q.x, q.y + 0.08, q.z, 0.9, 1, 0, 1, 0.45, 0, 0, 0); b.dots.add(q.x, y, q.z, 1.9, 0, 0, 1, 0, 0.3, 0.24, 0.1); });
-    const h = (x, z) => { const q = this.T.where(x, z), P = this.T.point(q.s); return P.y + kartBank(q.lat, P.w); };
-    for (const [n, px, pz] of this.snap.c) { const y = h(px, pz); b.coal.add(px, y, pz, 1.15, n, 0, 0, 0); b.dots.add(px, y + 0.06, pz, 1, 1, 0, 1, 0.55, 0, 0, 0); b.dots.add(px, y + 0.6, pz, 1.5, 0, 0, 1, 0, 0.35, 0.12, 0.03); }
-    const age = clamp(now - this.snap.t, 0, 500) / 1000 * 46; for (const [n, px, pz, a] of this.snap.b) { const X = px + Math.sin(a) * age, Z = pz + Math.cos(a) * age, y = h(X, Z); b.ball.add(X, y + 0.75, Z, 1, a, t / 60, 0, 0); b.dots.add(X, y + 0.07, Z, 0.9, 1, 0, 1, 0.5, 0, 0, 0); if (Math.random() < 0.7) this.dot(X, y + 0.7, Z, 0, 0.5, 0, 0.35, 0.4, [0.95, 0.97, 1], 0.5, 0.6); }
+    this.T.boxes.forEach((q, i) => { const back = now - this.boxes[i]; if (back < 0) return; const z = Math.min(1, back / 300), y = q.y + 1.05 + Math.sin(t / 420 + i) * 0.14, col = KART_GIFTS[i % 5]; b.gift.add(q.x, y, q.z, z, t / 900 + i, 0, 0.12, 0, col[0], col[1], col[2]); b.dots.add(q.x, q.y + 0.08, q.z, 0.9, 1, 0, 1, 0.45, 0, 0, 0); b.dots.add(q.x, y, q.z, 1.9, 0, 0, 1, 0, 0.3, 0.24, 0.1); });
+    // Altura de carbones (estáticos) cacheada por ID + hint de segmento para bolas: evita 35.000 escaneos/frame.
+    if (this.coalY.size > this.snap.c.length + 16) this.coalY.clear();
+    for (const [n, px, pz] of this.snap.c) {
+      let y = this.coalY.get(n);
+      if (y === undefined) { const q = this.T.where(px, pz), P = this.T.point(q.s); y = P.y + kartBank(q.lat, P.w); this.coalY.set(n, y); }
+      b.coal.add(px, y, pz, 1.15, n, 0, 0, 0); b.dots.add(px, y + 0.06, pz, 1, 1, 0, 1, 0.55, 0, 0, 0); b.dots.add(px, y + 0.6, pz, 1.5, 0, 0, 1, 0, 0.35, 0.12, 0.03);
+    }
+    if (this.ballHint.size > this.snap.b.length + 16) this.ballHint.clear();
+    const age = clamp(now - this.snap.t, 0, 500) / 1000 * 46;
+    for (const [n, px, pz, a] of this.snap.b) {
+      const X = px + Math.sin(a) * age, Z = pz + Math.cos(a) * age;
+      const q = this.T.where(X, Z, this.ballHint.get(n)), P = this.T.point(q.s); this.ballHint.set(n, q.i);
+      const y = P.y + kartBank(q.lat, P.w);
+      b.ball.add(X, y + 0.75, Z, 1, a, t / 60, 0, 0); b.dots.add(X, y + 0.07, Z, 0.9, 1, 0, 1, 0.5, 0, 0, 0);
+      if (Math.random() < 0.7) this.dot(X, y + 0.7, Z, 0, 0.5, 0, 0.35, 0.4, KART_BALL_C, 0.5, 0.6);
+    }
     for (const p of this.parts) { const k = p.life / p.max, a = p.alpha === 2 ? 2 : p.alpha * k, f = p.alpha === 2 ? 1 : p.alpha ? a : k; b.dots.add(p.x, p.y, p.z, p.size * (1 + p.grow * (1 - k)), 0, 0, 1, a, p.color[0] * f, p.color[1] * f, p.color[2] * f); }
     for (const q of Object.values(b)) q.flush(); drivers.forEach(q => q.flush());
   }
@@ -220,21 +252,39 @@ class KartView {
   }
   render(dt) {
     const { gl: { g, prog, empty }, b, drivers, canvas, tagTex } = this.E, { world, lamps, look } = this.W3, time = (performance.now() - this.t0) / 1000, [cols, rows] = this.cells.length ? this.grid : [1, 1], cells = this.cells.length ? this.cells : [{ n: -2, col: 0, row: 0 }];
-    const cw = canvas.width / cols, ch = canvas.height / rows, line = cells.length > 1 ? Math.max(1, Math.round(2 * this.k * this.u)) : 0, far = (cells.length > 6 ? 270 : cells.length > 2 ? 340 : 430) * (Stage.quality < 0.7 ? 0.75 : 1), sl = Math.hypot(...look.sun), sun = look.sun.map(v => v / sl);
+    const cw = canvas.width / cols, ch = canvas.height / rows, line = cells.length > 1 ? Math.max(1, Math.round(2 * this.k * this.u)) : 0, far = (cells.length > 6 ? 270 : cells.length > 2 ? 340 : 430) * (Stage.quality < 0.7 ? 0.75 : 1), sun = look.sunUnit;
     g.disable(g.SCISSOR_TEST); g.clearColor(0.02, 0.03, 0.09, 1); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT); g.enable(g.DEPTH_TEST); g.depthFunc(g.LEQUAL); g.enable(g.SCISSOR_TEST);
-    const use = (p, cam) => { g.useProgram(p.P); const { u } = p; if (u.VP) g.uniformMatrix4fv(u.VP, false, cam.VP); if (u.eye) g.uniform3fv(u.eye, cam.eye); if (u.time) g.uniform1f(u.time, time); if (u.fogD) g.uniform1f(u.fogD, look.fog); if (u.skyH) g.uniform3fv(u.skyH, look.skyH); if (u.sun) g.uniform3fv(u.sun, sun); if (u.R) { g.uniform3fv(u.R, cam.r.map(v => v * cam.tx)); g.uniform3fv(u.U, cam.u.map(v => v * cam.ty)); } return u; };
+    // Uniforms constantes de la escena: subidos UNA sola vez por fotograma en vez de repetirse en cada ventana partida.
+    g.useProgram(prog.solid.P); { const u = prog.solid.u; g.uniform1f(u.fogD, look.fog); g.uniform3fv(u.skyH, look.skyH); g.uniform3fv(u.sun, sun); g.uniform3fv(u.sunC, look.sunC); g.uniform3fv(u.amb, look.amb); g.uniform3fv(u.gnd, look.gnd); }
+    g.useProgram(prog.sky.P); { const u = prog.sky.u; g.uniform1f(u.time, time); g.uniform3fv(u.skyH, look.skyH); g.uniform3fv(u.sun, sun); g.uniform3fv(u.skyZ, look.skyZ); g.uniform3fv(u.glow, look.glow); g.uniform3fv(u.hillA, look.hillA); g.uniform3fv(u.hillB, look.hillB); g.uniform1f(u.stars, look.stars); g.uniform1f(u.aurora, look.aurora); }
+    g.useProgram(prog.dot.P); { const u = prog.dot.u; g.uniform1f(u.fogD, look.fog); }
+    g.useProgram(prog.tag.P); { const u = prog.tag.u; g.uniform1f(u.rows, this.people.length); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, tagTex); }
+    g.useProgram(prog.fall.P); { const u = prog.fall.u; g.uniform1f(u.time, time); }
+    const solidList = [b.body, b.wheel, b.gift, b.coal, b.ball, ...drivers];
+    const use = (p, cam) => {
+      g.useProgram(p.P); const { u } = p;
+      if (u.VP) g.uniformMatrix4fv(u.VP, false, cam.VP);
+      if (u.eye) g.uniform3fv(u.eye, cam.eye);
+      if (u.R) {
+        _kR[0] = cam.r[0] * cam.tx; _kR[1] = cam.r[1] * cam.tx; _kR[2] = cam.r[2] * cam.tx;
+        _kU[0] = cam.u[0] * cam.ty; _kU[1] = cam.u[1] * cam.ty; _kU[2] = cam.u[2] * cam.ty;
+        g.uniform3fv(u.R, _kR); g.uniform3fv(u.U, _kU);
+      }
+      return u;
+    };
+    const snowPts = cells.length > 6 ? 220 : 420;
     for (const c of cells) {
       const x = Math.round(c.col * cw) + line, w = Math.round((c.col + 1) * cw) - line - x, y = Math.round((rows - 1 - c.row) * ch) + line, h = Math.round((rows - c.row) * ch) - line - y;
       g.viewport(x, y, w, h); g.scissor(x, y, w, h); const cam = this.look(c, dt, w / h);
       g.disable(g.BLEND); g.depthMask(true);
-      let u = use(prog.solid, cam); g.uniform3fv(u.sunC, look.sunC); g.uniform3fv(u.amb, look.amb); g.uniform3fv(u.gnd, look.gnd);
-      g.uniform1f(u.near, this.cells.length ? 5.4 : 0.01); for (const q of [b.body, b.wheel, b.gift, b.coal, b.ball, ...drivers]) q.draw();
+      let u = use(prog.solid, cam);
+      g.uniform1f(u.near, this.cells.length ? 5.4 : 0.01); for (let i = 0; i < solidList.length; i++) solidList[i].draw();
       g.uniform1f(u.near, 0); world.draw(cam, far);
-      u = use(prog.sky, cam); g.uniform3fv(u.F, cam.f); g.uniform3fv(u.skyZ, look.skyZ); g.uniform3fv(u.glow, look.glow); g.uniform3fv(u.hillA, look.hillA); g.uniform3fv(u.hillB, look.hillB); g.uniform1f(u.stars, look.stars); g.uniform1f(u.aurora, look.aurora); g.bindVertexArray(empty); g.drawArrays(g.TRIANGLES, 0, 3);
+      u = use(prog.sky, cam); g.uniform3fv(u.F, cam.f); g.bindVertexArray(empty); g.drawArrays(g.TRIANGLES, 0, 3);
       g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA); g.depthMask(false);
       use(prog.dot, cam); lamps.draw(); b.dots.draw();
-      u = use(prog.tag, cam); g.uniform1f(u.me, c.n < 0 ? (this.s.phase === 'playing' || this.s.phase === 'countdown' ? this.star() : -1) : c.n); g.uniform1f(u.rows, this.people.length); g.uniform1f(u.px, 0.0125 * Math.max(1, cam.ty / 0.6)); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, tagTex); if (this.s.phase !== 'setup') b.tags.draw();
-      u = use(prog.fall, cam); g.uniform3fv(u.ahead, cam.f); g.uniform1f(u.size, h * 0.11); g.bindVertexArray(empty); g.drawArrays(g.POINTS, 0, cells.length > 6 ? 220 : 420);
+      if (this.s.phase !== 'setup') { u = use(prog.tag, cam); g.uniform1f(u.me, c.n < 0 ? (this.s.phase === 'playing' || this.s.phase === 'countdown' ? this.star() : -1) : c.n); g.uniform1f(u.px, 0.0125 * Math.max(1, cam.ty / 0.6)); b.tags.draw(); }
+      u = use(prog.fall, cam); g.uniform3fv(u.ahead, cam.f); g.uniform1f(u.size, h * 0.11); g.bindVertexArray(empty); g.drawArrays(g.POINTS, 0, snowPts);
     }
     g.bindVertexArray(null); g.depthMask(true);
   }
@@ -251,7 +301,7 @@ class KartView {
       this.nextClock = now + 100; const left = Math.ceil((s.endAt - vNow) / 1000), show = s.phase === 'playing' && s.endAt && left > 0 && (this.tail || left <= 25);
       this.clock.hidden = !show; if (show) this.clock.textContent = `¡Quedan ${left} s!`;
     }
-    if (this.map) this.drawMap();
+    if (this.map && now >= this._nextMapAt) { this._nextMapAt = now + 33; this.drawMap(); }
   }
   drawMap() {
     const c = this.map;
@@ -260,10 +310,11 @@ class KartView {
       const r = c.getBoundingClientRect();
       if (!r.width || !r.height) { this.sized = 'hidden'; return; }
       this.sized = true; this.mk = Math.min(2, devicePixelRatio || 1); c.width = r.width * this.mk; c.height = r.height * this.mk;
+      this._mctx = c.getContext('2d');
       this.mapBack = layer(r.width, r.height, this.mk, x => { this.mapAt = this.fit(r.width, r.height, 16); this.path(x, this.mapAt, r.width, 1); });
       this.mw = r.width; this.mh = r.height;
     }
-    const x = c.getContext('2d'), f = this.mapAt; x.setTransform(this.mk, 0, 0, this.mk, 0, 0); x.clearRect(0, 0, this.mw, this.mh); x.drawImage(this.mapBack, 0, 0, this.mw, this.mh);
+    const x = this._mctx, f = this.mapAt; x.setTransform(this.mk, 0, 0, this.mk, 0, 0); x.clearRect(0, 0, this.mw, this.mh); x.drawImage(this.mapBack, 0, 0, this.mw, this.mh);
     this.dots(x, f, clamp(Math.min(this.mw, this.mh) * 0.032, 4, 11));
   }
   fit(W, H, pad) { const xs = this.T.S.map(q => q.x), zs = this.T.S.map(q => q.z), a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...zs), d = Math.max(...zs), k = Math.min((W - pad * 2) / (b - a), (H - pad * 2) / (d - c)); return { k, ox: W / 2 - (a + b) / 2 * k, oy: H / 2 - (c + d) / 2 * k }; }
